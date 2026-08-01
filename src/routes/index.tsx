@@ -49,8 +49,14 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
-// هنا حددنا رابط الـ API الافتراضي، وتقدر تغيره مستقبلاً عبر الـ Environment Variables بسهولة
+// رابط الـ API الرئيسي - يمكنك تغييره عبر متغيرات البيئة بسهولة
 const IMAGE_API_BASE_URL = import.meta.env.VITE_IMAGE_API_URL || "https://image.pollinations.ai/prompt";
+
+// قائمة الكلمات الحساسة للفحص المحلي لمنع هدر التوكنز وأخطاء السيرفر
+const SENSITIVE_KEYWORDS = [
+  "nsfw", "nude", "naked", "porn", "xxx", "sex", "erotic", "sensual", 
+  "gore", "blood", "violence", "إباحي", "جنسي", "عاري", "دموي"
+];
 
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
@@ -82,7 +88,13 @@ function Index() {
     useState<CulturalBackground>("Middle Eastern / Mediterranean");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [crections, setCreations] = useState<Creation[]>([]);
+  const [creations, setCreations] = useState<Creation[]>([]);
+
+  // دالة التحقق من سلامة النص المكتوب
+  const validatePromptText = (text: string): boolean => {
+    const lowercasePrompt = text.toLowerCase();
+    return !SENSITIVE_KEYWORDS.some(keyword => lowercasePrompt.includes(keyword));
+  };
 
   const handleGenerate = () => {
     if (loading) return;
@@ -91,6 +103,13 @@ function Index() {
       setError("Enter a prompt to start generating.");
       return;
     }
+
+    // إجراء الفحص المحلي قبل إرسال الطلب للسيرفر
+    if (!validatePromptText(text)) {
+      setError("This prompt contains terms that violate safety policies. Please modify your text.");
+      return;
+    }
+
     if (tokens < TOKEN_COST) {
       setError("Not enough tokens. You need 5 ⚡ per generation.");
       return;
@@ -101,7 +120,6 @@ function Index() {
     const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
     
-    // استخدام الرابط المرن الجديد لربطه بأي سيرفر توليد صور تختاره
     const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
       finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
@@ -113,7 +131,7 @@ function Index() {
       setLoading(false);
     };
     img.onerror = () => {
-      setError("Generation failed. Please try again.");
+      setError("Generation failed. Please try again or check your prompt.");
       setLoading(false);
     };
     img.src = url;
@@ -177,7 +195,6 @@ function Index() {
         </section>
 
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Sidebar controls */}
           <aside className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 h-fit">
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-indigo-400" />
@@ -256,7 +273,6 @@ function Index() {
             </button>
           </aside>
 
-          {/* Generation feed */}
           <div className="lg:col-span-2 space-y-4">
             <h3 className="text-lg font-bold text-white">Your Creations</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -265,7 +281,7 @@ function Index() {
                   <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
                 </div>
               )}
-              {crections.map((c) => (
+              {creations.map((c) => (
                 <div
                   key={c.id}
                   className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg"
@@ -289,7 +305,7 @@ function Index() {
                   </div>
                 </div>
               ))}
-              {!loading && crections.length === 0 && (
+              {!loading && creations.length === 0 && (
                 <p className="text-xs text-slate-500">
                   No creations yet — write a prompt and hit Generate.
                 </p>
