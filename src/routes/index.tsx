@@ -25,6 +25,15 @@ export const Route = createFileRoute("/")({
 
 type Ratio = "1:1" | "16:9" | "9:16";
 
+type CulturalBackground =
+  | "Middle Eastern / Mediterranean"
+  | "Egyptian"
+  | "European"
+  | "Latin American"
+  | "African"
+  | "Asian"
+  | "Diverse";
+
 const RATIOS: Record<Ratio, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
   "16:9": { width: 1024, height: 576 },
@@ -40,10 +49,34 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
+const CULTURAL_BACKGROUNDS: Array<{
+  value: CulturalBackground;
+  label: string;
+}> = [
+  { value: "Middle Eastern / Mediterranean", label: "عربية / شرق أوسطية" },
+  { value: "Egyptian", label: "مصرية" },
+  { value: "European", label: "أوروبية" },
+  { value: "Latin American", label: "لاتينية" },
+  { value: "African", label: "أفريقية" },
+  { value: "Asian", label: "آسيوية" },
+  { value: "Diverse", label: "متنوعة" },
+];
+
+function optimizePrompt(userPrompt: string, background: CulturalBackground) {
+  const demographicDirection =
+    background === "Diverse"
+      ? "If people are present, depict a naturally diverse mix of distinct backgrounds and facial features"
+      : `If people are present, depict authentic ${background} facial features and cultural context`;
+
+  return `${userPrompt}. ${demographicDirection}, realistic skin texture, natural facial variation, highly detailed, photorealistic`;
+}
+
 function Index() {
   const [tokens, setTokens] = useState(150);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState<Ratio>("1:1");
+  const [culturalBackground, setCulturalBackground] =
+    useState<CulturalBackground>("Middle Eastern / Mediterranean");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
@@ -63,8 +96,9 @@ function Index() {
     setLoading(true);
 
     const { width, height } = RATIOS[ratio];
+    const finalPrompt = optimizePrompt(text, culturalBackground);
     const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      text,
+      finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
 
     const img = new Image();
@@ -179,6 +213,23 @@ function Index() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                الملامح / الخلفية الثقافية
+              </label>
+              <select
+                value={culturalBackground}
+                onChange={(e) => setCulturalBackground(e.target.value as CulturalBackground)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                {CULTURAL_BACKGROUNDS.map((background) => (
+                  <option key={background.value} value={background.value}>
+                    {background.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {error && <p className="text-xs text-rose-400">{error}</p>}
