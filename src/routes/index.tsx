@@ -49,15 +49,6 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
-// رابط الـ API الرئيسي - يمكنك تغييره عبر متغيرات البيئة بسهولة
-const IMAGE_API_BASE_URL = import.meta.env.VITE_IMAGE_API_URL || "https://image.pollinations.ai/prompt";
-
-// قائمة الكلمات الحساسة للفحص المحلي لمنع هدر التوكنز وأخطاء السيرفر
-const SENSITIVE_KEYWORDS = [
-  "nsfw", "nude", "naked", "porn", "xxx", "sex", "erotic", "sensual", 
-  "gore", "blood", "violence", "إباحي", "جنسي", "عاري", "دموي"
-];
-
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
   label: string;
@@ -90,12 +81,6 @@ function Index() {
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
 
-  // دالة التحقق من سلامة النص المكتوب
-  const validatePromptText = (text: string): boolean => {
-    const lowercasePrompt = text.toLowerCase();
-    return !SENSITIVE_KEYWORDS.some(keyword => lowercasePrompt.includes(keyword));
-  };
-
   const handleGenerate = () => {
     if (loading) return;
     const text = prompt.trim();
@@ -103,13 +88,6 @@ function Index() {
       setError("Enter a prompt to start generating.");
       return;
     }
-
-    // إجراء الفحص المحلي قبل إرسال الطلب للسيرفر
-    if (!validatePromptText(text)) {
-      setError("This prompt contains terms that violate safety policies. Please modify your text.");
-      return;
-    }
-
     if (tokens < TOKEN_COST) {
       setError("Not enough tokens. You need 5 ⚡ per generation.");
       return;
@@ -119,8 +97,7 @@ function Index() {
 
     const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
-    
-    const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
       finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
 
@@ -131,7 +108,7 @@ function Index() {
       setLoading(false);
     };
     img.onerror = () => {
-      setError("Generation failed. Please try again or check your prompt.");
+      setError("Generation failed. Please try again.");
       setLoading(false);
     };
     img.src = url;
@@ -195,6 +172,7 @@ function Index() {
         </section>
 
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Sidebar controls */}
           <aside className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 h-fit">
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-indigo-400" />
@@ -273,6 +251,7 @@ function Index() {
             </button>
           </aside>
 
+          {/* Generation feed */}
           <div className="lg:col-span-2 space-y-4">
             <h3 className="text-lg font-bold text-white">Your Creations</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
