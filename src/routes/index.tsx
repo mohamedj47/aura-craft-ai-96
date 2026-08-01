@@ -49,6 +49,9 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
+// هنا حددنا رابط الـ API الافتراضي، وتقدر تغيره مستقبلاً عبر الـ Environment Variables بسهولة
+const IMAGE_API_BASE_URL = import.meta.env.VITE_IMAGE_API_URL || "https://image.pollinations.ai/prompt";
+
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
   label: string;
@@ -79,7 +82,7 @@ function Index() {
     useState<CulturalBackground>("Middle Eastern / Mediterranean");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [creations, setCreations] = useState<Creation[]>([]);
+  const [crections, setCreations] = useState<Creation[]>([]);
 
   const handleGenerate = () => {
     if (loading) return;
@@ -97,7 +100,9 @@ function Index() {
 
     const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    
+    // استخدام الرابط المرن الجديد لربطه بأي سيرفر توليد صور تختاره
+    const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
       finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
 
@@ -260,7 +265,7 @@ function Index() {
                   <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
                 </div>
               )}
-              {creations.map((c) => (
+              {crections.map((c) => (
                 <div
                   key={c.id}
                   className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg"
@@ -284,7 +289,7 @@ function Index() {
                   </div>
                 </div>
               ))}
-              {!loading && creations.length === 0 && (
+              {!loading && crections.length === 0 && (
                 <p className="text-xs text-slate-500">
                   No creations yet — write a prompt and hit Generate.
                 </p>
