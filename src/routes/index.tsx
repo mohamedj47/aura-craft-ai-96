@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2 } from "lucide-react";
+import { useState, useRef } from "react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, Upload, ImageIcon } from "lucide-react";
+import { streamImage } from "@/lib/streamImage";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -40,11 +41,18 @@ const RATIOS: Record<Ratio, { width: number; height: number }> = {
   "9:16": { width: 576, height: 1024 },
 };
 
+const SIZES: Record<Ratio, string> = {
+  "1:1": "1024x1024",
+  "16:9": "1536x1024",
+  "9:16": "1024x1536",
+};
+
 type Creation = {
   id: number;
   url: string;
   prompt: string;
   ratio: Ratio;
+  isFinal: boolean;
 };
 
 const TOKEN_COST = 5;
@@ -68,7 +76,25 @@ function optimizePrompt(userPrompt: string, background: CulturalBackground) {
       ? "If people are present, depict a naturally diverse mix of distinct backgrounds and facial features"
       : `If people are present, depict authentic ${background} facial features and cultural context`;
 
-  return `${userPrompt}. ${demographicDirection}, realistic skin texture, natural facial variation, highly detailed, photorealistic`;
+  return `${userPrompt}. ${demographicDirection}, realistic skin texture, natural facial variation, extremely detailed, 8k resolution, masterpiece, highly focused, sharp focus, professional photography, cinematic lighting`;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function downloadDataUrl(dataUrl: string, filename: string) {
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 function Index() {
@@ -81,7 +107,17 @@ function Index() {
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
 
-  const handleGenerate = () => {
+  // img2img state
+  const [editPrompt, setEditPrompt] = useState("");
+  const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editResult, setEditResult] = useState<string | null>(null);
+  const [editResultFinal, setEditResultFinal] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadedBase64Ref = useRef<string | null>(null);
+
+  const handleGenerate = async () => {
     if (loading) return;
     const text = prompt.trim();
     if (!text) {
@@ -95,39 +131,84 @@ function Index() {
     setError(null);
     setLoading(true);
 
-    const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      finalPrompt,
-    )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
+    const size = SIZES[ratio];
+    const creationId = Date.now();
 
-    const img = new Image();
-    img.onload = () => {
+    try {
+      await streamImage("/api/generate-image", { prompt: finalPrompt, size }, (dataUrl, isFinal) => {
+        setCreations((prev) => {
+          const existing = prev.find((c) => c.id === creationId);
+          if (existing) {
+            return prev.map((c) =>
+              c.id === creationId ? { ...c, url: dataUrl, isFinal } : c,
+            );
+          }
+          return [{ id: creationId, url: dataUrl, prompt: text, ratio, isFinal }, ...prev];
+        });
+      });
       setTokens((t) => Math.max(0, t - TOKEN_COST));
-      setCreations((prev) => [{ id: Date.now(), url, prompt: text, ratio }, ...prev]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Generation failed. Please try again.");
+      setCreations((prev) => prev.filter((c) => c.id !== creationId));
+    } finally {
       setLoading(false);
-    };
-    img.onerror = () => {
-      setError("Generation failed. Please try again.");
-      setLoading(false);
-    };
-    img.src = url;
+    }
   };
 
-  const handleDownload = async (creation: Creation) => {
-    try {
-      const res = await fetch(creation.url);
-      const blob = await res.blob();
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = `auracraft-${creation.id}.jpg`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(href);
-    } catch {
+  const handleDownload = (creation: Creation) => {
+    if (creation.url.startsWith("data:")) {
+      downloadDataUrl(creation.url, `auracraft-${creation.id}.png`);
+    } else {
       window.open(creation.url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const base64 = await fileToBase64(file);
+    uploadedBase64Ref.current = base64;
+    setUploadPreview(base64);
+    setEditResult(null);
+    setEditResultFinal(false);
+    setEditError(null);
+  };
+
+  const handleEditGenerate = async () => {
+    if (editLoading) return;
+    if (!uploadedBase64Ref.current) {
+      setEditError("Upload an image first.");
+      return;
+    }
+    const text = editPrompt.trim();
+    if (!text) {
+      setEditError("Enter a modification prompt.");
+      return;
+    }
+    if (tokens < TOKEN_COST) {
+      setEditError("Not enough tokens. You need 5 ⚡ per generation.");
+      return;
+    }
+    setEditError(null);
+    setEditLoading(true);
+    setEditResult(null);
+    setEditResultFinal(false);
+
+    try {
+      await streamImage(
+        "/api/edit-image",
+        { prompt: text, imageBase64: uploadedBase64Ref.current },
+        (dataUrl, isFinal) => {
+          setEditResult(dataUrl);
+          if (isFinal) setEditResultFinal(true);
+        },
+      );
+      setTokens((t) => Math.max(0, t - TOKEN_COST));
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Edit failed. Please try again.");
+    } finally {
+      setEditLoading(false);
     }
   };
 
@@ -255,7 +336,7 @@ function Index() {
           <div className="lg:col-span-2 space-y-4">
             <h3 className="text-lg font-bold text-white">Your Creations</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {loading && (
+              {loading && creations.length === 0 && (
                 <div className="rounded-2xl bg-slate-900 border border-slate-800 aspect-square flex items-center justify-center animate-pulse">
                   <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
                 </div>
@@ -269,7 +350,7 @@ function Index() {
                     src={c.url}
                     alt={c.prompt}
                     loading="lazy"
-                    className="w-full object-cover transition duration-300 group-hover:scale-105"
+                    className={`w-full object-cover transition duration-300 group-hover:scale-105 ${c.isFinal ? "" : "blur-xl"}`}
                   />
                   <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/80 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
                     <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
@@ -293,7 +374,105 @@ function Index() {
           </div>
         </section>
 
-        {/* Synthetic Authentication & Contact Forms */}
+        {/* Image-to-Image Editing Section */}
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
+          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <ImageIcon className="w-5 h-5 text-indigo-400" />
+              <span>Image-to-Image Editing</span>
+            </h3>
+            <p className="text-xs text-slate-400">
+              Upload an image, describe the modification (e.g. "change clothes to a suit"), and the AI will edit it while preserving the face and structure.
+            </p>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Upload Image</label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-3 rounded-xl bg-slate-950 border border-dashed border-slate-700 text-xs text-slate-400 hover:border-indigo-500 hover:text-indigo-300 transition flex items-center justify-center gap-2"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{uploadPreview ? "Change Image" : "Choose Image"}</span>
+              </button>
+            </div>
+
+            {uploadPreview && (
+              <div className="rounded-xl overflow-hidden border border-slate-800">
+                <img src={uploadPreview} alt="Upload preview" className="w-full object-contain max-h-48" />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Modification Prompt</label>
+              <textarea
+                rows={3}
+                value={editPrompt}
+                onChange={(e) => setEditPrompt(e.target.value)}
+                placeholder="Change background to a beach sunset, keep the face..."
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            {editError && <p className="text-xs text-rose-400">{editError}</p>}
+
+            <button
+              type="button"
+              onClick={handleEditGenerate}
+              disabled={editLoading}
+              className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              {editLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Editing...</span>
+                </>
+              ) : (
+                <span>Edit Image — 5 ⚡</span>
+              )}
+            </button>
+          </div>
+
+          {/* Edit result */}
+          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 flex flex-col items-center justify-center min-h-[300px]">
+            {editResult ? (
+              <>
+                <div className="rounded-xl overflow-hidden border border-slate-800 w-full">
+                  <img
+                    src={editResult}
+                    alt="Edited result"
+                    className={`w-full object-contain transition duration-300 ${editResultFinal ? "" : "blur-xl"}`}
+                  />
+                </div>
+                {editResultFinal && (
+                  <button
+                    type="button"
+                    onClick={() => downloadDataUrl(editResult!, `auracraft-edit-${Date.now()}.png`)}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 transition flex items-center gap-2"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Edited Image</span>
+                  </button>
+                )}
+              </>
+            ) : editLoading ? (
+              <Loader2 className="w-8 h-8 text-indigo-400 animate-spin" />
+            ) : (
+              <p className="text-xs text-slate-500 text-center">
+                Edited image will appear here.
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Authentication & Contact Forms */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
           <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
