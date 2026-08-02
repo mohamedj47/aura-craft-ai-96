@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2 } from "lucide-react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -49,8 +49,7 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
-// هنا حددنا رابط الـ API الافتراضي، وتقدر تغيره مستقبلاً عبر الـ Environment Variables بسهولة
-const IMAGE_API_BASE_URL = import.meta.env.VITE_IMAGE_API_URL || "https://image.pollinations.ai/prompt";
+const IMAGE_API_BASE_URL = (import.meta.env['VITE_IMAGE_API_URL'] as string | undefined) || "https://image.pollinations.ai/prompt";
 
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
@@ -82,7 +81,7 @@ function Index() {
     useState<CulturalBackground>("Middle Eastern / Mediterranean");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [crections, setCreations] = useState<Creation[]>([]);
+  const [creations, setCreations] = useState<Creation[]>([]);
 
   const handleGenerate = () => {
     if (loading) return;
@@ -101,7 +100,6 @@ function Index() {
     const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
     
-    // استخدام الرابط المرن الجديد لربطه بأي سيرفر توليد صور تختاره
     const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
       finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
@@ -156,9 +154,10 @@ function Index() {
             <Zap className="w-3.5 h-3.5" />
             <span>{tokens} ⚡ tokens</span>
           </div>
-          <button className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition">
-            Get Started
-          </button>
+          <Link to="/enhance" className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2">
+            <ScanLine className="w-3.5 h-3.5" />
+            <span>4K Enhance</span>
+          </Link>
         </div>
       </header>
 
@@ -265,7 +264,7 @@ function Index() {
                   <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
                 </div>
               )}
-              {crections.map((c) => (
+              {creations.map((c) => (
                 <div
                   key={c.id}
                   className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg"
@@ -289,7 +288,7 @@ function Index() {
                   </div>
                 </div>
               ))}
-              {!loading && crections.length === 0 && (
+              {!loading && creations.length === 0 && (
                 <p className="text-xs text-slate-500">
                   No creations yet — write a prompt and hit Generate.
                 </p>
