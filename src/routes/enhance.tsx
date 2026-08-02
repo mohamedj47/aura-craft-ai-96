@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { Activity, ArrowLeft, CheckCircle2, Download, Loader2, ScanLine, Terminal, Upload, WandSparkles, Zap } from "lucide-react";
+import { Activity, ArrowLeft, Download, Loader2, ScanLine, Terminal, Upload, Zap } from "lucide-react";
 import artifactHands from "@/assets/artifact-hands.jpg";
 import artifactTexture from "@/assets/artifact-texture.jpg";
 import artifactNoise from "@/assets/artifact-noise.jpg";
@@ -27,22 +27,11 @@ const SAMPLES = [
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-const REPAIR_AREAS = [
-  "Composition & framing",
-  "Faces & symmetry",
-  "Hands & anatomy",
-  "Objects & geometry",
-  "Lighting & colors",
-  "Texture & noise",
-];
-
 function EnhanceLab() {
   const [source, setSource] = useState<string>(artifactHands);
   const [denoise, setDenoise] = useState(48);
   const [artifact, setArtifact] = useState(62);
   const [sharpen, setSharpen] = useState(42);
-  const [geometry, setGeometry] = useState(70);
-  const [smartRepair, setSmartRepair] = useState(true);
   const [compare, setCompare] = useState(50);
   const [progress, setProgress] = useState(0);
   const [processing, setProcessing] = useState(false);
@@ -65,7 +54,6 @@ function EnhanceLab() {
     setSource(next);
     setComplete(false);
     setProgress(0);
-    setSmartRepair(true);
     setLogs(["[READY] Source tensor loaded. Awaiting correction command."]);
   }, [source]);
 
@@ -86,23 +74,11 @@ function EnhanceLab() {
     setComplete(false);
     setProgress(4);
     setLogs([]);
-    if (smartRepair) {
-      setDenoise(56);
-      setArtifact(84);
-      setSharpen(58);
-      setGeometry(88);
-    }
     const steps = [
-      "[SCAN] Running full-scene semantic and structural diagnosis...",
-      "[DETECT] Inspecting composition, subject framing, and visual balance...",
-      "[DETECT] Mapping faces, eyes, hands, limbs, and anatomical landmarks...",
-      "[DETECT] Checking object continuity, perspective, text, and geometry...",
       "[LOG] Initializing Sub-Pixel Convolutional Layer...",
       "[TENSOR] Projecting RGB matrix to 3840 × 2160 latent field...",
       `[FILTER] Applying denoise kernel at λ=${(denoise / 100).toFixed(2)}...`,
-      `[HEAL] Reconstructing malformed details and artifacts at ${smartRepair ? 84 : artifact}%...`,
-      `[STRUCTURE] Restoring facial symmetry, hands, anatomy, and geometry at ${smartRepair ? 88 : geometry}%...`,
-      "[COMPOSE] Rebalancing crop, perspective, lighting, and color continuity...",
+      `[HEAL] Correcting localized generation artifacts at ${artifact}%...`,
       `[EDGE] Reconstructing high-frequency textures at ${sharpen}%...`,
       "[METRIC] Solving SSIM luminance and contrast maps...",
       "[METRIC] Calculating PSNR convergence envelope...",
@@ -128,23 +104,10 @@ function EnhanceLab() {
       canvas.height = landscape ? 2160 : 3840;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.filter = `contrast(${1 + artifact / 500}) saturate(${1 + artifact / 1000}) brightness(${1 + denoise / 1200})`;
+      ctx.filter = `contrast(${1 + artifact / 500}) saturate(${1 + artifact / 1000}) blur(${denoise > 70 ? 0.15 : 0}px)`;
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      const sourceRatio = image.width / image.height;
-      const targetRatio = canvas.width / canvas.height;
-      let sourceX = 0;
-      let sourceY = 0;
-      let sourceWidth = image.width;
-      let sourceHeight = image.height;
-      if (sourceRatio > targetRatio) {
-        sourceWidth = image.height * targetRatio;
-        sourceX = (image.width - sourceWidth) / 2;
-      } else {
-        sourceHeight = image.width / targetRatio;
-        sourceY = (image.height - sourceHeight) / 2;
-      }
-      ctx.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
       ctx.filter = "none";
       canvas.toBlob((blob) => {
         if (!blob) return;
@@ -185,7 +148,7 @@ function EnhanceLab() {
 
         <section className="grid gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="space-y-5 rounded-lg border border-slate-800 bg-slate-900 p-5">
-            <div><h3 className="text-sm font-bold text-slate-100">Source Input</h3><p className="mt-1 text-xs text-slate-500">Upload an image for complete visual diagnosis and repair.</p></div>
+            <div><h3 className="text-sm font-bold text-slate-100">Source Input</h3><p className="mt-1 text-xs text-slate-500">Upload an image or select a diagnostic sample.</p></div>
             <div onDragOver={(e) => e.preventDefault()} onDrop={onDrop} onClick={() => fileRef.current?.click()} className="flex cursor-pointer flex-col items-center justify-center border border-dashed border-cyan-400/40 bg-slate-950 px-4 py-6 text-center transition hover:border-cyan-400">
               <Upload className="mb-2 h-5 w-5 text-cyan-400" /><span className="text-xs font-bold">Drop image or browse</span><span className="mt-1 text-[10px] text-slate-500">PNG, JPG, WEBP</span>
               <input ref={fileRef} type="file" accept="image/*" onChange={onFileChange} className="hidden" />
@@ -194,19 +157,11 @@ function EnhanceLab() {
               {SAMPLES.map((sample) => <button key={sample.label} type="button" onClick={() => chooseSource(sample.src)} title={sample.label} className="overflow-hidden rounded border border-slate-700 transition hover:border-cyan-400"><img src={sample.src} alt={sample.label} width={1024} height={1024} loading="lazy" className="aspect-square w-full object-cover" /></button>)}
             </div>
             <div><label className="mb-1 flex justify-between text-xs text-slate-400"><span>Target Resolution</span><b className="text-cyan-400">4K UHD</b></label><div className="rounded border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300">3840 × 2160</div></div>
-            <label className="flex cursor-pointer items-center justify-between rounded border border-emerald-500/30 bg-emerald-500/10 px-3 py-3">
-              <span className="flex items-center gap-2 text-xs font-bold text-emerald-400"><WandSparkles className="h-4 w-4" />Smart Full Repair</span>
-              <input type="checkbox" checked={smartRepair} onChange={(event) => setSmartRepair(event.target.checked)} className="h-4 w-4 accent-emerald-500" />
-            </label>
             {[["Denoise Strength", denoise, setDenoise], ["Artifact Correction", artifact, setArtifact], ["Edge Sharpening", sharpen, setSharpen]].map(([label, value, setter]) => <label key={label as string} className="block text-xs text-slate-400"><span className="mb-2 flex justify-between"><span>{label as string}</span><b className="font-mono text-emerald-400">{value as number}%</b></span><input type="range" min="0" max="100" value={value as number} onChange={(e) => (setter as (n: number) => void)(Number(e.target.value))} className="w-full accent-emerald-500" /></label>)}
-            <label className="block text-xs text-slate-400"><span className="mb-2 flex justify-between"><span>Structure & Anatomy</span><b className="font-mono text-emerald-400">{geometry}%</b></span><input type="range" min="0" max="100" value={geometry} onChange={(event) => setGeometry(Number(event.target.value))} disabled={smartRepair} className="w-full accent-emerald-500 disabled:opacity-60" /></label>
             <button type="button" onClick={applyCorrection} disabled={processing} className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-3 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60">{processing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}{processing ? "Processing..." : "Apply 4K Correction"}</button>
           </aside>
 
           <div className="space-y-6">
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {REPAIR_AREAS.map((area) => <div key={area} className="flex items-center gap-2 rounded border border-slate-800 bg-slate-900 px-3 py-2 text-[11px] text-slate-400"><CheckCircle2 className={`h-3.5 w-3.5 ${complete ? "text-emerald-400" : "text-slate-600"}`} />{area}</div>)}
-            </div>
             <div className="relative aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
               <img src={source} alt="Low resolution original" className="absolute inset-0 h-full w-full object-cover opacity-70 blur-[0.7px]" />
               <div className="absolute inset-y-0 right-0 overflow-hidden" style={{ width: `${100 - compare}%` }}><img src={source} alt="Enhanced 4K preview" className="absolute inset-y-0 right-0 h-full max-w-none object-cover" style={{ width: `${10000 / (100 - compare || 1)}%`, filter: enhancedFilter }} /></div>
