@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2 } from "lucide-react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -154,9 +154,10 @@ function Index() {
             <Zap className="w-3.5 h-3.5" />
             <span>{tokens} ⚡ tokens</span>
           </div>
-          <button className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition">
-            Get Started
-          </button>
+          <Link to="/enhance" className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2">
+            <ScanLine className="w-3.5 h-3.5" />
+            <span>4K Enhance</span>
+          </Link>
         </div>
       </header>
 
