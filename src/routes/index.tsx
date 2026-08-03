@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine } from "lucide-react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine, Video } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -45,9 +45,12 @@ type Creation = {
   url: string;
   prompt: string;
   ratio: Ratio;
+  videoUrl?: string;
+  videoLoading?: boolean;
 };
 
 const TOKEN_COST = 5;
+const VIDEO_DURATION_MS = 4_000;
 
 const IMAGE_API_BASE_URL = (import.meta.env['VITE_IMAGE_API_URL'] as string | undefined) || "https://image.pollinations.ai/prompt";
 
@@ -71,6 +74,55 @@ function optimizePrompt(userPrompt: string, background: CulturalBackground) {
       : `If people are present, depict authentic ${background} facial features and cultural context`;
 
   return `${userPrompt}. ${demographicDirection}, realistic skin texture, natural facial variation, highly detailed, photorealistic`;
+}
+
+async function animateImageToVideo(imageUrl: string, ratio: Ratio) {
+  const response = await fetch(imageUrl);
+  if (!response.ok) throw new Error("Could not load the generated image");
+  const bitmap = await createImageBitmap(await response.blob());
+  const { width, height } = RATIOS[ratio];
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas is unavailable");
+
+  const stream = canvas.captureStream(30);
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : "video/webm";
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+  const chunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) chunks.push(event.data);
+  };
+
+  const completed = new Promise<Blob>((resolve, reject) => {
+    recorder.onerror = () => reject(new Error("Video encoding failed"));
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+  });
+
+  recorder.start();
+  const startedAt = performance.now();
+  const render = (now: number) => {
+    const progress = Math.min(1, (now - startedAt) / VIDEO_DURATION_MS);
+    const eased = progress * progress * (3 - 2 * progress);
+    const scale = 1 + eased * 0.1;
+    const drawWidth = width * scale;
+    const drawHeight = height * scale;
+    const driftX = (width - drawWidth) * (0.25 + eased * 0.5);
+    const driftY = (height - drawHeight) * (0.35 + eased * 0.3);
+    context.clearRect(0, 0, width, height);
+    context.drawImage(bitmap, driftX, driftY, drawWidth, drawHeight);
+    if (progress < 1) requestAnimationFrame(render);
+    else recorder.stop();
+  };
+  requestAnimationFrame(render);
+
+  const videoBlob = await completed;
+  bitmap.close();
+  stream.getTracks().forEach((track) => track.stop());
+  return URL.createObjectURL(videoBlob);
 }
 
 function Index() {
@@ -131,6 +183,25 @@ function Index() {
       URL.revokeObjectURL(href);
     } catch {
       window.open(creation.url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleMakeVideo = async (creation: Creation) => {
+    setCreations((prev) =>
+      prev.map((c) => (c.id === creation.id ? { ...c, videoLoading: true } : c)),
+    );
+    try {
+      const videoUrl = await animateImageToVideo(creation.url, creation.ratio);
+      setCreations((prev) =>
+        prev.map((c) =>
+          c.id === creation.id ? { ...c, videoUrl, videoLoading: false } : c,
+        ),
+      );
+    } catch {
+      setError("Video generation failed. Try again.");
+      setCreations((prev) =>
+        prev.map((c) => (c.id === creation.id ? { ...c, videoLoading: false } : c)),
+      );
     }
   };
 
@@ -277,15 +348,50 @@ function Index() {
                   />
                   <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/80 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
                     <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
-                    <button
-                      type="button"
-                      onClick={() => handleDownload(c)}
-                      aria-label="Download image"
-                      className="shrink-0 p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
+                    <div className="flex gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleMakeVideo(c)}
+                        disabled={!!c.videoLoading || !!c.videoUrl}
+                        aria-label="Convert to video"
+                        className="p-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition disabled:opacity-50"
+                      >
+                        {c.videoLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Video className="w-4 h-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(c)}
+                        aria-label="Download image"
+                        className="p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
+                  {c.videoUrl && (
+                    <div className="absolute inset-0 bg-slate-950 flex flex-col items-center justify-center gap-3">
+                      <video
+                        src={c.videoUrl}
+                        controls
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className="w-full h-full object-cover rounded-2xl"
+                      />
+                      <a
+                        href={c.videoUrl}
+                        download={`auracraft-video-${c.id}.webm`}
+                        className="absolute bottom-3 right-3 p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
+                      >
+                        <Download className="w-4 h-4" />
+                      </a>
+                    </div>
+                  )}
                 </div>
               ))}
               {!loading && creations.length === 0 && (
