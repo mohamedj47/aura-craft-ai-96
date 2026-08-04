@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine } from "lucide-react";
+import LivingPortrait from "@/components/LivingPortrait";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -296,6 +297,9 @@ function Index() {
             </div>
           </div>
         </section>
+
+        {/* Living Portrait Engine */}
+        <LivingPortrait />
 
         {/* Synthetic Authentication & Contact Forms */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
