@@ -145,4 +145,100 @@ export default function LivingPortrait() {
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     recorder.onstop = () => {
       setExporting(true);
-      const blob = new Blob(chunksRef.current, { type: "
+      const blob = new Blob(chunksRef.current, { type: "video/webm" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `auracraft-living-portrait-${Date.now()}.webm`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExporting(false);
+    };
+    recorder.start();
+    recorderRef.current = recorder;
+    setRecording(true);
+  };
+
+  const stopRecording = () => {
+    recorderRef.current?.stop();
+    recorderRef.current?.stream.getTracks().forEach((track) => track.stop());
+    setRecording(false);
+  };
+
+  return (
+    <section className="border-t border-slate-800 pt-10">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="font-mono text-xs font-bold text-indigo-400">CANVAS LIFE SYNTHESIS</p>
+          <h2 className="mt-1 text-2xl font-extrabold text-white">Living Portrait Engine</h2>
+        </div>
+        <span className="font-mono text-[10px] text-slate-500">60 FPS · CLIENT-SIDE</span>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <div
+          ref={containerRef}
+          onMouseMove={onMouseMove}
+          onMouseLeave={() => { mouseRef.current = { x: 0.5, y: 0.5 }; }}
+          className="relative aspect-[4/5] max-h-[680px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
+        >
+          <canvas ref={canvasRef} className="h-full w-full" />
+          {!imageSrc && (
+            <label className="absolute inset-0 flex cursor-pointer flex-col items-center justify-center gap-3 text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+                <Upload className="h-6 w-6" />
+              </span>
+              <span className="text-sm font-bold text-slate-200">Upload a portrait to animate</span>
+              <span className="text-xs text-slate-500">PNG, JPG or WEBP</span>
+              <input type="file" accept="image/*" onChange={onFileChange} className="hidden" />
+            </label>
+          )}
+          {recording && (
+            <span className="absolute left-4 top-4 flex items-center gap-2 rounded-lg bg-slate-950/80 px-3 py-1.5 font-mono text-xs text-rose-400">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" /> REC
+            </span>
+          )}
+        </div>
+
+        <aside className="h-fit space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+          <div>
+            <h3 className="text-sm font-bold text-white">Avatar Controller</h3>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Move your pointer across the portrait to direct the simulated head pose.</p>
+          </div>
+          {["Sinusoidal breathing mesh", "Micro-nystagmus eye field", "Subsurface warmth pulse", "Pointer parallax tracking"].map((label) => (
+            <div key={label} className="flex items-center gap-2 border-b border-slate-800 pb-3 text-xs text-slate-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{label}
+            </div>
+          ))}
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-200 transition hover:border-indigo-500">
+            <Upload className="h-4 w-4" /> Replace portrait
+            <input type="file" accept="image/*" onChange={onFileChange} className="hidden" />
+          </label>
+          {!recording ? (
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={startRecording}
+              disabled={!imageSrc || exporting}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-40"
+            >
+              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
+              Record Cinematic Video
+            </motion.button>
+          ) : (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.98 }}
+              onClick={stopRecording}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-3 text-xs font-bold text-white"
+            >
+              <Square className="h-4 w-4" /> Stop & Download
+            </motion.button>
+          )}
+          <p className="flex items-center justify-center gap-1.5 text-center text-[10px] text-slate-500"><Download className="h-3 w-3" />Exports browser-native WebM video</p>
+        </aside>
+      </div>
+    </section>
+  );
+}
