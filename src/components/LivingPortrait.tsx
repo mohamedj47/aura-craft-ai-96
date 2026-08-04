@@ -19,6 +19,7 @@ export default function LivingPortrait() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const offscreenRef = useRef<OffscreenCanvas | null>(null);
   const animRef = useRef<number>(0);
   const mouseRef = useRef({ x: 0.5, y: 0.5 });
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -35,6 +36,12 @@ export default function LivingPortrait() {
     const img = new Image();
     img.onload = () => {
       imageRef.current = img;
+      if (typeof OffscreenCanvas !== "undefined") {
+        const offscreen = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+        const offscreenContext = offscreen.getContext("2d");
+        offscreenContext?.drawImage(img, 0, 0);
+        offscreenRef.current = offscreen;
+      }
       setImageSrc(url);
     };
     img.src = url;
@@ -49,6 +56,9 @@ export default function LivingPortrait() {
     if (!canvas || !img) { animRef.current = requestAnimationFrame(draw); return; }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const source: CanvasImageSource = offscreenRef.current ?? img;
+    const sourceWidth = offscreenRef.current?.width ?? img.naturalWidth;
+    const sourceHeight = offscreenRef.current?.height ?? img.naturalHeight;
 
     const W = canvas.width;
     const H = canvas.height;
@@ -68,10 +78,10 @@ export default function LivingPortrait() {
 
     for (let row = 0; row < GRID; row++) {
       for (let col = 0; col < GRID; col++) {
-        const sx = (col / GRID) * img.width;
-        const sy = (row / GRID) * img.height;
-        const sw = img.width / GRID;
-        const sh = img.height / GRID;
+        const sx = (col / GRID) * sourceWidth;
+        const sy = (row / GRID) * sourceHeight;
+        const sw = sourceWidth / GRID;
+        const sh = sourceHeight / GRID;
 
         let dx = col * cellW + parallaxX;
         let dy = row * cellH + parallaxY;
@@ -89,7 +99,7 @@ export default function LivingPortrait() {
           dy += (Math.random() - 0.5) * 0.4;
         }
 
-        ctx.drawImage(img, sx, sy, sw, sh, dx, dy, cellW + 0.5, cellH + 0.5);
+        ctx.drawImage(source, sx, sy, sw, sh, dx, dy, cellW + 0.5, cellH + 0.5);
       }
     }
 
@@ -141,15 +151,19 @@ export default function LivingPortrait() {
     if (!canvas) return;
     chunksRef.current = [];
     const stream = canvas.captureStream(60);
-    const recorder = new MediaRecorder(stream, { mimeType: "video/webm; codecs=vp9" });
+    const preferredTypes = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+    const mimeType = preferredTypes.find((type) => MediaRecorder.isTypeSupported(type));
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
     recorder.onstop = () => {
       setExporting(true);
-      const blob = new Blob(chunksRef.current, { type: "video/webm" });
+      const outputType = recorder.mimeType || "video/webm";
+      const extension = outputType.includes("mp4") ? "mp4" : "webm";
+      const blob = new Blob(chunksRef.current, { type: outputType });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `auracraft-living-portrait-${Date.now()}.webm`;
+      anchor.download = `auracraft-living-portrait-${Date.now()}.${extension}`;
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setExporting(false);
@@ -236,7 +250,7 @@ export default function LivingPortrait() {
               <Square className="h-4 w-4" /> Stop & Download
             </motion.button>
           )}
-          <p className="flex items-center justify-center gap-1.5 text-center text-[10px] text-slate-500"><Download className="h-3 w-3" />Exports browser-native WebM video</p>
+          <p className="flex items-center justify-center gap-1.5 text-center text-[10px] text-slate-500"><Download className="h-3 w-3" />MP4 when supported · WebM fallback</p>
         </aside>
       </div>
     </section>
