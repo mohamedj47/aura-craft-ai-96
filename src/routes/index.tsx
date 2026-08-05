@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine, SlidersHorizontal } from "lucide-react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine, SlidersHorizontal, TerminalSquare } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import ImageEditor from "@/components/ImageEditor";
 
@@ -180,6 +180,10 @@ function Index() {
           <Link to="/enhance" className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2">
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
+          </Link>
+          <Link to="/sandbox" className="hidden px-4 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 font-bold text-xs hover:bg-emerald-500/20 transition sm:flex items-center gap-2">
+            <TerminalSquare className="w-3.5 h-3.5" />
+            <span>Sandbox</span>
           </Link>
         </div>
       </header>
