@@ -1,8 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine, SlidersHorizontal } from "lucide-react";
+import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
-import ImageEditor from "@/components/ImageEditor";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -84,8 +83,6 @@ function Index() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  const [editing, setEditing] = useState<Creation | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
 
   const handleGenerate = () => {
     if (loading) return;
@@ -136,25 +133,6 @@ function Index() {
     } catch {
       window.open(creation.url, "_blank", "noopener,noreferrer");
     }
-  };
-
-  const handleSmartRetouch = async (creation: Creation, instruction: string) => {
-    setEditError(null);
-    const { width, height } = RATIOS[creation.ratio];
-    const retouchPrompt = `${creation.prompt}. ${instruction}. Preserve the original subject, identity, pose, framing, lighting, and visual style. Anatomically correct face, eyes, hands and fingers, natural proportions, seamless professional retouch, highly detailed photorealistic result`;
-    const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(retouchPrompt)}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
-    await new Promise<void>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => {
-        setCreations((current) => [{ id: Date.now(), url, prompt: `${creation.prompt} · نسخة معدلة`, ratio: creation.ratio }, ...current]);
-        resolve();
-      };
-      image.onerror = () => {
-        setEditError("تعذر إنشاء النسخة المصححة. حاول مرة أخرى.");
-        reject(new Error("Retouch failed"));
-      };
-      image.src = url;
-    });
   };
 
   return (
@@ -298,12 +276,16 @@ function Index() {
                     loading="lazy"
                     className="w-full object-cover transition duration-300 group-hover:scale-105"
                   />
-                   <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/80 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
+                  <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/80 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
                     <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
-                     <div className="flex shrink-0 gap-1.5">
-                       <button type="button" onClick={() => setEditing(c)} aria-label="Edit image" title="تعديل الصورة" className="p-2 rounded-lg border border-indigo-400/40 bg-slate-900 text-indigo-300 hover:bg-indigo-500/20 transition"><SlidersHorizontal className="w-4 h-4" /></button>
-                       <button type="button" onClick={() => handleDownload(c)} aria-label="Download image" title="تنزيل" className="p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"><Download className="w-4 h-4" /></button>
-                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownload(c)}
+                      aria-label="Download image"
+                      className="shrink-0 p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -315,8 +297,6 @@ function Index() {
             </div>
           </div>
         </section>
-
-        {editError && <p className="text-center text-xs text-rose-400">{editError}</p>}
 
         {/* Living Portrait Engine */}
         <LivingPortrait />
@@ -399,7 +379,6 @@ function Index() {
           </div>
         </section>
       </main>
-      {editing && <ImageEditor image={editing} onClose={() => setEditing(null)} onSmartRetouch={(instruction) => handleSmartRetouch(editing, instruction)} />}
     </div>
   );
 }
