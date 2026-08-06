@@ -1,238 +1,181 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import {
-  Activity,
   ArrowLeft,
-  Box,
-  Braces,
-  CheckCircle2,
-  ChevronRight,
-  CirclePlus,
-  Code2,
-  Database,
+  Check,
+  ChevronDown,
+  Crop,
+  Download,
   Eye,
-  FileCode2,
-  Moon,
-  Play,
+  History,
+  Image as ImageIcon,
+  Minus,
   Plus,
+  Redo2,
   RotateCcw,
-  Search,
-  Settings2,
-  Sun,
-  Terminal,
-  Trash2,
+  SlidersHorizontal,
+  Sparkles,
+  Undo2,
+  Upload,
+  WandSparkles,
+  ZoomIn,
 } from "lucide-react";
+import editorPortrait from "@/assets/editor-portrait.jpg";
 
 export const Route = createFileRoute("/workspace")({
   head: () => ({
     meta: [
-      { title: "Developer Workspace — AuraCraft.ai" },
-      {
-        name: "description",
-        content: "Interactive developer workspace with code preview, diagnostics, themes, and a visual schema builder.",
-      },
-      { property: "og:title", content: "Developer Workspace — AuraCraft.ai" },
-      {
-        property: "og:description",
-        content: "Build, inspect, and model AuraCraft systems from one interactive workspace.",
-      },
+      { title: "AuraCraft Studio — محرر الصور الذكي" },
+      { name: "description", content: "حرّر الصور فورياً باستخدام أدوات الإضاءة والألوان والإصلاح الذكي في AuraCraft Studio." },
+      { property: "og:title", content: "AuraCraft Studio — محرر الصور الذكي" },
+      { property: "og:description", content: "مساحة تحرير احترافية للصور مع مقارنة تفاعلية قبل وبعد." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: DeveloperWorkspace,
+  component: ImageWorkspace,
 });
 
-type WorkspaceTheme = "dark" | "light" | "system";
-type WorkspaceTab = "sandbox" | "schema" | "logs";
-type Field = { id: number; name: string; type: string; required: boolean };
+type Adjustments = { brightness: number; contrast: number; saturation: number };
+const DEFAULTS: Adjustments = { brightness: 0, contrast: 0, saturation: 0 };
 
-const INITIAL_CODE = `const pipeline = {
-  source: "portrait.input",
-  stages: ["analyze", "enhance", "export"],
-  target: "4k"
-};
+const SELECTS = [
+  { label: "معالجة التكوين", key: "composition", options: ["بدون تغيير", "تحسين تلقائي", "توازن الوجه", "قاعدة الأثلاث"] },
+  { label: "لون العينين", key: "eyes", options: ["طبيعي", "بني عسلي", "أخضر", "أزرق رمادي"] },
+  { label: "لون الشعر", key: "hair", options: ["طبيعي", "أسود داكن", "بني شوكولاتة", "كستنائي"] },
+] as const;
 
-return pipeline.stages.map((stage, index) => ({
-  id: index + 1,
-  stage,
-  status: "ready"
-}));`;
+function ImageWorkspace() {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [image, setImage] = useState(editorPortrait);
+  const [adjustments, setAdjustments] = useState(DEFAULTS);
+  const [zoom, setZoom] = useState(100);
+  const [compare, setCompare] = useState(54);
+  const [cropMode, setCropMode] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [smartFix, setSmartFix] = useState(false);
+  const [historyCount, setHistoryCount] = useState(1);
 
-const INITIAL_FIELDS: Field[] = [
-  { id: 1, name: "id", type: "uuid", required: true },
-  { id: 2, name: "prompt", type: "text", required: true },
-  { id: 3, name: "output_url", type: "text", required: false },
-  { id: 4, name: "created_at", type: "timestamp", required: true },
-];
+  const filter = `brightness(${100 + adjustments.brightness}%) contrast(${100 + adjustments.contrast}%) saturate(${100 + adjustments.saturation}%)`;
 
-const INITIAL_LOGS = [
-  { time: "10:02:14", level: "INFO", message: "Workspace runtime initialized" },
-  { time: "10:02:15", level: "SYNC", message: "Schema cache synchronized · 4 fields" },
-  { time: "10:02:16", level: "READY", message: "Interactive sandbox is accepting commands" },
-];
-
-function DeveloperWorkspace() {
-  const [theme, setTheme] = useState<WorkspaceTheme>("dark");
-  const [tab, setTab] = useState<WorkspaceTab>("sandbox");
-  const [code, setCode] = useState(INITIAL_CODE);
-  const [fields, setFields] = useState<Field[]>(INITIAL_FIELDS);
-  const [logs, setLogs] = useState(INITIAL_LOGS);
-  const [runCount, setRunCount] = useState(0);
-  const [query, setQuery] = useState("");
-
-  const shellTheme = theme === "light" ? "" : "dark";
-  const visibleLogs = useMemo(
-    () => logs.filter((log) => log.message.toLowerCase().includes(query.toLowerCase())),
-    [logs, query],
-  );
-
-  const runSandbox = () => {
-    const now = new Date().toLocaleTimeString([], { hour12: false });
-    setRunCount((value) => value + 1);
-    setLogs((current) => [
-      ...current,
-      { time: now, level: "EXEC", message: `Pipeline evaluated successfully · ${code.split("\n").length} lines` },
-    ]);
+  const updateAdjustment = (key: keyof Adjustments, value: number) => {
+    setAdjustments((current) => ({ ...current, [key]: value }));
+    setHistoryCount((count) => Math.min(count + 1, 99));
+    setSaved(false);
   };
 
-  const addField = () => {
-    setFields((current) => [
-      ...current,
-      { id: Date.now(), name: `field_${current.length + 1}`, type: "text", required: false },
-    ]);
+  const reset = () => {
+    setAdjustments(DEFAULTS);
+    setZoom(100);
+    setCompare(54);
+    setCropMode(false);
+    setHistoryCount(1);
+    setSmartFix(false);
   };
 
-  const updateField = (id: number, key: keyof Omit<Field, "id">, value: string | boolean) => {
-    setFields((current) => current.map((field) => (field.id === id ? { ...field, [key]: value } : field)));
+  const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file?.type.startsWith("image/")) return;
+    setImage(URL.createObjectURL(file));
+    reset();
   };
 
   return (
-    <div className={`${shellTheme} min-h-screen bg-background text-foreground`}>
-      <header className="sticky top-0 z-50 flex h-16 items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur sm:px-6">
+    <div className="dark min-h-screen bg-background text-foreground" dir="ltr">
+      <header className="grid h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-card px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
-          <Link to="/" aria-label="Back to AuraCraft studio" className="rounded-md p-2 text-muted-foreground transition hover:bg-accent hover:text-accent-foreground">
+          <Link to="/" aria-label="العودة" className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground">
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Braces className="h-4 w-4" />
-          </div>
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground"><WandSparkles className="h-4 w-4" /></div>
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold">AuraCraft Developer Workspace</h1>
-            <p className="truncate font-mono text-[10px] text-muted-foreground">LOCAL ENVIRONMENT / MAIN</p>
+            <h1 className="truncate text-sm font-semibold">AuraCraft Studio</h1>
+            <p className="truncate text-[10px] text-muted-foreground">IMAGE EDITOR · PORTRAIT_01</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="hidden items-center gap-1 rounded-md border border-border bg-muted p-1 sm:flex" aria-label="Workspace theme">
-            {([
-              ["light", Sun],
-              ["dark", Moon],
-              ["system", Settings2],
-            ] as const).map(([value, Icon]) => (
-              <button key={value} type="button" title={`${value} theme`} onClick={() => setTheme(value)} className={`rounded p-1.5 transition ${theme === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-                <Icon className="h-3.5 w-3.5" />
-              </button>
-            ))}
-          </div>
-          <span className="hidden items-center gap-2 rounded-md border border-border px-3 py-1.5 font-mono text-[10px] text-chart-2 md:flex"><span className="h-1.5 w-1.5 rounded-full bg-chart-2" />RUNTIME HEALTHY</span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" title="تراجع" className="hidden h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent sm:grid"><Undo2 className="h-4 w-4" /></button>
+          <button type="button" title="إعادة" className="hidden h-9 w-9 place-items-center rounded-md text-muted-foreground hover:bg-accent sm:grid"><Redo2 className="h-4 w-4" /></button>
+          <button type="button" onClick={() => setSaved(true)} className="flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:opacity-90">
+            {saved ? <Check className="h-4 w-4" /> : <Download className="h-4 w-4" />}<span className="hidden sm:inline">{saved ? "تم الحفظ" : "تصدير الصورة"}</span>
+          </button>
         </div>
       </header>
 
-      <main className="grid min-h-[calc(100vh-4rem)] lg:grid-cols-[220px_minmax(0,1fr)]">
-        <aside className="border-b border-border bg-card p-3 lg:border-b-0 lg:border-r">
-          <p className="px-2 pb-2 pt-1 font-mono text-[10px] font-semibold text-muted-foreground">WORKSPACE</p>
-          <nav className="grid grid-cols-3 gap-1 lg:grid-cols-1">
-            {([
-              ["sandbox", Code2, "Code Sandbox"],
-              ["schema", Database, "Schema Builder"],
-              ["logs", Terminal, "Runtime Logs"],
-            ] as const).map(([value, Icon, label]) => (
-              <button key={value} type="button" onClick={() => setTab(value)} className={`flex items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-medium transition ${tab === value ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
-                <Icon className="h-4 w-4" /><span className="truncate">{label}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="mt-5 hidden lg:block">
-            <p className="px-2 pb-2 font-mono text-[10px] font-semibold text-muted-foreground">PROJECT FILES</p>
-            {["pipeline.ts", "schema.json", "runtime.config"].map((file, index) => (
-              <div key={file} className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-muted-foreground">
-                {index === 0 ? <FileCode2 className="h-3.5 w-3.5 text-chart-1" /> : <Box className="h-3.5 w-3.5 text-chart-2" />}{file}
-              </div>
-            ))}
+      <main className="grid min-h-[calc(100vh-4rem)] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <section className="flex min-w-0 flex-col bg-editor-canvas p-4 sm:p-6 lg:p-8">
+          <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <div className="min-w-0"><p className="truncate text-sm font-medium">Portrait_Editorial.jpg</p><p className="mt-0.5 text-[10px] text-muted-foreground">1200 × 1500 · RGB</p></div>
+            <button type="button" onClick={() => fileRef.current?.click()} className="flex shrink-0 items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium hover:bg-accent"><Upload className="h-3.5 w-3.5" />استبدال</button>
+            <input ref={fileRef} className="hidden" type="file" accept="image/*" onChange={onFileChange} />
           </div>
+
+          <div className="relative flex min-h-[470px] flex-1 items-center justify-center overflow-hidden rounded-md border border-border bg-editor-stage p-5 sm:p-8">
+            <div className="pointer-events-none absolute inset-0 opacity-35 [background-image:linear-gradient(var(--editor-grid)_1px,transparent_1px),linear-gradient(90deg,var(--editor-grid)_1px,transparent_1px)] [background-size:24px_24px]" />
+            <div className="relative max-h-[68vh] max-w-full overflow-hidden shadow-2xl transition-transform duration-200" style={{ transform: `scale(${zoom / 100})`, aspectRatio: "4 / 5", height: "min(62vh, 650px)" }}>
+              <img src={image} alt="الصورة الأصلية قبل التعديل" width={1200} height={1500} className="h-full w-full object-cover" />
+              <div className="absolute inset-y-0 left-0 overflow-hidden" style={{ width: `${compare}%` }}>
+                <img src={image} alt="معاينة الصورة بعد التعديل" width={1200} height={1500} className="h-full max-w-none object-cover" style={{ width: "100%", minWidth: "100%", filter }} />
+              </div>
+              <div className="absolute inset-y-0 w-px bg-foreground shadow-[0_0_0_1px_var(--background)]" style={{ left: `${compare}%` }}>
+                <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-foreground/40 bg-background text-foreground shadow-lg"><SlidersHorizontal className="h-3.5 w-3.5 rotate-90" /></span>
+              </div>
+              <span className="absolute left-3 top-3 rounded bg-background/80 px-2 py-1 text-[10px] font-semibold backdrop-blur">بعد</span>
+              <span className="absolute right-3 top-3 rounded bg-background/80 px-2 py-1 text-[10px] font-semibold backdrop-blur">قبل</span>
+              {cropMode && <div className="absolute inset-[12%] border border-dashed border-primary before:absolute before:inset-x-1/3 before:top-0 before:h-full before:border-x before:border-primary/40 after:absolute after:inset-y-1/3 after:left-0 after:w-full after:border-y after:border-primary/40" />}
+              <input aria-label="مقارنة قبل وبعد" type="range" min="5" max="95" value={compare} onChange={(event) => setCompare(Number(event.target.value))} className="absolute inset-0 h-full w-full cursor-col-resize opacity-0" />
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-md border border-border bg-card p-2">
+            <div className="flex min-w-0 items-center gap-1">
+              <ToolButton title="تصغير" onClick={() => setZoom((value) => Math.max(60, value - 10))}><Minus /></ToolButton>
+              <span className="w-12 text-center font-mono text-[10px] text-muted-foreground">{zoom}%</span>
+              <ToolButton title="تكبير" onClick={() => setZoom((value) => Math.min(150, value + 10))}><Plus /></ToolButton>
+              <span className="mx-1 h-5 w-px bg-border" />
+              <ToolButton title="قص الصورة" active={cropMode} onClick={() => setCropMode((value) => !value)}><Crop /></ToolButton>
+              <ToolButton title="إعادة ضبط" onClick={reset}><RotateCcw /></ToolButton>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 border-l border-border pl-3 text-[10px] text-muted-foreground"><History className="h-3.5 w-3.5" /><span className="hidden sm:inline">سجل التعديلات</span><span className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{historyCount}</span></div>
+          </div>
+        </section>
+
+        <aside className="border-t border-border bg-card xl:border-l xl:border-t-0" dir="rtl">
+          <div className="border-b border-border px-5 py-5"><div className="flex items-center gap-2"><ImageIcon className="h-4 w-4 text-primary" /><h2 className="text-base font-semibold">تعديل الصورة</h2></div><p className="mt-1.5 text-xs text-muted-foreground">اضبط التفاصيل وشاهد النتيجة فورياً</p></div>
+          <div className="space-y-7 p-5">
+            <SettingsSection icon={<SlidersHorizontal />} title="الألوان والإضاءة">
+              <Slider label="الإضاءة" value={adjustments.brightness} onChange={(value) => updateAdjustment("brightness", value)} />
+              <Slider label="التباين" value={adjustments.contrast} onChange={(value) => updateAdjustment("contrast", value)} />
+              <Slider label="تشبع الألوان" value={adjustments.saturation} onChange={(value) => updateAdjustment("saturation", value)} />
+            </SettingsSection>
+
+            <SettingsSection icon={<Sparkles />} title="الإصلاح الذكي">
+              <button type="button" onClick={() => { setSmartFix((value) => !value); if (!smartFix) setAdjustments({ brightness: 6, contrast: 8, saturation: 5 }); }} className={`mb-4 flex w-full items-center justify-between rounded-md border p-3 text-right transition ${smartFix ? "border-primary bg-primary/10" : "border-border bg-background hover:border-primary/50"}`}>
+                <span><span className="block text-xs font-semibold">تحسين تلقائي ذكي</span><span className="mt-1 block text-[10px] text-muted-foreground">موازنة الإضاءة والتفاصيل</span></span>
+                <span className={`grid h-8 w-8 place-items-center rounded-md ${smartFix ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}><WandSparkles className="h-4 w-4" /></span>
+              </button>
+              {SELECTS.map((select) => <EditorSelect key={select.key} label={select.label} options={select.options} />)}
+            </SettingsSection>
+          </div>
+          <div className="mx-5 border-t border-border py-4 text-center text-[10px] text-muted-foreground"><span className="inline-flex items-center gap-1.5"><Eye className="h-3 w-3 text-primary" />معاينة مباشرة مفعّلة</span></div>
         </aside>
-
-        <div className="min-w-0 p-4 sm:p-6">
-          {tab === "sandbox" && (
-            <section aria-labelledby="sandbox-title" className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div><p className="font-mono text-[10px] text-chart-2">INTERACTIVE EXECUTION</p><h2 id="sandbox-title" className="mt-1 text-xl font-semibold">Code visualization sandbox</h2><p className="mt-1 text-xs text-muted-foreground">Edit the pipeline and run it to inspect the stage graph.</p></div>
-                <div className="flex gap-2">
-                  <button type="button" title="Reset code" onClick={() => setCode(INITIAL_CODE)} className="rounded-md border border-border p-2 text-muted-foreground transition hover:bg-accent hover:text-foreground"><RotateCcw className="h-4 w-4" /></button>
-                  <button type="button" onClick={runSandbox} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:opacity-90"><Play className="h-3.5 w-3.5" />Run pipeline</button>
-                </div>
-              </div>
-              <div className="grid overflow-hidden rounded-md border border-border bg-card xl:grid-cols-2">
-                <div className="min-w-0 border-b border-border xl:border-b-0 xl:border-r">
-                  <div className="flex h-10 items-center justify-between border-b border-border bg-muted px-3"><span className="flex items-center gap-2 font-mono text-[11px]"><FileCode2 className="h-3.5 w-3.5 text-chart-1" />pipeline.ts</span><span className="font-mono text-[10px] text-muted-foreground">TypeScript</span></div>
-                  <textarea aria-label="Pipeline code" spellCheck={false} value={code} onChange={(event) => setCode(event.target.value)} className="h-[430px] w-full resize-none bg-card p-4 font-mono text-xs leading-6 text-foreground outline-none" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex h-10 items-center justify-between border-b border-border bg-muted px-3"><span className="flex items-center gap-2 font-mono text-[11px]"><Eye className="h-3.5 w-3.5 text-chart-2" />Visual output</span><span className="font-mono text-[10px] text-muted-foreground">RUN #{runCount}</span></div>
-                  <div className="flex h-[430px] flex-col justify-center gap-5 p-6">
-                    {["Input analysis", "Neural enhancement", "4K export"].map((stage, index) => (
-                      <div key={stage} className="relative flex items-center gap-4 rounded-md border border-border bg-background p-4">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted font-mono text-xs text-chart-2">0{index + 1}</span>
-                        <div className="min-w-0 flex-1"><p className="text-xs font-semibold">{stage}</p><p className="mt-1 font-mono text-[10px] text-muted-foreground">{runCount ? "EXECUTED · 12ms" : "READY · awaiting run"}</p></div>
-                        {runCount ? <CheckCircle2 className="h-4 w-4 text-chart-2" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                        {index < 2 && <span className="absolute left-8 top-full h-5 w-px bg-border" />}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {tab === "schema" && (
-            <section aria-labelledby="schema-title" className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3"><div><p className="font-mono text-[10px] text-chart-2">DATA MODELING</p><h2 id="schema-title" className="mt-1 text-xl font-semibold">Visual schema builder</h2><p className="mt-1 text-xs text-muted-foreground">Configure the generated_assets collection.</p></div><button type="button" onClick={addField} className="flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground"><Plus className="h-3.5 w-3.5" />Add field</button></div>
-              <div className="overflow-hidden rounded-md border border-border bg-card">
-                <div className="grid grid-cols-[1fr_130px_90px_40px] gap-3 border-b border-border bg-muted px-4 py-3 font-mono text-[10px] text-muted-foreground"><span>FIELD NAME</span><span>TYPE</span><span>REQUIRED</span><span /></div>
-                {fields.map((field) => (
-                  <div key={field.id} className="grid grid-cols-[1fr_130px_90px_40px] items-center gap-3 border-b border-border px-4 py-3 last:border-0">
-                    <input aria-label="Field name" value={field.name} onChange={(event) => updateField(field.id, "name", event.target.value)} className="min-w-0 rounded-md border border-input bg-background px-3 py-2 font-mono text-xs outline-none focus:ring-1 focus:ring-ring" />
-                    <select aria-label="Field type" value={field.type} onChange={(event) => updateField(field.id, "type", event.target.value)} className="rounded-md border border-input bg-background px-2 py-2 text-xs outline-none"><option>text</option><option>uuid</option><option>number</option><option>boolean</option><option>timestamp</option></select>
-                    <label className="flex justify-center"><input type="checkbox" checked={field.required} onChange={(event) => updateField(field.id, "required", event.target.checked)} className="h-4 w-4 accent-primary" /></label>
-                    <button type="button" title="Delete field" onClick={() => setFields((current) => current.filter((item) => item.id !== field.id))} className="rounded p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
-                  </div>
-                ))}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">{[["Fields", fields.length], ["Required", fields.filter((field) => field.required).length], ["Relations", 0]].map(([label, value]) => <div key={label} className="rounded-md border border-border bg-card p-4"><p className="font-mono text-[10px] text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></div>)}</div>
-            </section>
-          )}
-
-          {tab === "logs" && (
-            <section aria-labelledby="logs-title" className="space-y-4">
-              <div><p className="font-mono text-[10px] text-chart-2">DIAGNOSTIC COVERAGE</p><h2 id="logs-title" className="mt-1 text-xl font-semibold">Runtime log monitor</h2><p className="mt-1 text-xs text-muted-foreground">Inspect sandbox, schema, and system events.</p></div>
-              <div className="overflow-hidden rounded-md border border-border bg-card">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted p-3">
-                  <div className="relative min-w-0 flex-1 sm:max-w-xs"><Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter runtime messages" className="w-full rounded-md border border-input bg-background py-2 pl-9 pr-3 text-xs outline-none focus:ring-1 focus:ring-ring" /></div>
-                  <div className="flex gap-2"><button type="button" onClick={() => setLogs(INITIAL_LOGS)} className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:bg-accent">Reset</button><button type="button" onClick={() => setLogs([])} className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:bg-accent">Clear</button></div>
-                </div>
-                <div className="min-h-[420px] bg-background p-4 font-mono text-xs">
-                  {visibleLogs.length ? visibleLogs.map((log, index) => <div key={`${log.time}-${index}`} className="grid grid-cols-[70px_58px_1fr] gap-3 border-b border-border/60 py-3 last:border-0"><span className="text-muted-foreground">{log.time}</span><span className="text-chart-2">{log.level}</span><span className="text-foreground">{log.message}</span></div>) : <div className="flex h-80 flex-col items-center justify-center text-muted-foreground"><Terminal className="mb-3 h-6 w-6" /><span>No matching runtime events</span></div>}
-                </div>
-              </div>
-            </section>
-          )}
-
-          <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 font-mono text-[10px] text-muted-foreground">
-            <span className="flex items-center gap-2"><Activity className="h-3.5 w-3.5 text-chart-2" />Render fidelity 100% · Interactivity 100%</span>
-            <span className="flex items-center gap-2"><CirclePlus className="h-3.5 w-3.5" />AuraCraft Runtime v1.0</span>
-          </footer>
-        </div>
       </main>
     </div>
   );
+}
+
+function ToolButton({ title, active, onClick, children }: { title: string; active?: boolean; onClick: () => void; children: React.ReactElement<{ className?: string }> }) {
+  return <button type="button" title={title} aria-label={title} onClick={onClick} className={`grid h-8 w-8 shrink-0 place-items-center rounded-md transition ${active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>{children && <span className="[&>svg]:h-3.5 [&>svg]:w-3.5">{children}</span>}</button>;
+}
+
+function SettingsSection({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return <section><div className="mb-4 flex items-center gap-2 text-sm font-semibold"><span className="text-primary [&>svg]:h-4 [&>svg]:w-4">{icon}</span><h3>{title}</h3></div><div>{children}</div></section>;
+}
+
+function Slider({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return <label className="mb-4 block last:mb-0"><span className="mb-2 flex items-center justify-between text-xs"><span>{label}</span><span className="min-w-10 rounded bg-muted px-2 py-1 text-center font-mono text-[10px] text-primary" dir="ltr">{value > 0 ? `+${value}` : value}</span></span><input type="range" min="-50" max="50" value={value} onChange={(event) => onChange(Number(event.target.value))} className="editor-range w-full" /></label>;
+}
+
+function EditorSelect({ label, options }: { label: string; options: readonly string[] }) {
+  return <label className="mb-3 block last:mb-0"><span className="mb-1.5 block text-[11px] text-muted-foreground">{label}</span><span className="relative block"><select className="w-full appearance-none rounded-md border border-border bg-background px-3 py-2.5 pl-9 text-xs outline-none transition focus:border-primary" defaultValue={options[0]}>{options.map((option) => <option key={option}>{option}</option>)}</select><ChevronDown className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" /></span></label>;
 }

@@ -59,6 +59,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-editor-canvas: var(--editor-canvas);
+  --color-editor-stage: var(--editor-stage);
 }
 
 :root {
@@ -98,19 +100,19 @@
 }
 
 .dark {
-  --background: oklch(0.129 0.042 264.695);
+  --background: oklch(0.145 0.026 265);
   --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
+  --card: oklch(0.18 0.028 264);
   --card-foreground: oklch(0.984 0.003 247.858);
   --popover: oklch(0.208 0.042 265.755);
   --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
+  --primary: oklch(0.62 0.2 275);
+  --primary-foreground: oklch(0.985 0.003 250);
   --secondary: oklch(0.279 0.041 260.031);
   --secondary-foreground: oklch(0.984 0.003 247.858);
   --muted: oklch(0.279 0.041 260.031);
   --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
+  --accent: oklch(0.245 0.04 270);
   --accent-foreground: oklch(0.984 0.003 247.858);
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.984 0.003 247.858);
@@ -130,6 +132,9 @@
   --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.551 0.027 264.364);
+  --editor-canvas: oklch(0.13 0.02 266);
+  --editor-stage: oklch(0.105 0.015 266);
+  --editor-grid: oklch(0.35 0.025 266 / 0.24);
 }
 
 @layer base {
@@ -140,5 +145,31 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+  }
+}
+
+@utility editor-range {
+  height: 0.25rem;
+  cursor: pointer;
+  appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(to left, var(--primary) 0 50%, var(--muted) 50% 100%);
+
+  &::-webkit-slider-thumb {
+    height: 0.875rem;
+    width: 0.875rem;
+    appearance: none;
+    border: 2px solid var(--primary-foreground);
+    border-radius: 999px;
+    background: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent);
+  }
+
+  &::-moz-range-thumb {
+    height: 0.75rem;
+    width: 0.75rem;
+    border: 2px solid var(--primary-foreground);
+    border-radius: 999px;
+    background: var(--primary);
   }
 }
