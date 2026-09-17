@@ -1,6 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { Lock, Mail, Download, Sparkles, Zap, Loader2, ScanLine, PanelsTopLeft } from "lucide-react";
+import {
+  Lock,
+  Mail,
+  Download,
+  Sparkles,
+  Zap,
+  Loader2,
+  ScanLine,
+  PanelsTopLeft,
+} from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 
 export const Route = createFileRoute("/")({
@@ -50,7 +59,9 @@ type Creation = {
 
 const TOKEN_COST = 5;
 
-const IMAGE_API_BASE_URL = (import.meta.env['VITE_IMAGE_API_URL'] as string | undefined) || "https://image.pollinations.ai/prompt";
+const IMAGE_API_BASE_URL =
+  (import.meta.env["VITE_IMAGE_API_URL"] as string | undefined) ||
+  "https://image.pollinations.ai/prompt";
 
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
@@ -78,8 +89,9 @@ function Index() {
   const [tokens, setTokens] = useState(150);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState<Ratio>("1:1");
-  const [culturalBackground, setCulturalBackground] =
-    useState<CulturalBackground>("Middle Eastern / Mediterranean");
+  const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>(
+    "Middle Eastern / Mediterranean",
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
@@ -100,7 +112,7 @@ function Index() {
 
     const { width, height } = RATIOS[ratio];
     const finalPrompt = optimizePrompt(text, culturalBackground);
-    
+
     const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
       finalPrompt,
     )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
@@ -155,11 +167,17 @@ function Index() {
             <Zap className="w-3.5 h-3.5" />
             <span>{tokens} ⚡ tokens</span>
           </div>
-          <Link to="/enhance" className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2">
+          <Link
+            to="/enhance"
+            className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
+          >
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
           </Link>
-          <Link to="/workspace" className="px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-100 font-bold text-xs hover:bg-slate-700 transition flex items-center gap-2">
+          <Link
+            to="/workspace"
+            className="px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 text-slate-100 font-bold text-xs hover:bg-slate-700 transition flex items-center gap-2"
+          >
             <PanelsTopLeft className="w-3.5 h-3.5" />
             <span>Workspace</span>
           </Link>
@@ -190,7 +208,9 @@ function Index() {
 
             <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
               <span className="text-xs text-slate-400">Balance</span>
-              <span className="text-xs font-mono font-bold text-indigo-300">{tokens} ⚡ tokens</span>
+              <span className="text-xs font-mono font-bold text-indigo-300">
+                {tokens} ⚡ tokens
+              </span>
             </div>
 
             <div>

@@ -24,17 +24,12 @@ export default defineTool({
     if (!ctx.isAuthenticated()) throw new ToolError("Sign in is required.");
 
     const target =
-      orientation === "landscape"
-        ? { width: 3840, height: 2160 }
-        : { width: 2160, height: 3840 };
+      orientation === "landscape" ? { width: 3840, height: 2160 } : { width: 2160, height: 3840 };
     const projectedSsim = Math.min(
       0.998,
       0.9 + denoiseStrength * 0.00035 + artifactCorrection * 0.00055,
     );
-    const projectedPsnr = Math.min(
-      48,
-      28 + denoiseStrength * 0.08 + edgeSharpening * 0.1,
-    );
+    const projectedPsnr = Math.min(48, 28 + denoiseStrength * 0.08 + edgeSharpening * 0.1);
     const result = {
       target,
       settings: { denoiseStrength, artifactCorrection, edgeSharpening },

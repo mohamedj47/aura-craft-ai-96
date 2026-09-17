@@ -1,6 +1,6 @@
 # AuraCraft Studio
 
-IMPORTANT: Do NOT redesign, do NOT change the CSS styles, and do NOT alter the gorgeous UI/colors of the uploaded project. Keep the original HTML/CSS structure from the ZIP 100% intact as a pixel-perfect clone. 
+IMPORTANT: Do NOT redesign, do NOT change the CSS styles, and do NOT alter the gorgeous UI/colors of the uploaded project. Keep the original HTML/CSS structure from the ZIP 100% intact as a pixel-perfect clone.
 
 Please perform only the following functional upgrades and text replacements:
 
@@ -28,11 +28,11 @@ Please perform only the following functional upgrades and text replacements:
 
    - Map the user's selected Aspect Ratio from the existing sidebar selectors to actual dimensions:
 
-     * If 1:1 is selected -> width: 1024, height: 1024
+     - If 1:1 is selected -> width: 1024, height: 1024
 
-     * If 16:9 is selected -> width: 1024, height: 576
+     - If 16:9 is selected -> width: 1024, height: 576
 
-     * If 9:16 is selected -> width: 576, height: 1024
+     - If 9:16 is selected -> width: 576, height: 1024
 
    - Inject the generated image URL directly into the existing gallery/generation feed container, using the exact same card layout, animations, and hover effects that are already present in the uploaded CSS.
 

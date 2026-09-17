@@ -53,7 +53,10 @@ export default function LivingPortrait() {
   const draw = useCallback((time: number) => {
     const canvas = canvasRef.current;
     const img = imageRef.current;
-    if (!canvas || !img) { animRef.current = requestAnimationFrame(draw); return; }
+    if (!canvas || !img) {
+      animRef.current = requestAnimationFrame(draw);
+      return;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const source: CanvasImageSource = offscreenRef.current ?? img;
@@ -92,8 +95,7 @@ export default function LivingPortrait() {
 
         // Micro-nystagmus in eye zone (rows 20-35% from top, cols 30-70%)
         const inEyeZone =
-          row / GRID > 0.2 && row / GRID < 0.38 &&
-          col / GRID > 0.3 && col / GRID < 0.7;
+          row / GRID > 0.2 && row / GRID < 0.38 && col / GRID > 0.3 && col / GRID < 0.7;
         if (inEyeZone) {
           dx += (Math.random() - 0.5) * 0.6;
           dy += (Math.random() - 0.5) * 0.4;
@@ -151,10 +153,17 @@ export default function LivingPortrait() {
     if (!canvas) return;
     chunksRef.current = [];
     const stream = canvas.captureStream(60);
-    const preferredTypes = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+    const preferredTypes = [
+      "video/mp4;codecs=avc1",
+      "video/mp4",
+      "video/webm;codecs=vp9",
+      "video/webm",
+    ];
     const mimeType = preferredTypes.find((type) => MediaRecorder.isTypeSupported(type));
     const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
     recorder.onstop = () => {
       setExporting(true);
       const outputType = recorder.mimeType || "video/webm";
@@ -193,7 +202,9 @@ export default function LivingPortrait() {
         <div
           ref={containerRef}
           onMouseMove={onMouseMove}
-          onMouseLeave={() => { mouseRef.current = { x: 0.5, y: 0.5 }; }}
+          onMouseLeave={() => {
+            mouseRef.current = { x: 0.5, y: 0.5 };
+          }}
           className="relative aspect-[4/5] max-h-[680px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
         >
           <canvas ref={canvasRef} className="h-full w-full" />
@@ -217,11 +228,22 @@ export default function LivingPortrait() {
         <aside className="h-fit space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <div>
             <h3 className="text-sm font-bold text-white">Avatar Controller</h3>
-            <p className="mt-1 text-xs leading-5 text-slate-500">Move your pointer across the portrait to direct the simulated head pose.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500">
+              Move your pointer across the portrait to direct the simulated head pose.
+            </p>
           </div>
-          {["Sinusoidal breathing mesh", "Micro-nystagmus eye field", "Subsurface warmth pulse", "Pointer parallax tracking"].map((label) => (
-            <div key={label} className="flex items-center gap-2 border-b border-slate-800 pb-3 text-xs text-slate-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{label}
+          {[
+            "Sinusoidal breathing mesh",
+            "Micro-nystagmus eye field",
+            "Subsurface warmth pulse",
+            "Pointer parallax tracking",
+          ].map((label) => (
+            <div
+              key={label}
+              className="flex items-center gap-2 border-b border-slate-800 pb-3 text-xs text-slate-300"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              {label}
             </div>
           ))}
           <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-700 px-4 py-2.5 text-xs font-bold text-slate-200 transition hover:border-indigo-500">
@@ -237,7 +259,11 @@ export default function LivingPortrait() {
               disabled={!imageSrc || exporting}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-40"
             >
-              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
+              {exporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Video className="h-4 w-4" />
+              )}
               Record Cinematic Video
             </motion.button>
           ) : (
@@ -250,7 +276,10 @@ export default function LivingPortrait() {
               <Square className="h-4 w-4" /> Stop & Download
             </motion.button>
           )}
-          <p className="flex items-center justify-center gap-1.5 text-center text-[10px] text-slate-500"><Download className="h-3 w-3" />MP4 when supported · WebM fallback</p>
+          <p className="flex items-center justify-center gap-1.5 text-center text-[10px] text-slate-500">
+            <Download className="h-3 w-3" />
+            MP4 when supported · WebM fallback
+          </p>
         </aside>
       </div>
     </section>

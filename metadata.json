@@ -1,0 +1,6 @@
+{
+  "name": "AuraCraft Studio",
+  "description": "AI image generation studio with dark aesthetic, token credit system, aspect ratio controls, and instant generation feed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
