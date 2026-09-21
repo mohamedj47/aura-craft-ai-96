@@ -19,8 +19,10 @@ import {
   Upload,
   WandSparkles,
   ZoomIn,
+  Compass,
 } from "lucide-react";
 import editorPortrait from "@/assets/editor-portrait.jpg";
+import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 
 export const Route = createFileRoute("/workspace")({
   head: () => ({
@@ -125,13 +127,88 @@ function ImageWorkspace() {
           >
             <Redo2 className="h-4 w-4" />
           </button>
+          <Link
+            to="/gallery"
+            className="flex h-9 items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-950/40 px-3 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-900/50 hover:text-white"
+          >
+            <span>🖼️ معرض الصور</span>
+          </Link>
+          <Link
+            to="/anatomy"
+            className="flex h-9 items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-950/40 px-3 text-xs font-semibold text-amber-300 transition hover:bg-amber-900/50 hover:text-white"
+          >
+            <Compass className="h-4 w-4 text-amber-400" />
+            <span className="hidden sm:inline">AnatomaArt</span>
+          </Link>
           <button
             type="button"
-            onClick={() => setSaved(true)}
+            onClick={() => {
+              setSaved(true);
+              setTimeout(() => setSaved(false), 4000);
+
+              // Render edited image onto an offscreen canvas with adjustments filter applied
+              try {
+                const img = new Image();
+                img.crossOrigin = "anonymous";
+                img.onload = () => {
+                  const offscreenCanvas = document.createElement("canvas");
+                  offscreenCanvas.width = img.naturalWidth || 1200;
+                  offscreenCanvas.height = img.naturalHeight || 1500;
+                  const ctx = offscreenCanvas.getContext("2d");
+                  if (ctx) {
+                    ctx.filter = `brightness(${100 + adjustments.brightness}%) contrast(${100 + adjustments.contrast}%) saturate(${100 + adjustments.saturation}%)`;
+                    ctx.drawImage(img, 0, 0, offscreenCanvas.width, offscreenCanvas.height);
+                    offscreenCanvas.toBlob((blob) => {
+                      if (!blob) {
+                        autoSaveGeneratedImage({
+                          image_url: image,
+                          prompt: `صورة معدلة بالمحرر (سطوع: ${adjustments.brightness}%, تباين: ${adjustments.contrast}%, تشبع: ${adjustments.saturation}%)`,
+                          source: "workspace",
+                        }).catch((e) => console.warn("Auto-save workspace error:", e));
+                        return;
+                      }
+                      const blobUrl = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = blobUrl;
+                      a.download = "auracraft-edited-image.png";
+                      a.click();
+                      URL.revokeObjectURL(blobUrl);
+
+                      autoSaveGeneratedImage({
+                        id: `img_workspace_${Date.now()}`,
+                        image_url: blobUrl,
+                        blob,
+                        prompt: `صورة معدلة بالمحرر الذكي (سطوع: ${adjustments.brightness}%, تباين: ${adjustments.contrast}%, تشبع: ${adjustments.saturation}%)`,
+                        source: "workspace",
+                        width: offscreenCanvas.width,
+                        height: offscreenCanvas.height,
+                      }).catch((e) => console.warn("Auto-save workspace error:", e));
+                    }, "image/png");
+                  }
+                };
+                img.onerror = () => {
+                  autoSaveGeneratedImage({
+                    image_url: image,
+                    prompt: `صورة معدلة بالمحرر (سطوع: ${adjustments.brightness}%, تباين: ${adjustments.contrast}%, تشبع: ${adjustments.saturation}%)`,
+                    source: "workspace",
+                  }).catch((e) => console.warn("Auto-save workspace error:", e));
+                };
+                img.src = image;
+              } catch (err) {
+                console.warn("Workspace canvas export error:", err);
+                autoSaveGeneratedImage({
+                  image_url: image,
+                  prompt: `صورة معدلة بالمحرر (سطوع: ${adjustments.brightness}%, تباين: ${adjustments.contrast}%, تشبع: ${adjustments.saturation}%)`,
+                  source: "workspace",
+                }).catch((e) => console.warn("Auto-save workspace error:", e));
+              }
+            }}
             className="flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
           >
             {saved ? <Check className="h-4 w-4" /> : <Download className="h-4 w-4" />}
-            <span className="hidden sm:inline">{saved ? "تم الحفظ" : "تصدير الصورة"}</span>
+            <span className="hidden sm:inline">
+              {saved ? "تم الحفظ في المعرض ✓" : "تصدير وحفظ الصورة"}
+            </span>
           </button>
         </div>
       </header>

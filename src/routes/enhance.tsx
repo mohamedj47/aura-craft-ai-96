@@ -9,10 +9,12 @@ import {
   Terminal,
   Upload,
   Zap,
+  Compass,
 } from "lucide-react";
 import artifactHands from "@/assets/artifact-hands.jpg";
 import artifactTexture from "@/assets/artifact-texture.jpg";
 import artifactNoise from "@/assets/artifact-noise.jpg";
+import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 
 export const Route = createFileRoute("/enhance")({
   head: () => ({
@@ -110,6 +112,42 @@ function EnhanceLab() {
     }
     setComplete(true);
     setProcessing(false);
+
+    // Automatically save the enhanced 4K result to Gallery
+    try {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.onload = () => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const landscape = image.width >= image.height;
+        canvas.width = landscape ? 3840 : 2160;
+        canvas.height = landscape ? 2160 : 3840;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.filter = `contrast(${1 + artifact / 500}) saturate(${1 + artifact / 1000}) blur(${denoise > 70 ? 0.15 : 0}px)`;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        ctx.filter = "none";
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const objectUrl = URL.createObjectURL(blob);
+          autoSaveGeneratedImage({
+            id: `img_enhance_${Date.now()}`,
+            image_url: objectUrl,
+            blob,
+            prompt: "صورة محسنة بدقة 4K فائقة الوضوح (Neural 4K Super-Resolution Artifact Healed)",
+            source: "enhance-4k",
+            width: canvas.width,
+            height: canvas.height,
+          }).catch((err) => console.warn("Auto-save enhance error:", err));
+        }, "image/png");
+      };
+      image.src = source;
+    } catch (e) {
+      console.warn("Auto-save enhance execution warning:", e);
+    }
   };
 
   const exportImage = () => {
@@ -136,6 +174,16 @@ function EnhanceLab() {
         anchor.download = "auracraft-enhanced-4k.png";
         anchor.click();
         URL.revokeObjectURL(url);
+
+        // Auto-save enhanced image to gallery
+        autoSaveGeneratedImage({
+          image_url: url,
+          blob,
+          prompt: "صورة محسنة بدقة 4K فائقة الوضوح (Neural 4K Super-Resolution Artifact Healed)",
+          source: "enhance-4k",
+          width: canvas.width,
+          height: canvas.height,
+        }).catch((err) => console.warn("Auto-save enhance error:", err));
       }, "image/png");
     };
     image.src = source;
@@ -162,10 +210,25 @@ function EnhanceLab() {
             <p className="font-mono text-xs text-cyan-400">NEURAL VISION PIPELINE // ONLINE</p>
           </div>
         </div>
-        <span className="hidden items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-400 sm:flex">
-          <Activity className="h-3.5 w-3.5" />
-          LOCAL SIMULATION
-        </span>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/gallery"
+            className="flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 px-3.5 py-2 text-xs font-bold text-indigo-300 transition hover:bg-indigo-900/50 hover:text-white"
+          >
+            <span>🖼️ معرض الصور</span>
+          </Link>
+          <Link
+            to="/anatomy"
+            className="flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3.5 py-2 text-xs font-bold text-amber-300 transition hover:bg-amber-900/50 hover:text-white"
+          >
+            <Compass className="h-3.5 w-3.5 text-amber-400" />
+            <span className="hidden sm:inline">AnatomaArt</span>
+          </Link>
+          <span className="hidden items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-400 sm:flex">
+            <Activity className="h-3.5 w-3.5" />
+            LOCAL SIMULATION
+          </span>
+        </div>
       </header>
 
       <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
