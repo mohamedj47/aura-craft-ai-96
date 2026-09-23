@@ -1,5 +1,478 @@
-import ImageToVideo from "./ImageToVideo";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { motion } from "motion/react";
+import {
+  Upload,
+  Video,
+  Download,
+  Loader2,
+  AlertCircle,
+  Sparkles,
+  CheckCircle2,
+} from "lucide-react";
+import { generateWanVideoServerFn } from "@/lib/video.functions";
+import type { CameraMotion, MotionLevel, VideoStyle } from "@/lib/video-prompt";
+
+const GRID = 20;
 
 export default function LivingPortrait() {
-  return <ImageToVideo />;
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const offscreenRef = useRef<OffscreenCanvas | null>(null);
+  const animRef = useRef<number>(0);
+  const mouseRef = useRef({ x: 0.5, y: 0.5 });
+
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [userPrompt, setUserPrompt] = useState("");
+  const [duration, setDuration] = useState<5 | 10>(5);
+  const [cameraMotion, setCameraMotion] = useState<CameraMotion>("static");
+  const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
+  const [style, setStyle] = useState<VideoStyle>("cinematic");
+  const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16">("1:1");
+
+  const [generating, setGenerating] = useState(false);
+  const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
+
+  // --- File loading ---
+  const loadFile = (file?: File) => {
+    if (!file?.type.startsWith("image/")) return;
+    setStatusMessage(null);
+    setIsQuotaExhausted(false);
+    setGeneratedVideoUrl(null);
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImageBase64(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      imageRef.current = img;
+      if (typeof OffscreenCanvas !== "undefined") {
+        const offscreen = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+        const offscreenContext = offscreen.getContext("2d");
+        offscreenContext?.drawImage(img, 0, 0);
+        offscreenRef.current = offscreen;
+      }
+      setImageSrc(url);
+    };
+    img.src = url;
+  };
+
+  const onFileChange = (e: ChangeEvent<HTMLInputElement>) => loadFile(e.target.files?.[0]);
+
+  // --- Canvas interactive preview loop ---
+  const draw = useCallback((time: number) => {
+    const canvas = canvasRef.current;
+    const img = imageRef.current;
+    if (!canvas || !img) {
+      animRef.current = requestAnimationFrame(draw);
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const source: CanvasImageSource = offscreenRef.current ?? img;
+    const sourceWidth = offscreenRef.current?.width ?? img.naturalWidth;
+    const sourceHeight = offscreenRef.current?.height ?? img.naturalHeight;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const t = time * 0.001;
+    const mx = mouseRef.current.x;
+    const my = mouseRef.current.y;
+
+    const parallaxX = (mx - 0.5) * 12;
+    const parallaxY = (my - 0.5) * 8;
+
+    const cellW = W / GRID;
+    const cellH = H / GRID;
+
+    for (let row = 0; row < GRID; row++) {
+      for (let col = 0; col < GRID; col++) {
+        const sx = (col / GRID) * sourceWidth;
+        const sy = (row / GRID) * sourceHeight;
+        const sw = sourceWidth / GRID;
+        const sh = sourceHeight / GRID;
+
+        let dx = col * cellW + parallaxX;
+        let dy = row * cellH + parallaxY;
+
+        const breathAmp = 1.8 * Math.sin((row / GRID) * Math.PI);
+        dy += Math.sin(t * 1.6) * breathAmp;
+
+        const inEyeZone =
+          row / GRID > 0.2 && row / GRID < 0.38 && col / GRID > 0.3 && col / GRID < 0.7;
+        if (inEyeZone) {
+          dx += (Math.random() - 0.5) * 0.6;
+          dy += (Math.random() - 0.5) * 0.4;
+        }
+
+        ctx.drawImage(source, sx, sy, sw, sh, dx, dy, cellW + 0.5, cellH + 0.5);
+      }
+    }
+
+    const pulse = 0.04 + 0.025 * Math.sin(t * 2.4);
+    const grad = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.08, W * 0.5, H * 0.42, W * 0.55);
+    grad.addColorStop(0, `rgba(255, 160, 80, ${pulse})`);
+    grad.addColorStop(1, "rgba(255, 160, 80, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    animRef.current = requestAnimationFrame(draw);
+  }, []);
+
+  useEffect(() => {
+    animRef.current = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(animRef.current);
+  }, [draw]);
+
+  useEffect(() => {
+    const resize = () => {
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) return;
+      const rect = container.getBoundingClientRect();
+      canvas.width = rect.width * window.devicePixelRatio;
+      canvas.height = rect.height * window.devicePixelRatio;
+      canvas.style.width = `${rect.width}px`;
+      canvas.style.height = `${rect.height}px`;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [imageSrc]);
+
+  const onMouseMove = (e: React.MouseEvent) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    mouseRef.current = {
+      x: (e.clientX - rect.left) / rect.width,
+      y: (e.clientY - rect.top) / rect.height,
+    };
+  };
+
+  // --- Real Wan 2.2 Video Generation ---
+  // ZERO FAKE FALLBACK: If Wan 2.2 fails or quota is exhausted, no fake canvas video is recorded!
+  const handleGenerateVideo = async () => {
+    if (!imageBase64 && !imageSrc) return;
+    setGenerating(true);
+    setStatusMessage(null);
+    setIsQuotaExhausted(false);
+
+    try {
+      const targetImage = imageBase64 || imageSrc || "";
+      const res = await generateWanVideoServerFn({
+        data: {
+          image: targetImage,
+          userPrompt,
+          uiCameraMotion: cameraMotion,
+          uiMotionLevel: motionLevel,
+          uiDuration: duration,
+          uiStyle: style,
+          uiAspectRatio: aspectRatio,
+        },
+      });
+
+      if (res.status === "QUOTA_EXHAUSTED") {
+        setIsQuotaExhausted(true);
+        setStatusMessage(
+          res.error ||
+            "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
+        );
+        return;
+      }
+
+      if (res.success && res.videoUrl) {
+        setGeneratedVideoUrl(res.videoUrl);
+        setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+      } else {
+        setStatusMessage(res.error || "فشل توليد الفيديو. يرجى المحاولة لاحقاً.");
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("ZeroGPU") || msg.includes("quota") || msg.includes("429")) {
+        setIsQuotaExhausted(true);
+        setStatusMessage(
+          "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
+        );
+      } else {
+        setStatusMessage("حدث خطأ أثناء الاتصال بمولد الفيديو Wan 2.2.");
+      }
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <section className="border-t border-slate-800 pt-10">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="font-mono text-xs font-bold text-indigo-400">
+            WAN 2.2 IMAGE-TO-VIDEO ENGINE
+          </p>
+          <h2 className="mt-1 text-2xl font-extrabold text-white">
+            Living Portrait & Video Studio
+          </h2>
+        </div>
+        <span className="font-mono text-[10px] text-slate-500">WAN 2.2 · REAL AI VIDEO</span>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        {/* Visual Preview / Video Player */}
+        <div
+          ref={containerRef}
+          onMouseMove={onMouseMove}
+          onMouseLeave={() => {
+            mouseRef.current = { x: 0.5, y: 0.5 };
+          }}
+          className="relative aspect-[4/5] max-h-[680px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 flex items-center justify-center"
+        >
+          {generatedVideoUrl ? (
+            <div className="relative h-full w-full flex flex-col items-center justify-center bg-black">
+              <video
+                src={generatedVideoUrl}
+                controls
+                autoPlay
+                loop
+                playsInline
+                className="h-full w-full object-contain"
+              />
+              <div className="absolute top-4 left-4 flex items-center gap-2 rounded-lg bg-emerald-950/80 px-3 py-1.5 font-mono text-xs text-emerald-400 border border-emerald-500/30">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Wan 2.2 AI Video
+              </div>
+            </div>
+          ) : (
+            <>
+              <canvas ref={canvasRef} className="h-full w-full" />
+              {!imageSrc && (
+                <label className="absolute inset-0 flex cursor-pointer flex-col items-center justify-center gap-3 text-center">
+                  <span className="flex h-14 w-14 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+                    <Upload className="h-6 w-6" />
+                  </span>
+                  <span className="text-sm font-bold text-slate-200">
+                    Upload an image for Wan 2.2 Video
+                  </span>
+                  <span className="text-xs text-slate-500">PNG, JPG or WEBP</span>
+                  <input type="file" accept="image/*" onChange={onFileChange} className="hidden" />
+                </label>
+              )}
+            </>
+          )}
+
+          {generating && (
+            <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
+              <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
+              <p className="text-xs font-mono font-bold text-slate-200">
+                Generating authentic video via Wan 2.2...
+              </p>
+              <p className="text-[11px] text-slate-400 text-center max-w-xs px-4">
+                Executing diffusion pipeline on Hugging Face ZeroGPU
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Video & Motion Controls */}
+        <aside className="h-fit space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              <span>Image-to-Video Settings</span>
+            </h3>
+            <p className="mt-1 text-xs leading-5 text-slate-400">
+              Provide motion directions for Wan 2.2. User prompt is the primary source of truth.
+            </p>
+          </div>
+
+          {/* User Prompt Input */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              User Prompt (تعليمات الحركة)
+            </label>
+            <textarea
+              rows={3}
+              value={userPrompt}
+              onChange={(e) => setUserPrompt(e.target.value)}
+              placeholder="e.g. The woman raises her hand and waves at the camera while camera remains completely static..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          {/* Duration */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Duration (المدة)
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[5, 10].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDuration(d as 5 | 10)}
+                  className={`py-1.5 rounded-lg text-xs font-medium transition ${
+                    duration === d
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {d} seconds
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Camera Motion */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Camera Motion (حركة الكاميرا)
+            </label>
+            <select
+              value={cameraMotion}
+              onChange={(e) => setCameraMotion(e.target.value as CameraMotion)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="static">Static (ثابتة - موصى بها)</option>
+              <option value="zoom_in">Zoom In (تكبير تدريجي)</option>
+              <option value="zoom_out">Zoom Out (تصغير تدريجي)</option>
+              <option value="pan_left">Pan Left (تحريك يساراً)</option>
+              <option value="pan_right">Pan Right (تحريك يميناً)</option>
+              <option value="tilt_up">Tilt Up (إمالة لأعلى)</option>
+              <option value="tilt_down">Tilt Down (إمالة لأسفل)</option>
+              <option value="orbit">Orbit (دوران حول الهدف)</option>
+            </select>
+            <p className="mt-1 text-[10px] text-slate-500">
+              * ملحوظة: إذا حددت حركة كاميرا صريحة في نص الـPrompt، ستكون لها الأولوية.
+            </p>
+          </div>
+
+          {/* Motion Level */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Motion Level (مستوى الحركة)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(["low", "medium", "high"] as MotionLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setMotionLevel(lvl)}
+                  className={`py-1.5 rounded-lg text-xs font-medium capitalize transition ${
+                    motionLevel === lvl
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Style */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Style (النمط)</label>
+            <select
+              value={style}
+              onChange={(e) => setStyle(e.target.value as VideoStyle)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+            >
+              <option value="cinematic">Cinematic (سينمائي)</option>
+              <option value="realistic">Realistic (واقعي)</option>
+              <option value="anime">Anime (أنمي)</option>
+              <option value="3d">3D Render (ثلاثي الأبعاد)</option>
+              <option value="vibrant">Vibrant (ألوان مشبعة)</option>
+              <option value="none">None (بدون تعديل)</option>
+            </select>
+          </div>
+
+          {/* Aspect Ratio */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Aspect Ratio (الأبعاد)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {(["1:1", "16:9", "9:16"] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setAspectRatio(r)}
+                  className={`py-1.5 rounded-lg text-xs font-medium transition ${
+                    aspectRatio === r
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Error Message Display */}
+          {statusMessage && (
+            <div
+              className={`rounded-xl border p-3 text-xs flex items-start gap-2 ${
+                isQuotaExhausted
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : generatedVideoUrl
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+              }`}
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{statusMessage}</span>
+            </div>
+          )}
+
+          {/* Image Upload Button */}
+          <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-700 px-4 py-2 text-xs font-bold text-slate-200 transition hover:border-indigo-500">
+            <Upload className="h-4 w-4" /> Replace portrait
+            <input type="file" accept="image/*" onChange={onFileChange} className="hidden" />
+          </label>
+
+          {/* Generate Button */}
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={handleGenerateVideo}
+            disabled={(!imageSrc && !imageBase64) || generating}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-40 shadow-lg shadow-indigo-600/30"
+          >
+            {generating ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Generating with Wan 2.2...</span>
+              </>
+            ) : (
+              <>
+                <Video className="h-4 w-4" />
+                <span>Generate Video with Wan 2.2</span>
+              </>
+            )}
+          </motion.button>
+
+          {/* Download button if video is ready */}
+          {generatedVideoUrl && (
+            <a
+              href={generatedVideoUrl}
+              download={`auracraft-wan2.2-${Date.now()}.mp4`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition"
+            >
+              <Download className="h-4 w-4" />
+              <span>Download MP4</span>
+            </a>
+          )}
+        </aside>
+      </div>
+    </section>
+  );
 }

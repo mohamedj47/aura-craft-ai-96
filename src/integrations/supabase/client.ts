@@ -29,19 +29,28 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+function createMockQueryBuilder(): unknown {
+  const promise = Promise.resolve({ data: [], error: null, count: 0 });
+  const builder: unknown = new Proxy(promise, {
+    get(target, prop) {
+      if (prop === "then") return (target as Promise<unknown>).then.bind(target);
+      if (prop === "catch") return (target as Promise<unknown>).catch.bind(target);
+      if (prop === "finally") return (target as Promise<unknown>).finally.bind(target);
+      if (prop === "single" || prop === "maybeSingle") {
+        return () => Promise.resolve({ data: null, error: null });
+      }
+      return () => builder;
+    },
+  });
+  return builder;
+}
+
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
   // Fall back to process.env for SSR (server-side rendering)
-  const metaEnv =
-    typeof import.meta !== "undefined" && import.meta.env ? import.meta.env : undefined;
-  const SUPABASE_URL =
-    metaEnv?.["VITE_SUPABASE_URL"] ||
-    process.env["SUPABASE_URL"] ||
-    process.env["VITE_SUPABASE_URL"];
+  const SUPABASE_URL = import.meta.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"];
   const SUPABASE_PUBLISHABLE_KEY =
-    metaEnv?.["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
-    process.env["SUPABASE_PUBLISHABLE_KEY"] ||
-    process.env["VITE_SUPABASE_PUBLISHABLE_KEY"];
+    import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || process.env["SUPABASE_PUBLISHABLE_KEY"];
 
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
     const missing = [
@@ -51,26 +60,35 @@ function createSupabaseClient() {
     console.warn(
       `[Supabase] Missing environment variable(s): ${missing.join(", ")}. Using mock fallback client.`,
     );
-    return {
-      auth: {
+    const mockAuth: unknown = new Proxy(
+      {
         getSession: async () => ({ data: { session: null }, error: null }),
         onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
         getUser: async () => ({ data: { user: null }, error: null }),
         signInWithPassword: async () => ({ data: { user: null, session: null }, error: null }),
         signOut: async () => ({ error: null }),
+        setSession: async () => ({ data: { session: null, user: null }, error: null }),
       },
-      from: () => ({
-        select: () => Promise.resolve({ data: [], error: null }),
-        insert: () => Promise.resolve({ data: null, error: null }),
-        update: () => Promise.resolve({ data: null, error: null }),
-        delete: () => Promise.resolve({ data: null, error: null }),
-        upsert: () => Promise.resolve({ data: null, error: null }),
+      {
+        get(target: Record<string, unknown>, prop: string) {
+          if (prop in target) return target[prop];
+          return async () => ({ data: null, error: null });
+        },
+      },
+    );
+
+    return {
+      auth: mockAuth,
+      from: () => createMockQueryBuilder(),
+      channel: () => ({
+        on: () => ({ subscribe: () => ({ unsubscribe: () => {} }) }),
+        subscribe: () => ({ unsubscribe: () => {} }),
       }),
       storage: {
         from: () => ({
-          upload: () => Promise.resolve({ data: null, error: null }),
+          upload: async () => ({ data: null, error: null }),
+          download: async () => ({ data: null, error: null }),
           getPublicUrl: () => ({ data: { publicUrl: "" } }),
-          remove: () => Promise.resolve({ data: null, error: null }),
         }),
       },
     } as unknown as ReturnType<typeof createClient<Database>>;

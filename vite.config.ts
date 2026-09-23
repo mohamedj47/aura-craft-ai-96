@@ -12,41 +12,4 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
-  nitro: {
-    rolldownConfig: {
-      onLog(level, log) {
-        if (log.code === "MODULE_LEVEL_DIRECTIVE" || log.message?.includes("use client")) {
-          return false;
-        }
-      },
-      onwarn(warning) {
-        if (warning.code === "MODULE_LEVEL_DIRECTIVE" || warning.message?.includes("use client")) {
-          return;
-        }
-      },
-    },
-    rollupConfig: {
-      onwarn(warning, warn) {
-        if (warning.code === "MODULE_LEVEL_DIRECTIVE" || warning.message?.includes("use client")) {
-          return;
-        }
-        warn?.(warning);
-      },
-    },
-  },
-  vite: {
-    build: {
-      rollupOptions: {
-        onwarn(warning, warn) {
-          if (
-            warning.code === "MODULE_LEVEL_DIRECTIVE" ||
-            warning.message?.includes("use client")
-          ) {
-            return;
-          }
-          warn(warning);
-        },
-      },
-    },
-  },
 });

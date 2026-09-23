@@ -8,33 +8,7 @@ export type Database = {
   };
   public: {
     Tables: {
-      generated_images: {
-        Row: {
-          id: string;
-          user_id: string | null;
-          image_url: string;
-          prompt: string;
-          created_at: string;
-          source: string | null;
-        };
-        Insert: {
-          id?: string;
-          user_id?: string | null;
-          image_url: string;
-          prompt: string;
-          created_at?: string;
-          source?: string | null;
-        };
-        Update: {
-          id?: string;
-          user_id?: string | null;
-          image_url?: string;
-          prompt?: string;
-          created_at?: string;
-          source?: string | null;
-        };
-        Relationships: [];
-      };
+      [_ in never]: never;
     };
     Views: {
       [_ in never]: never;

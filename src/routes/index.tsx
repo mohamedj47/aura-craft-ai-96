@@ -9,13 +9,8 @@ import {
   Loader2,
   ScanLine,
   PanelsTopLeft,
-  Check,
-  Images,
-  Globe,
-  Compass,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
-import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -41,216 +36,13 @@ export const Route = createFileRoute("/")({
 type Ratio = "1:1" | "16:9" | "9:16";
 
 type CulturalBackground =
-  | "auto"
-  | "Egyptian"
   | "Middle Eastern / Mediterranean"
+  | "Egyptian"
   | "European"
   | "Latin American"
   | "African"
   | "Asian"
   | "Diverse";
-
-type ImageStyle = "photo" | "raw" | "cinematic" | "digital-art";
-
-interface CharacterCountry {
-  code: string;
-  nameAr: string;
-  nameEn: string;
-  flag: string;
-  regionalStyling: string;
-  traditionalAesthetics: string;
-  culturalElements: string[];
-  stylingPrompt: string;
-}
-
-const CHARACTER_COUNTRIES: CharacterCountry[] = [
-  {
-    code: "none",
-    nameAr: "تلقائي / حسب نص الوصف",
-    nameEn: "Auto / Prompt Defined",
-    flag: "🌐",
-    regionalStyling: "يتم تحديد الطابع والبيئة تلقائياً من نص الوصف دون فرض طراز إقليمي مسبق.",
-    traditionalAesthetics: "جماليات مرنة متوافقة تماماً مع سياق الوصف.",
-    culturalElements: ["مرن", "متعدد الثقافات", "طبيعي"],
-    stylingPrompt: "",
-  },
-  {
-    code: "EG",
-    nameAr: "مصر",
-    nameEn: "Egypt",
-    flag: "🇪🇬",
-    regionalStyling:
-      "طابع مصري أصيل يدمج بين الأناقة التراثية النيلية ودفء العمارة المصرية والمتوسطية.",
-    traditionalAesthetics:
-      "أردية وأقمشة تراثية ناعمة، درجات ترابية وذهبية دافئة، تفاصيل حجرية عريقة.",
-    culturalElements: [
-      "نقوش مصرية أصيلة",
-      "درجات حجرية ونيليّة",
-      "دفء ضوء شمس وادي النيل",
-      "أقمشة كتانية وقطنية كلاسيكية",
-    ],
-    stylingPrompt:
-      "authentic Egyptian regional styling, traditional Egyptian aesthetic nuances, warm Mediterranean and Nile valley architectural ambient tones, subtle authentic Egyptian cultural motifs",
-  },
-  {
-    code: "JP",
-    nameAr: "اليابان",
-    nameEn: "Japan",
-    flag: "🇯🇵",
-    regionalStyling:
-      "جماليات الوابي-سابي والبساطة الهادئة المستوحاة من العمارة الخشبية وتناغم الطبيعة.",
-    traditionalAesthetics: "خطوط تصميم نظيفة متوازنة، درجات خشبية طبيعية، أناقة مينيمالية عريقة.",
-    culturalElements: [
-      "فلسفة Wabi-Sabi",
-      "أقمشة حريرية وقطنية منسوجة",
-      "إضاءة نهارية ناعمة ومنتشرة",
-      "زخارف يابانية راقية",
-    ],
-    stylingPrompt:
-      "authentic Japanese regional styling, traditional Japanese aesthetic balance, refined Japanese cultural motifs, subtle harmonious textures, elegant serene composition",
-  },
-  {
-    code: "BR",
-    nameAr: "البرازيل",
-    nameEn: "Brazil",
-    flag: "🇧🇷",
-    regionalStyling:
-      "طاقة بصرية نابضة بالحياة، دفء استوائي ساحلي وألوان غنية تعكس التنوع الثقافي البرازيلي.",
-    traditionalAesthetics: "ألوان استوائية حيوية، أنسجة عضوية مريحة، إضاءة شمسية مشرقة ومبهجة.",
-    culturalElements: [
-      "حيوية استوائية",
-      "تنوع لوني طبيعي",
-      "طابع بوهيمي ساحلي",
-      "تفاصيل معمارية حارة",
-    ],
-    stylingPrompt:
-      "authentic Brazilian regional styling, vibrant Brazilian cultural aesthetics, lush tropical architectural warmth, rich dynamic cultural vibrancy",
-  },
-  {
-    code: "MA",
-    nameAr: "المغرب",
-    nameEn: "Morocco",
-    flag: "🇲🇦",
-    regionalStyling:
-      "طراز أندلسي مغاربي غني بالنقوش الهندسية والفسيفساء والخشب المنقوش وأقواس الأبواب العريقة.",
-    traditionalAesthetics:
-      "زليج هندسي متقن، درجات التراكوتا والطين الأطلسي والأزرق النيلي، تطريزات تقليدية.",
-    culturalElements: [
-      "فن الزليج Zellij",
-      "أقواس وزخارف مغاربية",
-      "أقمشة صوفية وحريرية مطرزة",
-      "فوانيس نحاسية وإضاءة دافئة",
-    ],
-    stylingPrompt:
-      "authentic Moroccan regional styling, traditional Maghrebi architectural aesthetics, intricate zellij geometric patterns, warm terracotta and indigo earth tones, handcrafted cultural elegance",
-  },
-  {
-    code: "FR",
-    nameAr: "فرنسا",
-    nameEn: "France",
-    flag: "🇫🇷",
-    regionalStyling:
-      "كلاسيكية باريسية وأناقة بروفنسالية رفيعة مع اهتمام فائق بالإضاءة المتناغمة وتفاصيل الأبنية الحجرية.",
-    traditionalAesthetics:
-      "عمارة هوسمانية فخمة، درجات حجر الكلس الفاتح، خامات أنيقة وراقية بتدرجات هادئة.",
-    culturalElements: [
-      "أناقة باريسية كلاسيكية",
-      "طراز بروفنسال الهادئ",
-      "شرفات حجرية وحديد مشغول",
-      "إضاءة أوروبية ناعمة",
-    ],
-    stylingPrompt:
-      "authentic French regional styling, classic French provincial and Parisian aesthetics, refined architectural elegance, soft natural light, timeless European artistic charm",
-  },
-  {
-    code: "SA",
-    nameAr: "المملكة العربية السعودية",
-    nameEn: "Saudi Arabia",
-    flag: "🇸🇦",
-    regionalStyling:
-      "أصالة التراث النجدي والحجازي مع شرفات الرواشين الخشبية وألوان الطين والرمال الذهبية.",
-    traditionalAesthetics:
-      "طين نجدي هندسي، خشب الساج المحفور، مشالح وأردية تراثية أصيلة متقنة الصنع.",
-    culturalElements: [
-      "رواشين حجازية Rawashin",
-      "طراز الطين النجدي",
-      "درجات ذهبية وصحراوية",
-      "سدو وتطريزات عربية أصيلة",
-    ],
-    stylingPrompt:
-      "authentic Saudi Arabian regional styling, traditional Najdi and Hejazi aesthetics, intricate wood rawashin accents, warm desert and oasis architectural tones, cultural elegance",
-  },
-  {
-    code: "IT",
-    nameAr: "إيطاليا",
-    nameEn: "Italy",
-    flag: "🇮🇹",
-    regionalStyling:
-      "سحر الريف التوسكاني والعمارة الكلاسيكية الرومانية، مع الحجارة العتيقة ودفء البحر المتوسط.",
-    traditionalAesthetics: "جدران تراكوتا وحجر دافئ، توازن عصر النهضة، أقمشة كتان طبيعية مريحة.",
-    culturalElements: [
-      "دفء توسكانا الرعوي",
-      "أزقة حجرية وتراكوتا",
-      "أشجار زيتون وضوء ذهبي",
-      "تطريز وخياطة كلاسيكية",
-    ],
-    stylingPrompt:
-      "authentic Italian regional styling, classical Mediterranean aesthetics, warm terracotta and rustic stone textures, timeless Italian architectural charm",
-  },
-  {
-    code: "IN",
-    nameAr: "الهند",
-    nameEn: "India",
-    flag: "🇮🇳",
-    regionalStyling:
-      "ثراء الأنسجة اليدوية والألوان الملكية الدافئة مع تفاصيل النحت الحجري وشبابيك الجالي الخشبية.",
-    traditionalAesthetics:
-      "أقمشة الحرير والبروكار، درجات الزعفران والمارون، نقوش زخرفية تاريخية متوارثة.",
-    culturalElements: [
-      "شبابيك الجالي Jali",
-      "أنسجة حريرية مطرزة زاري",
-      "حجر رملي منحوت ودفء نحاسي",
-      "لوحة ألوان ثرية ومشرقة",
-    ],
-    stylingPrompt:
-      "authentic Indian regional styling, rich South Asian traditional aesthetics, ornate architectural carvings, vibrant textile craftsmanship and warm ambient hues",
-  },
-  {
-    code: "KR",
-    nameAr: "كوريا الجنوبية",
-    nameEn: "South Korea",
-    flag: "🇰🇷",
-    regionalStyling:
-      "طراز الهانوك التراثي المتصل مع الحداثة، خطوط خشبية معمارية هادئة وتوازن متناغم.",
-    traditionalAesthetics:
-      "أناقة هانبوك انسيابية، تناسق ألوان دانتشونغ الطبيعية، بساطة ونقاء بصري.",
-    culturalElements: [
-      "طراز Hanok الخشبي",
-      "ورق الهانجي Hanji الطبيعي",
-      "ألوان دانتشونغ المتوازنة",
-      "هدوء وتناغم مريح",
-    ],
-    stylingPrompt:
-      "authentic South Korean regional styling, traditional Hanok aesthetics, clean wooden lines, harmonious natural simplicity, refined modern Korean cultural balance",
-  },
-  {
-    code: "MX",
-    nameAr: "المكسيك",
-    nameEn: "Mexico",
-    flag: "🇲🇽",
-    regionalStyling:
-      "ألوان تراثية دافئة وجدران أدوبي مع فن التالافيرا الحرفي والتطريز الشعبي الزاهي.",
-    traditionalAesthetics: "خزف تالافيرا مزخرف، طين أحمر مشوي، أقمشة منسوجة يدوياً ذات بهجة لونية.",
-    culturalElements: [
-      "عمارة الأدوبي Adobe الدافئة",
-      "سيراميك Talavera",
-      "تطريزات أوتومي الحرفية",
-      "أفنية داخلية نباتية مشمسة",
-    ],
-    stylingPrompt:
-      "authentic Mexican regional styling, rich Mesoamerican and colonial artisanal aesthetics, warm adobe textures, vibrant folk cultural motifs",
-  },
-];
 
 const RATIOS: Record<Ratio, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
@@ -263,19 +55,20 @@ type Creation = {
   url: string;
   prompt: string;
   ratio: Ratio;
-  country?: string;
-  countryFlag?: string;
 };
 
 const TOKEN_COST = 5;
+
+const IMAGE_API_BASE_URL =
+  (import.meta.env["VITE_IMAGE_API_URL"] as string | undefined) ||
+  "https://image.pollinations.ai/prompt";
 
 const CULTURAL_BACKGROUNDS: Array<{
   value: CulturalBackground;
   label: string;
 }> = [
-  { value: "auto", label: "تلقائي (حسب نص الوصف بدقة)" },
-  { value: "Egyptian", label: "مصرية" },
   { value: "Middle Eastern / Mediterranean", label: "عربية / شرق أوسطية" },
+  { value: "Egyptian", label: "مصرية" },
   { value: "European", label: "أوروبية" },
   { value: "Latin American", label: "لاتينية" },
   { value: "African", label: "أفريقية" },
@@ -283,160 +76,27 @@ const CULTURAL_BACKGROUNDS: Array<{
   { value: "Diverse", label: "متنوعة" },
 ];
 
-const IMAGE_STYLES: Array<{
-  value: ImageStyle;
-  label: string;
-}> = [
-  { value: "photo", label: "واقعية فوتوغرافية (35mm Photo)" },
-  { value: "raw", label: "طبيعي مباشر (بدون إضافات)" },
-  { value: "cinematic", label: "سينمائي درامي (Cinematic)" },
-  { value: "digital-art", label: "فن رقمي (Digital Art)" },
-];
+function optimizePrompt(userPrompt: string, background: CulturalBackground) {
+  const demographicDirection =
+    background === "Diverse"
+      ? "If people are present, depict a naturally diverse mix of distinct backgrounds and facial features"
+      : `If people are present, depict authentic ${background} facial features and cultural context`;
 
-function optimizePrompt(
-  userPrompt: string,
-  background: CulturalBackground,
-  style: ImageStyle = "photo",
-  countryCode: string = "none",
-) {
-  const cleanPrompt = userPrompt.trim();
-  const lower = cleanPrompt.toLowerCase();
-
-  // Detect if pose hides or obscures the face
-  const hidesFace =
-    lower.includes("face-down") ||
-    lower.includes("face down") ||
-    lower.includes("from behind") ||
-    lower.includes("back view") ||
-    lower.includes("back turned") ||
-    lower.includes("sleeping face") ||
-    lower.includes("على وجهها") ||
-    lower.includes("منبطحة") ||
-    lower.includes("من الخلف");
-
-  // Detect if nationality / origin is already explicitly written in prompt
-  const alreadyHasOrigin =
-    lower.includes("egyptian") ||
-    lower.includes("arab") ||
-    lower.includes("middle eastern") ||
-    lower.includes("مصرية") ||
-    lower.includes("عربية") ||
-    lower.includes("japanese") ||
-    lower.includes("brazilian") ||
-    lower.includes("moroccan") ||
-    lower.includes("french") ||
-    lower.includes("saudi") ||
-    lower.includes("italian") ||
-    lower.includes("indian") ||
-    lower.includes("korean") ||
-    lower.includes("mexican") ||
-    lower.includes("european") ||
-    lower.includes("asian") ||
-    lower.includes("african");
-
-  const additions: string[] = [];
-
-  // 1. Regional styling, traditional aesthetics & cultural elements linked to selected country
-  if (countryCode && countryCode !== "none") {
-    const matchedCountry = CHARACTER_COUNTRIES.find((c) => c.code === countryCode);
-    if (matchedCountry && matchedCountry.stylingPrompt) {
-      additions.push(matchedCountry.stylingPrompt);
-    }
-  }
-
-  // 2. Demographics: NEVER inject "depict facial features" if the pose hides the face!
-  if (background !== "auto" && !alreadyHasOrigin) {
-    if (!hidesFace) {
-      if (background === "Diverse") {
-        additions.push("naturally diverse mix of distinct backgrounds");
-      } else {
-        additions.push(`authentic ${background} identity`);
-      }
-    }
-  }
-
-  // 3. Prevent color bleeding from surrounding rooms/walls to hair and skin
-  if (lower.includes("pink room") || lower.includes("pink wall") || lower.includes("pink bed")) {
-    additions.push(
-      "natural dark brown or black hair, realistic bedroom with pink walls and decor, natural skin tones, no pink hair, authentic lighting",
-    );
-  } else if (
-    lower.includes("red room") ||
-    lower.includes("blue room") ||
-    lower.includes("green room")
-  ) {
-    additions.push("natural hair color, natural human skin tones, colors isolated to environment");
-  }
-
-  // 4. Strict pose fidelity: enforce face-down posture without rendering the face facing the camera
-  if (lower.includes("face-down") || lower.includes("face down") || lower.includes("على وجهها")) {
-    additions.push(
-      "lying completely face-down with head turned into the pillow, back and top of head visible, face turned away from camera, natural sleeping posture",
-    );
-  }
-
-  // 5. Anatomical & facial accuracy safeguards for character depictions
-  const depictsPerson =
-    lower.includes("girl") ||
-    lower.includes("woman") ||
-    lower.includes("man") ||
-    lower.includes("boy") ||
-    lower.includes("person") ||
-    lower.includes("riding") ||
-    lower.includes("horse") ||
-    lower.includes("portrait") ||
-    lower.includes("face") ||
-    lower.includes("character") ||
-    lower.includes("فتاة") ||
-    lower.includes("امرأة") ||
-    lower.includes("رجل") ||
-    lower.includes("شخص");
-
-  if (depictsPerson && !hidesFace) {
-    additions.push(
-      "flawless human anatomy, realistic well-formed hands holding reins, detailed symmetrical facial features, clear expressive eyes, natural proportions",
-    );
-  }
-
-  // 6. Style enhancements
-  if (style === "raw") {
-    additions.push(
-      "natural direct photography, clean natural lighting, sharp focus, true-to-life colors, pristine details",
-    );
-  } else if (style === "photo") {
-    additions.push(
-      "candid 35mm photography, realistic skin texture, authentic human proportions, natural soft lighting, highly detailed, photorealistic, non-stylized",
-    );
-  } else if (style === "cinematic") {
-    additions.push(
-      "cinematic composition, atmospheric depth, 8k resolution, dramatic natural lighting",
-    );
-  } else if (style === "digital-art") {
-    additions.push("masterpiece digital painting, clean composition, vibrant lighting");
-  }
-
-  return additions.length > 0 ? `${cleanPrompt}. ${additions.join(", ")}` : cleanPrompt;
+  return `${userPrompt}. ${demographicDirection}, realistic skin texture, natural facial variation, highly detailed, photorealistic`;
 }
 
 function Index() {
   const [tokens, setTokens] = useState(150);
   const [prompt, setPrompt] = useState("");
   const [ratio, setRatio] = useState<Ratio>("1:1");
-  const [selectedCountry, setSelectedCountry] = useState<string>("none");
-  const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
-  const [imageStyle, setImageStyle] = useState<ImageStyle>("photo");
+  const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>(
+    "Middle Eastern / Mediterranean",
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  const [saveStatus, setSaveStatus] = useState<{
-    state: "saving" | "success" | "error";
-    message: string;
-  } | null>(null);
 
-  const activeCountry =
-    CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) || CHARACTER_COUNTRIES[0];
-
-  const handleGenerate = async () => {
+  const handleGenerate = () => {
     if (loading) return;
     const text = prompt.trim();
     if (!text) {
@@ -451,146 +111,23 @@ function Index() {
     setLoading(true);
 
     const { width, height } = RATIOS[ratio];
-    const finalPrompt = optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    const finalPrompt = optimizePrompt(text, culturalBackground);
 
-    try {
-      // Request generation from server image service (AI Horde -> Wikimedia -> Picsum)
-      const res = await fetch("/api/image/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: finalPrompt,
-          width,
-          height,
-          ratio,
-          style: imageStyle,
-        }),
-      });
+    const url = `${IMAGE_API_BASE_URL}/${encodeURIComponent(
+      finalPrompt,
+    )}?width=${width}&height=${height}&seed=${Math.floor(Math.random() * 100000)}&nologo=true`;
 
-      let targetUrl = "";
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.imageUrl) {
-          targetUrl = data.imageUrl;
-        }
-      }
-
-      if (!targetUrl) {
-        const seed = Math.floor(Math.random() * 1000000);
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          finalPrompt,
-        )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-      }
-
-      const img = new Image();
-      img.onload = async () => {
-        const creationId = Date.now();
-        const countryLabel =
-          activeCountry.code !== "none"
-            ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-            : undefined;
-
-        setTokens((t) => Math.max(0, t - TOKEN_COST));
-        setCreations((prev) => [
-          {
-            id: creationId,
-            url: targetUrl,
-            prompt: text,
-            ratio,
-            country: countryLabel,
-            countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-          },
-          ...prev,
-        ]);
-        setLoading(false);
-
-        // Loading state during save
-        setSaveStatus({
-          state: "saving",
-          message: "جاري حفظ الصورة في معرضك...",
-        });
-
-        // Auto-save generated image immediately
-        try {
-          await autoSaveGeneratedImage({
-            id: `img_${creationId}`,
-            image_url: targetUrl,
-            prompt: text,
-            ratio,
-            country: countryLabel,
-            width,
-            height,
-            source: "auracraft-studio",
-          });
-
-          setSaveStatus({
-            state: "success",
-            message: "تم حفظ الصورة في معرض الصور ✓",
-          });
-          setTimeout(() => setSaveStatus(null), 5000);
-        } catch (err) {
-          console.error("[AuraCraft Gallery] Error saving generated image to gallery:", err);
-          setSaveStatus({
-            state: "error",
-            message: "تم إنشاء الصورة، ولكن تعذر حفظها في معرض الصور. حاول مرة أخرى.",
-          });
-          setTimeout(() => setSaveStatus(null), 6000);
-        }
-      };
-
-      img.onerror = () => {
-        // Guaranteed fallback if targetUrl had any loading issue in browser
-        const seed = Math.floor(Math.random() * 1000000);
-        const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          finalPrompt,
-        )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-        const fallbackImg = new Image();
-        fallbackImg.onload = () => {
-          const creationId = Date.now();
-          const countryLabel =
-            activeCountry.code !== "none"
-              ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-              : undefined;
-
-          setTokens((t) => Math.max(0, t - TOKEN_COST));
-          setCreations((prev) => [
-            {
-              id: creationId,
-              url: fallbackUrl,
-              prompt: text,
-              ratio,
-              country: countryLabel,
-              countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-            },
-            ...prev,
-          ]);
-          setLoading(false);
-        };
-        fallbackImg.onerror = () => {
-          setError("Generation failed. Please try again.");
-          setLoading(false);
-        };
-        fallbackImg.src = fallbackUrl;
-      };
-
-      img.src = targetUrl;
-    } catch (err) {
-      console.warn("[ImageGenerator] Generation request note:", err);
-      const safeSeed = encodeURIComponent(text.slice(0, 25) || "auracraft");
-      const fallbackUrl = `https://picsum.photos/seed/${safeSeed}/${width}/${height}`;
-      const creationId = Date.now();
+    const img = new Image();
+    img.onload = () => {
       setTokens((t) => Math.max(0, t - TOKEN_COST));
-      setCreations((prev) => [
-        {
-          id: creationId,
-          url: fallbackUrl,
-          prompt: text,
-          ratio,
-        },
-        ...prev,
-      ]);
+      setCreations((prev) => [{ id: Date.now(), url, prompt: text, ratio }, ...prev]);
       setLoading(false);
-    }
+    };
+    img.onerror = () => {
+      setError("Generation failed. Please try again.");
+      setLoading(false);
+    };
+    img.src = url;
   };
 
   const handleDownload = async (creation: Creation) => {
@@ -600,9 +137,7 @@ function Index() {
       const href = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = href;
-      const datePart = new Date().toISOString().split("T")[0];
-      const suffix = String(creation.id).slice(-4);
-      a.download = `generated-image-${datePart}-${suffix}.jpg`;
+      a.download = `auracraft-${creation.id}.jpg`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -633,12 +168,6 @@ function Index() {
             <span>{tokens} ⚡ tokens</span>
           </div>
           <Link
-            to="/gallery"
-            className="px-4 py-2 rounded-xl border border-indigo-500/40 bg-indigo-950/40 text-indigo-300 font-bold text-xs hover:bg-indigo-900/50 hover:text-white transition flex items-center gap-1.5 shadow-sm"
-          >
-            <span>🖼️ معرض الصور</span>
-          </Link>
-          <Link
             to="/enhance"
             className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
           >
@@ -651,13 +180,6 @@ function Index() {
           >
             <PanelsTopLeft className="w-3.5 h-3.5" />
             <span>Workspace</span>
-          </Link>
-          <Link
-            to="/anatomy"
-            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm"
-          >
-            <Compass className="w-3.5 h-3.5 text-amber-400" />
-            <span>AnatomaArt</span>
           </Link>
         </div>
       </header>
@@ -723,83 +245,6 @@ function Index() {
             </div>
 
             <div>
-              <label className="block text-xs text-slate-400 mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>الدولة / الطابع الإقليمي (Country)</span>
-                </span>
-                {selectedCountry !== "none" && (
-                  <span className="text-[10px] text-emerald-400 font-mono">طابع مخصص نشط</span>
-                )}
-              </label>
-              <select
-                value={selectedCountry}
-                onChange={(e) => setSelectedCountry(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {CHARACTER_COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.flag} {c.nameAr} — {c.nameEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Character Regional & Cultural Preview Metadata */}
-            {activeCountry && activeCountry.code !== "none" && (
-              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-2xl">{activeCountry.flag}</span>
-                    <div>
-                      <h4 className="font-bold text-white text-xs">
-                        {activeCountry.nameAr} ({activeCountry.nameEn})
-                      </h4>
-                      <span className="text-[10px] text-indigo-300">مواصفات وتراث الشخصية</span>
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
-                    Linked
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
-                    الطراز الإقليمي (Regional Styling):
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {activeCountry.regionalStyling}
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
-                    الجماليات التقليدية (Traditional Aesthetics):
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {activeCountry.traditionalAesthetics}
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-1">
-                    العناصر الثقافية المقترنة (Cultural Elements):
-                  </span>
-                  <div className="flex flex-wrap gap-1">
-                    {activeCountry.culturalElements.map((el, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-0.5 rounded-md text-[10px] bg-slate-900 text-slate-200 border border-slate-700/60"
-                      >
-                        {el}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div>
               <label className="block text-xs text-slate-400 mb-1">
                 الملامح / الخلفية الثقافية
               </label>
@@ -811,21 +256,6 @@ function Index() {
                 {CULTURAL_BACKGROUNDS.map((background) => (
                   <option key={background.value} value={background.value}>
                     {background.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">نمط ودقة الصورة (Style)</label>
-              <select
-                value={imageStyle}
-                onChange={(e) => setImageStyle(e.target.value as ImageStyle)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {IMAGE_STYLES.map((st) => (
-                  <option key={st.value} value={st.value}>
-                    {st.label}
                   </option>
                 ))}
               </select>
@@ -852,48 +282,7 @@ function Index() {
 
           {/* Generation feed */}
           <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Your Creations</h3>
-              <Link
-                to="/gallery"
-                className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition"
-              >
-                <span>فتح معرض الصور</span>
-                <span dir="ltr">→</span>
-              </Link>
-            </div>
-
-            {saveStatus && (
-              <div
-                className={`p-3 rounded-xl border text-xs flex items-center justify-between transition ${
-                  saveStatus.state === "saving"
-                    ? "bg-amber-950/60 border-amber-500/40 text-amber-200"
-                    : saveStatus.state === "error"
-                      ? "bg-rose-950/60 border-rose-500/40 text-rose-200"
-                      : "bg-indigo-950/60 border-indigo-500/40 text-indigo-200"
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`flex h-2 w-2 rounded-full ${
-                      saveStatus.state === "saving"
-                        ? "bg-amber-400 animate-ping"
-                        : saveStatus.state === "error"
-                          ? "bg-rose-400"
-                          : "bg-emerald-400"
-                    }`}
-                  />
-                  <span>{saveStatus.message}</span>
-                </div>
-                <Link
-                  to="/gallery"
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition text-[11px]"
-                >
-                  معرض الصور
-                </Link>
-              </div>
-            )}
-
+            <h3 className="text-lg font-bold text-white">Your Creations</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               {loading && (
                 <div className="rounded-2xl bg-slate-900 border border-slate-800 aspect-square flex items-center justify-center animate-pulse">
@@ -911,39 +300,16 @@ function Index() {
                     loading="lazy"
                     className="w-full object-cover transition duration-300 group-hover:scale-105"
                   />
-                  {/* Top metadata tags */}
-                  <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
-                    {c.country ? (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-950/80 text-emerald-300 border border-emerald-500/30 backdrop-blur-md shadow-sm">
-                        {c.country}
-                      </span>
-                    ) : (
-                      <span />
-                    )}
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950/80 text-slate-300 border border-slate-700/60 backdrop-blur-md">
-                      {c.ratio}
-                    </span>
-                  </div>
                   <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/80 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
                     <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Link
-                        to="/enhance"
-                        title="معالجة وترقية في معمل 4K"
-                        className="p-2 rounded-lg bg-slate-800 text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
-                      >
-                        <Sparkles className="w-4 h-4" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => handleDownload(c)}
-                        aria-label="Download image"
-                        title="تحميل الصورة"
-                        className="p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
-                      >
-                        <Download className="w-4 h-4" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDownload(c)}
+                      aria-label="Download image"
+                      className="shrink-0 p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
               ))}

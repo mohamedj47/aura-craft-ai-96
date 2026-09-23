@@ -32,6 +32,22 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+function createMockQueryBuilder(): unknown {
+  const promise = Promise.resolve({ data: [], error: null, count: 0 });
+  const builder: unknown = new Proxy(promise, {
+    get(target, prop) {
+      if (prop === "then") return (target as Promise<unknown>).then.bind(target);
+      if (prop === "catch") return (target as Promise<unknown>).catch.bind(target);
+      if (prop === "finally") return (target as Promise<unknown>).finally.bind(target);
+      if (prop === "single" || prop === "maybeSingle") {
+        return () => Promise.resolve({ data: null, error: null });
+      }
+      return () => builder;
+    },
+  });
+  return builder;
+}
+
 function createSupabaseAdminClient() {
   const SUPABASE_URL = process.env["SUPABASE_URL"];
   const SUPABASE_SERVICE_ROLE_KEY = process.env["SUPABASE_SERVICE_ROLE_KEY"];
@@ -44,18 +60,31 @@ function createSupabaseAdminClient() {
     console.warn(
       `[Supabase Admin] Missing environment variable(s): ${missing.join(", ")}. Using mock fallback client.`,
     );
-    return {
-      auth: {
-        admin: {
-          getUserById: async () => ({ data: { user: null }, error: null }),
+    const mockAuthAdmin: unknown = new Proxy(
+      {
+        getUserById: async () => ({ data: { user: null }, error: null }),
+        listUsers: async () => ({ data: { users: [] }, error: null }),
+      },
+      {
+        get(target: Record<string, unknown>, prop: string) {
+          if (prop in target) return target[prop];
+          return async () => ({ data: null, error: null });
         },
       },
-      from: () => ({
-        select: () => Promise.resolve({ data: [], error: null }),
-        insert: () => Promise.resolve({ data: null, error: null }),
-        update: () => Promise.resolve({ data: null, error: null }),
-        delete: () => Promise.resolve({ data: null, error: null }),
-      }),
+    );
+
+    return {
+      auth: {
+        admin: mockAuthAdmin,
+      },
+      from: () => createMockQueryBuilder(),
+      storage: {
+        from: () => ({
+          upload: async () => ({ data: null, error: null }),
+          download: async () => ({ data: null, error: null }),
+          getPublicUrl: () => ({ data: { publicUrl: "" } }),
+        }),
+      },
     } as unknown as ReturnType<typeof createClient<Database>>;
   }
 
