@@ -9,10 +9,10 @@ export type VideoGenerationStatus = "COMPLETED" | "QUOTA_EXHAUSTED" | "FAILED";
 export interface WanVideoResult {
   success: boolean;
   status: VideoGenerationStatus;
-  videoUrl?: string;
-  error?: string;
-  rawError?: string;
-  finalPrompt?: string;
+  videoUrl?: string | undefined;
+  error?: string | undefined;
+  rawError?: string | undefined;
+  finalPrompt?: string | undefined;
 }
 
 /**
@@ -41,18 +41,21 @@ export function isZeroGpuQuotaExhausted(message?: string | null): boolean {
  */
 export async function analyzeImageWithFallback(imageUrlOrBase64: string): Promise<string> {
   try {
-    const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const geminiKey = process.env['GEMINI_API_KEY'] || process.env['VITE_GEMINI_API_KEY'];
     if (!geminiKey) {
       return "Input image subject";
     }
 
-    // Try dynamic import of Google GenAI SDK if present
-    const { GoogleGenAI } = await import("@google/genai").catch(() => ({
-      GoogleGenAI: null as unknown,
-    }));
-    if (!GoogleGenAI) {
+    // Try dynamic import of Google GenAI SDK if present (variable specifier keeps
+    // the bundler from hard-failing when the package is not installed).
+    const genaiModuleName = "@google/genai";
+    const genaiModule = (await import(/* @vite-ignore */ genaiModuleName).catch(() => null)) as
+      | { GoogleGenAI?: unknown }
+      | null;
+    if (!genaiModule?.GoogleGenAI) {
       return "Input image subject";
     }
+    const GoogleGenAI = genaiModule.GoogleGenAI;
 
     const ai = new (
       GoogleGenAI as unknown as new (cfg: { apiKey: string }) => {
