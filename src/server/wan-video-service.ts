@@ -99,7 +99,7 @@ export class WanVideoService {
   private spaceUrl: string;
 
   constructor() {
-    this.spaceUrl = process.env.WAN_SPACE_URL || "https://wan-ai-wan2-1-i2v-480p.hf.space";
+    this.spaceUrl = process.env.WAN_SPACE_URL || "https://chunchunmaru95-wan-ai-wan2-1-i2v-14b-480p.hf.space";
   }
 
   /**
