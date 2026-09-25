@@ -44,9 +44,196 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
+import {
+  startVideoGeneration,
+  checkVideoStatus,
+  streamVideoFromUri,
+  analyzeImageForVideo,
+} from "./server/video-service";
+import { generateImage, editImage } from "./server/image-service";
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      const url = new URL(request.url);
+
+      // Image Generation Endpoint
+      if (url.pathname === "/api/image/generate" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await generateImage(body);
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "generation_failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Real AI Image-to-Image Editing Endpoint
+      if (url.pathname === "/api/image/edit" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await editImage({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              imageUrl: "",
+              source: "qwen-image-edit",
+              error: `Image edit failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Hugging Face Token Verification Endpoint
+      if (url.pathname === "/api/hf/verify" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const token = (body.token || request.headers.get("x-hf-token") || "").trim();
+          if (!token) {
+            return new Response(JSON.stringify({ ok: false, error: "Token is required" }), {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+
+          const hfRes = await fetch("https://huggingface.co/api/whoami-v2", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+
+          if (!hfRes.ok) {
+            return new Response(
+              JSON.stringify({ ok: false, error: "Invalid Hugging Face Token" }),
+              {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              },
+            );
+          }
+
+          const hfData = (await hfRes.json()) as { name?: string; isPro?: boolean; type?: string };
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              name: hfData.name || "User",
+              isPro: Boolean(hfData.isPro),
+              type: hfData.type,
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "Verification failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Video Generation Endpoints
+      if (url.pathname === "/api/video/analyze" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const analysis = await analyzeImageForVideo(body.imageBase64, body.mimeType);
+          return new Response(JSON.stringify({ ok: true, analysis }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "analysis_failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/video/start" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await startVideoGeneration({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "bad_request", message: String(e) }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/video/status" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await checkVideoStatus(body.operationName);
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "bad_request", message: String(e) }),
+            {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/video/stream") {
+        let videoUri = url.searchParams.get("uri") || url.searchParams.get("jobId");
+        if (!videoUri && request.method === "POST") {
+          try {
+            const body = await request.json();
+            videoUri = body.uri || body.jobId;
+          } catch {
+            // ignore
+          }
+        }
+        if (!videoUri) {
+          return new Response("Missing video uri parameter", { status: 400 });
+        }
+        return await streamVideoFromUri(videoUri);
+      }
+
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);
