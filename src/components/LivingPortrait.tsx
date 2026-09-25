@@ -10,6 +10,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { generateWanVideoServerFn } from "@/lib/video.functions";
+import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 import type { CameraMotion, MotionLevel, VideoStyle } from "@/lib/video-prompt";
 
 const GRID = 20;
@@ -179,34 +180,44 @@ export default function LivingPortrait() {
         },
       });
 
-      if (res.status === "QUOTA_EXHAUSTED") {
-        setIsQuotaExhausted(true);
-        setStatusMessage(
-          res.error ||
-            "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
-        );
-        return;
-      }
-
       if (res.success && res.videoUrl) {
         setGeneratedVideoUrl(res.videoUrl);
         setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
-      } else {
-        setStatusMessage(res.error || "فشل توليد الفيديو. يرجى المحاولة لاحقاً.");
+        return;
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("ZeroGPU") || msg.includes("quota") || msg.includes("429")) {
-        setIsQuotaExhausted(true);
-        setStatusMessage(
-          "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
-        );
-      } else {
-        setStatusMessage("حدث خطأ أثناء الاتصال بمولد الفيديو Wan 2.2.");
-      }
+      await runBackup(targetImage, res.finalPrompt || userPrompt);
+    } catch {
+      await runBackup(imageBase64 || imageSrc || "", userPrompt);
     } finally {
       setGenerating(false);
     }
+  };
+
+  // Backup generator: continues automatically when Hugging Face quota runs out or fails.
+  const runBackup = async (image: string, prompt: string) => {
+    setIsQuotaExhausted(false);
+    setStatusMessage("انتهت حصة Hugging Face أو تعذّر الوصول إليه — جارٍ التوليد عبر المولد الاحتياطي...");
+    const start = await startBackupVideo({
+      data: { image, prompt: prompt || "Subtle natural motion.", duration, aspectRatio },
+    });
+    if (!start.ok) {
+      setStatusMessage(start.error);
+      return;
+    }
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 8000));
+      const s = await checkBackupVideo({ data: { id: start.id } });
+      if (s.status === "completed") {
+        setGeneratedVideoUrl(s.videoUrl);
+        setStatusMessage("تم توليد الفيديو بنجاح عبر المولد الاحتياطي!");
+        return;
+      }
+      if (s.status === "failed") {
+        setStatusMessage(s.error);
+        return;
+      }
+    }
+    setStatusMessage("استغرق التوليد وقتاً طويلاً. يرجى المحاولة لاحقاً.");
   };
 
   return (
