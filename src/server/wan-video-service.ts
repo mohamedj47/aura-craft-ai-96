@@ -102,7 +102,7 @@ export class WanVideoService {
   private spaceUrl: string;
 
   constructor() {
-    this.spaceUrl = process.env.WAN_SPACE_URL || "https://chunchunmaru95-wan-ai-wan2-1-i2v-14b-480p.hf.space";
+    this.spaceUrl = process.env['WAN_SPACE_URL'] || "https://chunchunmaru95-wan-ai-wan2-1-i2v-14b-480p.hf.space";
   }
 
   /**
@@ -111,7 +111,7 @@ export class WanVideoService {
   async generateVideo(input: WanVideoInput): Promise<WanVideoResult> {
     // 1. Token handling - must strictly use HF_TOKEN_1
     const token =
-      process.env.HF_TOKEN_1 || process.env.VITE_HF_TOKEN_1 || process.env.HUGGINGFACE_TOKEN || "";
+      process.env['HF_TOKEN_1'] || process.env['VITE_HF_TOKEN_1'] || process.env['HUGGINGFACE_TOKEN'] || "";
 
     // Required logging: never print token value
     console.log("[WanVideoService] Hugging Face token source: HF_TOKEN_1");
@@ -125,7 +125,7 @@ export class WanVideoService {
 
     const { finalPrompt, resolvedCameraMotion, duration } = buildVideoPrompt({
       ...input,
-      imageDescription: imageDesc,
+      ...(imageDesc !== undefined ? { imageDescription: imageDesc } : {}),
     });
 
     console.log(`[WanVideoService] FINAL VIDEO PROMPT: ${finalPrompt}`);
