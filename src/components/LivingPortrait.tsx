@@ -194,9 +194,13 @@ export default function LivingPortrait() {
   };
 
   // Backup generator: continues automatically when Hugging Face quota runs out or fails.
-  const runBackup = async (image: string, prompt: string) => {
+  const runBackup = async (image: string, prompt: string, attempt = 0): Promise<void> => {
     setIsQuotaExhausted(false);
-    setStatusMessage("انتهت حصة Hugging Face أو تعذّر الوصول إليه — جارٍ التوليد عبر المولد الاحتياطي...");
+    setStatusMessage(
+      attempt === 0
+        ? "انتهت حصة Hugging Face أو تعذّر الوصول إليه — جارٍ التوليد عبر المولد الاحتياطي..."
+        : "حدث عطل مؤقت لدى المولد الاحتياطي — جارٍ إعادة المحاولة تلقائياً...",
+    );
     const start = await startBackupVideo({
       data: { image, prompt: prompt || "Subtle natural motion.", duration, aspectRatio },
     });
@@ -213,7 +217,16 @@ export default function LivingPortrait() {
         return;
       }
       if (s.status === "failed") {
-        setStatusMessage(s.error);
+        const transient = /internal error|unavailable|try again|timeout/i.test(s.error);
+        if (transient && attempt < 1) {
+          await new Promise((r) => setTimeout(r, 5000));
+          return runBackup(image, prompt, attempt + 1);
+        }
+        setStatusMessage(
+          transient
+            ? "المولد الاحتياطي يواجه ضغطاً مؤقتاً حالياً. يرجى المحاولة بعد دقائق."
+            : s.error,
+        );
         return;
       }
     }
