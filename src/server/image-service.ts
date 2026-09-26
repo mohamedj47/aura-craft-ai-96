@@ -5,8 +5,6 @@
  * 2. Pollinations AI Real-Time Text-to-Image & Image-to-Image (FLUX/Diffusion)
  */
 
-import { GoogleGenAI } from "@google/genai";
-
 export interface ImageGenerateRequest {
   prompt: string;
   width?: number;
@@ -655,7 +653,10 @@ async function callInstructPix2PixSpace(
               if (Array.isArray(parsed) && parsed.length >= 4) {
                 const imgData = parsed[3];
                 if (imgData && typeof imgData === "object") {
-                  resultPathOrUrl = (imgData as { url?: string; path?: string }).url || (imgData as { path?: string }).path || "";
+                  resultPathOrUrl =
+                    (imgData as { url?: string; path?: string }).url ||
+                    (imgData as { path?: string }).path ||
+                    "";
                 }
               }
             } catch {
@@ -667,7 +668,8 @@ async function callInstructPix2PixSpace(
     }
 
     if (providerError) return { ok: false, error: providerError };
-    if (!resultPathOrUrl) return { ok: false, error: "InstructPix2Pix did not return an edited image." };
+    if (!resultPathOrUrl)
+      return { ok: false, error: "InstructPix2Pix did not return an edited image." };
 
     let finalDataUrl = resultPathOrUrl;
     if (!resultPathOrUrl.startsWith("data:image/")) {
@@ -688,6 +690,34 @@ async function callInstructPix2PixSpace(
   }
 }
 
+async function fetchGeminiText(promptText: string): Promise<string | null> {
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) return null;
+
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (text) return text;
+      }
+    } catch {
+      // try next model
+    }
+  }
+  return null;
+}
+
 async function translateAndPreserveEditPrompt(editInstruction: string): Promise<string> {
   const clean = editInstruction.trim();
   if (!/[\u0600-\u06FF]/.test(clean)) {
@@ -695,14 +725,7 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     return clean;
   }
 
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (apiKey) {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-      });
-      const prompt = `You are a direct translation engine for an Image-to-Image editing model.
+  const prompt = `You are a direct translation engine for an Image-to-Image editing model.
 USER EDIT REQUEST (Arabic): "${clean}"
 
 Translate this Arabic image editing instruction into a direct, clear English instruction for an Image-to-Image diffusion model (e.g., "Change the dress color to red", "Replace the background with a beach at sunset", "Add sunglasses", "Remove the chair next to the person", "Add a smile").
@@ -713,23 +736,9 @@ CRITICAL RULES:
 3. Preserve the exact user intent.
 4. Output ONLY the plain English translation, with no quotation marks, no markdown, and no explanation.`;
 
-      for (const model of CANDIDATE_MODELS) {
-        try {
-          const res = await ai.models.generateContent({
-            model,
-            contents: prompt,
-          });
-          const text = res.text?.trim().replace(/^["']|["']$/g, "");
-          if (text && text.length > 2) {
-            return text;
-          }
-        } catch {
-          continue;
-        }
-      }
-    } catch {
-      // Fall through to local translator
-    }
+  const translated = await fetchGeminiText(prompt);
+  if (translated && translated.length > 2) {
+    return translated.replace(/^["']|["']$/g, "").trim();
   }
 
   return translateArabicEditLocally(clean);
@@ -895,14 +904,6 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
   const selectedStyle =
     (style && styleMapping[style]) || style || "photorealistic professional photography";
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
   const promptInstruction = `You are an expert AI text-to-image prompt engineer for state-of-the-art diffusion models (Flux).
 Your absolute highest priority rule is:
 USER PROMPT = SOURCE OF TRUTH
@@ -932,33 +933,9 @@ Output ONLY the final plain text English prompt. Do NOT include brackets, catego
 
 USER PROMPT: "${prompt}"`;
 
-  for (const model of CANDIDATE_MODELS) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: promptInstruction,
-        });
-
-        const text = response.text?.trim().replace(/^["']|["']$/g, "");
-        if (text && text.length > 10) {
-          return text;
-        }
-      } catch (err: unknown) {
-        const errMsg = (err as Error)?.message || String(err);
-        const isTemporary =
-          errMsg.includes("503") ||
-          errMsg.includes("high demand") ||
-          errMsg.includes("UNAVAILABLE") ||
-          errMsg.includes("429");
-
-        if (isTemporary && attempt === 0) {
-          await new Promise((r) => setTimeout(r, 250));
-          continue;
-        }
-        break;
-      }
-    }
+  const enhanced = await fetchGeminiText(promptInstruction);
+  if (enhanced && enhanced.length > 10) {
+    return enhanced.replace(/^["']|["']$/g, "").trim();
   }
 
   return refinePromptLocally(prompt, style);
@@ -976,14 +953,6 @@ async function enhanceEditPromptWithGemini(
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) return refineEditPromptLocally(editInstruction, originalPrompt, style);
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
   const promptInstruction = `You are an expert AI image editing prompt engineer for diffusion-based image-to-image models.
 The user is modifying an existing image.
 SOURCE IMAGE CONTEXT: "${originalPrompt || "Existing high-quality image"}"
@@ -1002,20 +971,9 @@ Format the final prompt in this order:
 
 Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.`;
 
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: promptInstruction,
-      });
-
-      const text = response.text?.trim().replace(/^["']|["']$/g, "");
-      if (text && text.length > 10) {
-        return text;
-      }
-    } catch {
-      break;
-    }
+  const enhanced = await fetchGeminiText(promptInstruction);
+  if (enhanced && enhanced.length > 10) {
+    return enhanced.replace(/^["']|["']$/g, "").trim();
   }
 
   return refineEditPromptLocally(editInstruction, originalPrompt, style);

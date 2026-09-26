@@ -37,7 +37,8 @@ export const startBackupVideo = createServerFn({ method: "POST" })
 
     const secs = Math.min(10, Math.max(3, Math.round(data.duration || 5)));
     const rf: Record<string, string> = { type: "video", resolution: "720p", duration: `${secs}s` };
-    if (data.aspectRatio === "16:9" || data.aspectRatio === "9:16") rf["aspect_ratio"] = data.aspectRatio;
+    if (data.aspectRatio === "16:9" || data.aspectRatio === "9:16")
+      rf["aspect_ratio"] = data.aspectRatio;
 
     const res = await fetch(GATEWAY, {
       method: "POST",
@@ -57,7 +58,8 @@ export const startBackupVideo = createServerFn({ method: "POST" })
     if (!res.ok) {
       const msg = await readError(res);
       console.error(`[BackupVideo] create failed ${res.status}: ${msg}`);
-      if (res.status === 402) return { ok: false as const, error: "رصيد الذكاء الاصطناعي غير كافٍ لتوليد الفيديو." };
+      if (res.status === 402)
+        return { ok: false as const, error: "رصيد الذكاء الاصطناعي غير كافٍ لتوليد الفيديو." };
       return { ok: false as const, error: msg || `فشل بدء التوليد (${res.status}).` };
     }
     const job = (await res.json()) as { id: string };
@@ -86,5 +88,8 @@ export const checkBackupVideo = createServerFn({ method: "POST" })
     });
     if (!content.ok) return { status: "failed" as const, error: "تعذّر تنزيل الفيديو." };
     const buf = Buffer.from(await content.arrayBuffer());
-    return { status: "completed" as const, videoUrl: `data:video/mp4;base64,${buf.toString("base64")}` };
+    return {
+      status: "completed" as const,
+      videoUrl: `data:video/mp4;base64,${buf.toString("base64")}`,
+    };
   });

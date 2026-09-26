@@ -1,22 +1,13 @@
-import { GoogleGenAI } from "@google/genai";
 import { startWanVideo, getWanJob, getWanVideoBuffer } from "./wan-video-service";
 import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
-
-let aiInstance: GoogleGenAI | null = null;
-
-function getGoogleGenAI(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    return null;
-  }
-  if (!aiInstance) {
-    aiInstance = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-    });
-  }
-  return aiInstance;
-}
+import {
+  type CameraMotion,
+  type MotionLevel,
+  type CinematicStyle,
+  type VideoPromptOptions,
+  buildVideoPrompt,
+  inferAnalysisFromContext,
+} from "@/lib/video-prompt";
 
 export interface StartVideoRequest {
   imageBase64: string;
@@ -53,8 +44,8 @@ export interface ImageAnalysisResult {
 }
 
 export async function analyzeImageForVideo(
-  imageBase64: string,
-  mimeType?: string,
+  _imageBase64: string,
+  _mimeType?: string,
 ): Promise<ImageAnalysisResult> {
   const fallbackAnalysis: ImageAnalysisResult = {
     hasPerson: true,
@@ -71,92 +62,97 @@ export async function analyzeImageForVideo(
       "Subtle natural breathing, realistic blinking, slight head movement, and gentle posture adjustment.",
   };
 
-  const ai = getGoogleGenAI();
-  if (!ai) {
-    return fallbackAnalysis;
-  }
+  return fallbackAnalysis;
+}
 
-  let cleanBase64 = imageBase64;
-  if (cleanBase64.includes("base64,")) {
-    cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
-  }
-  const mime = mimeType || "image/jpeg";
+export interface GenerateVideoParams extends VideoPromptOptions {
+  image: string;
+}
 
-  try {
-    const imagePart = {
-      inlineData: {
-        mimeType: mime,
-        data: cleanBase64,
-      },
-    };
-    const promptPart = {
-      text: `Analyze this image in detail for cinematic video animation. Determine:
-1. Is there a person or human subject? (hasPerson)
-2. Is there more than one person? (hasMultiplePeople)
-3. What is the subject's primary pose? Choose exactly one: "standing", "sitting", "walking", "looking_at_camera", "close_up_portrait", "full_body", or "general_subject".
-4. Is the subject looking directly towards the camera? (isLookingAtCamera)
-5. Is the face clearly visible with distinct features? (hasClearFace)
-6. Is it a full body or wide shot? (isFullBody)
-7. A short phrase identifying the main subject (mainSubjectDescription).
-8. A short phrase describing the environment and elements that can naturally move, such as ocean waves, breeze, foliage, clouds, or ambient light (environmentDescription).
-9. A short phrase describing clothing and hair dynamics (hairClothingDescription).
-10. A 1-2 sentence recommendation for natural human character motion (suggestedMotion).
+export interface GenerateVideoResult {
+  success: boolean;
+  videoUrl?: string;
+  finalPrompt?: string;
+  error?: string;
+  isQuota?: boolean;
+}
 
-Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLookingAtCamera, hasClearFace, isFullBody, mainSubjectDescription, environmentDescription, hairClothingDescription, suggestedMotion.`,
-    };
+/**
+ * Direct Image-to-Video generation using Wan 2.2
+ */
+export async function generateVideo(params: GenerateVideoParams): Promise<GenerateVideoResult> {
+  let cleanBase64 = params.image;
+  let mime = "image/jpeg";
 
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model: "gemini-3.1-flash-lite",
-        contents: { parts: [imagePart, promptPart] },
-        config: {
-          responseMimeType: "application/json",
-        },
-      });
-    } catch {
-      try {
-        response = await ai.models.generateContent({
-          model: "gemini-flash-latest",
-          contents: { parts: [imagePart, promptPart] },
-          config: {
-            responseMimeType: "application/json",
-          },
-        });
-      } catch {
-        response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
-          contents: { parts: [imagePart, promptPart] },
-          config: {
-            responseMimeType: "application/json",
-          },
-        });
-      }
+  if (cleanBase64.startsWith("data:")) {
+    const commaIdx = cleanBase64.indexOf(",");
+    if (commaIdx !== -1) {
+      const header = cleanBase64.substring(0, commaIdx);
+      mime = header.split(":")[1]?.split(";")[0] || "image/jpeg";
+      cleanBase64 = cleanBase64.substring(commaIdx + 1);
     }
-
-    const text = response.text?.trim() || "{}";
-    const parsed = JSON.parse(text);
-
-    return {
-      hasPerson: parsed.hasPerson ?? true,
-      hasMultiplePeople: Boolean(parsed.hasMultiplePeople),
-      pose: parsed.pose || "standing",
-      isLookingAtCamera: Boolean(parsed.isLookingAtCamera),
-      hasClearFace: parsed.hasClearFace ?? true,
-      isFullBody: Boolean(parsed.isFullBody),
-      mainSubjectDescription: parsed.mainSubjectDescription || "Main subject",
-      environmentDescription:
-        parsed.environmentDescription ||
-        "Atmospheric surrounding environment with ambient air currents",
-      hairClothingDescription:
-        parsed.hairClothingDescription || "Realistic movement of hair strands and clothing fabrics",
-      suggestedMotion:
-        parsed.suggestedMotion ||
-        "Natural breathing rhythm, gentle body weight shift, realistic blinking, and small expressive head movements.",
-    };
-  } catch {
-    return fallbackAnalysis;
   }
+
+  const analysis = inferAnalysisFromContext(params.userPrompt);
+  const prompt = buildVideoPrompt(
+    {
+      duration: (params.uiDuration === 10 ? "8" : "5") as "5" | "8",
+      cameraMotion: (params.uiCameraMotion as CameraMotion) || "none",
+      motionLevel: (params.uiMotionLevel as MotionLevel) || "medium",
+      style: (params.uiStyle as CinematicStyle) || "cinematic_realistic",
+      aspectRatio: (params.uiAspectRatio as "16:9" | "9:16" | "1:1") || "1:1",
+      isAuto: false,
+      userPrompt: params.userPrompt,
+    },
+    analysis,
+  );
+
+  const startRes = await startWanVideo({
+    imageBase64: cleanBase64,
+    mimeType: mime,
+    prompt,
+    userPrompt: params.userPrompt,
+    durationSeconds: params.uiDuration || 5,
+    aspectRatio: params.uiAspectRatio,
+    cameraMotion: params.uiCameraMotion,
+    motionLevel: params.uiMotionLevel,
+    style: params.uiStyle,
+  });
+
+  if (!startRes.ok || !startRes.operationName) {
+    return {
+      success: false,
+      error: startRes.message || startRes.error || "Failed to start Wan 2.2 video generation",
+      isQuota: startRes.isQuota,
+      finalPrompt: prompt,
+    };
+  }
+
+  const opName = startRes.operationName;
+  const maxWaitMs = 120_000;
+  const pollIntervalMs = 3000;
+  const startTime = Date.now();
+
+  while (Date.now() - startTime < maxWaitMs) {
+    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    const job = getWanJob(opName);
+    if (!job) {
+      return { success: false, error: "Video job lost", finalPrompt: prompt };
+    }
+    if (job.status === "done" && job.videoUrl) {
+      return { success: true, videoUrl: job.videoUrl, finalPrompt: prompt };
+    }
+    if (job.status === "failed") {
+      return {
+        success: false,
+        error: job.error || "Wan 2.2 generation failed",
+        isQuota: job.isQuota || job.errorCode === "QUOTA_EXHAUSTED",
+        finalPrompt: prompt,
+      };
+    }
+  }
+
+  return { success: false, error: "Generation timed out", finalPrompt: prompt };
 }
 
 export async function startVideoGeneration(req: StartVideoRequest) {
@@ -289,32 +285,10 @@ export async function checkVideoStatus(operationName: string) {
       };
     }
 
-    // 2. Fallback to Google Veo polling if legacy operation name
-    const ai = getGoogleGenAI();
-    if (!ai) {
-      return {
-        ok: false,
-        error: "polling_unavailable",
-        message: "Gemini client is not configured",
-      };
-    }
-    const opQuery = { name: operationName } as unknown as Parameters<
-      typeof ai.operations.getVideosOperation
-    >[0]["operation"];
-
-    const updated = await ai.operations.getVideosOperation({
-      operation: opQuery,
-    });
-
-    const done = Boolean(updated.done);
-    const error = updated.error ? String(updated.error.message || updated.error) : null;
-    const videoUri = updated.response?.generatedVideos?.[0]?.video?.uri || null;
-
     return {
-      ok: true,
-      done,
-      error,
-      videoUri,
+      ok: false,
+      error: "not_found",
+      message: "لم يتم العثور على مهمة التوليد أو انتهت صلاحيتها",
     };
   } catch (err: unknown) {
     const errorMsg = (err as Error)?.message || String(err);
