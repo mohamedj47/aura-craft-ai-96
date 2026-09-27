@@ -7,11 +7,11 @@ export interface SavedImage {
   created_at: string;
   user_id?: string | null;
   source: string;
-  ratio?: string;
-  country?: string;
-  width?: number;
-  height?: number;
-  local_data_url?: string;
+  ratio?: string | undefined;
+  country?: string | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  local_data_url?: string | undefined;
 }
 
 export interface SavedVideo {
@@ -57,7 +57,7 @@ export function isNetworkOrFetchError(err: unknown): boolean {
     text = `${err.name} ${err.message} ${(err as { cause?: unknown })?.cause || ""}`;
   } else if (typeof err === "object") {
     const obj = err as Record<string, unknown>;
-    text = `${obj.message || ""} ${obj.details || ""} ${obj.error || ""} ${obj.code || ""}`;
+    text = `${obj["message"] || ""} ${obj["details"] || ""} ${obj["error"] || ""} ${obj["code"] || ""}`;
   }
   text = text.toLowerCase();
   return (
@@ -260,7 +260,7 @@ export async function saveGeneratedImage(params: {
       }
 
       // Insert record in Supabase Database table
-      const { error: dbError } = await supabase.from("generated_images").upsert({
+      const { error: dbError } = await (supabase as any).from("generated_images").upsert({
         id,
         user_id: userId,
         image_url: finalUrl,
@@ -375,7 +375,7 @@ export async function getGalleryImages(): Promise<SavedImage[]> {
       // Offline/unauthenticated
     }
 
-    let query = supabase.from("generated_images").select("*");
+    let query = (supabase as any).from("generated_images").select("*");
     if (currentUserId) {
       query = query.or(`user_id.eq.${currentUserId},user_id.is.null`);
     }
