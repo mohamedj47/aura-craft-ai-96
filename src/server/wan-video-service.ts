@@ -14,7 +14,7 @@ export interface WanVideoParams {
   imageBase64: string;
   mimeType?: string;
   prompt: string;
-  userPrompt?: string;
+  userPrompt?: string | undefined;
   durationSeconds?: number;
   aspectRatio?: string;
   cameraMotion?: string;

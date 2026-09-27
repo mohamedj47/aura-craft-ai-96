@@ -107,14 +107,14 @@ export function extractQuotaDetails(error: unknown): QuotaDetails {
   // Check "110s requested vs. 67s left"
   const secMatch = text.match(/(\d+)s\s+requested\s+vs\.?\s+(\d+)s\s+left/i);
   if (secMatch) {
-    details.requestedSeconds = parseInt(secMatch[1], 10);
-    details.leftSeconds = parseInt(secMatch[2], 10);
+    details.requestedSeconds = parseInt(secMatch[1] ?? "0", 10);
+    details.leftSeconds = parseInt(secMatch[2] ?? "0", 10);
   }
 
   // Check "Try again in 23:34:36"
   const tryAgainMatch = text.match(/try again in\s+([\d:]+)/i);
   if (tryAgainMatch) {
-    details.resetIn = tryAgainMatch[1];
+    details.resetIn = tryAgainMatch[1] ?? "";
   }
 
   // Check ZeroGPU runs limit
