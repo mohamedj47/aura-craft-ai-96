@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EnhanceRouteImport } from './routes/enhance'
+import { Route as GalleryRouteImport } from './routes/gallery'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 
 const IndexRoute = IndexRouteImport.update({
@@ -23,6 +24,11 @@ const EnhanceRoute = EnhanceRouteImport.update({
   path: '/enhance',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GalleryRoute = GalleryRouteImport.update({
+  id: '/gallery',
+  path: '/gallery',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspaceRoute = WorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -32,30 +38,34 @@ const WorkspaceRoute = WorkspaceRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/enhance': typeof EnhanceRoute
+  '/gallery': typeof GalleryRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/enhance': typeof EnhanceRoute
+  '/gallery': typeof GalleryRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/enhance': typeof EnhanceRoute
+  '/gallery': typeof GalleryRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/enhance' | '/workspace'
+  fullPaths: '/' | '/enhance' | '/gallery' | '/workspace'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/enhance' | '/workspace'
-  id: '__root__' | '/' | '/enhance' | '/workspace'
+  to: '/' | '/enhance' | '/gallery' | '/workspace'
+  id: '__root__' | '/' | '/enhance' | '/gallery' | '/workspace'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EnhanceRoute: typeof EnhanceRoute
+  GalleryRoute: typeof GalleryRoute
   WorkspaceRoute: typeof WorkspaceRoute
 }
 
@@ -75,6 +85,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EnhanceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/gallery': {
+      id: '/gallery'
+      path: '/gallery'
+      fullPath: '/gallery'
+      preLoaderRoute: typeof GalleryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspace': {
       id: '/workspace'
       path: '/workspace'
@@ -88,6 +105,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EnhanceRoute: EnhanceRoute,
+  GalleryRoute: GalleryRoute,
   WorkspaceRoute: WorkspaceRoute,
 }
 export const routeTree = rootRouteImport

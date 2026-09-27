@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import { generateWanVideoServerFn } from "@/lib/video.functions";
 import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
-import type { CameraMotion, MotionLevel, VideoStyle } from "@/lib/video-prompt";
+import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
+
+type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
 const GRID = 20;
 
@@ -27,7 +29,7 @@ export default function LivingPortrait() {
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [userPrompt, setUserPrompt] = useState("");
   const [duration, setDuration] = useState<5 | 10>(5);
-  const [cameraMotion, setCameraMotion] = useState<CameraMotion>("static");
+  const [cameraMotion, setCameraMotion] = useState<CameraMotion>("none");
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
   const [style, setStyle] = useState<VideoStyle>("cinematic");
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16">("1:1");
@@ -361,7 +363,7 @@ export default function LivingPortrait() {
               onChange={(e) => setCameraMotion(e.target.value as CameraMotion)}
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
             >
-              <option value="static">Static (ثابتة - موصى بها)</option>
+              <option value="none">Static (ثابتة - موصى بها)</option>
               <option value="zoom_in">Zoom In (تكبير تدريجي)</option>
               <option value="zoom_out">Zoom Out (تصغير تدريجي)</option>
               <option value="pan_left">Pan Left (تحريك يساراً)</option>

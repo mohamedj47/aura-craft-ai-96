@@ -4,7 +4,6 @@ import {
   type CameraMotion,
   type MotionLevel,
   type CinematicStyle,
-  type VideoPromptOptions,
   buildVideoPrompt,
   inferAnalysisFromContext,
 } from "@/lib/video-prompt";
@@ -65,8 +64,14 @@ export async function analyzeImageForVideo(
   return fallbackAnalysis;
 }
 
-export interface GenerateVideoParams extends VideoPromptOptions {
+export interface GenerateVideoParams {
   image: string;
+  userPrompt?: string;
+  uiDuration?: 5 | 10;
+  uiCameraMotion?: string;
+  uiMotionLevel?: string;
+  uiStyle?: string;
+  uiAspectRatio?: "16:9" | "9:16" | "1:1";
 }
 
 export interface GenerateVideoResult {
@@ -123,7 +128,7 @@ export async function generateVideo(params: GenerateVideoParams): Promise<Genera
     return {
       success: false,
       error: startRes.message || startRes.error || "Failed to start Wan 2.2 video generation",
-      isQuota: startRes.isQuota,
+      isQuota: startRes.isQuota ?? false,
       finalPrompt: prompt,
     };
   }
@@ -177,12 +182,12 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     imageBase64: cleanBase64,
     mimeType: mime,
     prompt: req.prompt,
-    userPrompt: userPromptText,
-    durationSeconds: req.durationSeconds,
-    aspectRatio: req.aspectRatio,
-    cameraMotion: req.cameraMotion,
-    motionLevel: req.motionLevel,
-    style: req.style,
+    ...(userPromptText ? { userPrompt: userPromptText } : {}),
+    ...(req.durationSeconds ? { durationSeconds: req.durationSeconds } : {}),
+    ...(req.aspectRatio ? { aspectRatio: req.aspectRatio } : {}),
+    ...(req.cameraMotion ? { cameraMotion: req.cameraMotion } : {}),
+    ...(req.motionLevel ? { motionLevel: req.motionLevel } : {}),
+    ...(req.style ? { style: req.style } : {}),
   };
 
   try {
@@ -309,10 +314,10 @@ export async function streamVideoFromUri(videoUri: string): Promise<Response> {
       jobId = videoUri;
     } else if (videoUri.includes("jobId=")) {
       const match = videoUri.match(/jobId=([^&]+)/);
-      if (match) jobId = match[1];
+      if (match?.[1]) jobId = match[1];
     } else if (videoUri.includes("uri=")) {
       const match = videoUri.match(/uri=([^&]+)/);
-      if (match) {
+      if (match?.[1]) {
         const val = decodeURIComponent(match[1]);
         if (val.startsWith("wan_")) jobId = val;
       }
@@ -355,7 +360,7 @@ export async function streamVideoFromUri(videoUri: string): Promise<Response> {
     // 2. Direct HTTP video URL (e.g. Hugging Face Space file)
     if (videoUri.startsWith("http://") || videoUri.startsWith("https://")) {
       const isGoogleUri = videoUri.includes("generativelanguage.googleapis.com");
-      const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+      const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
 
       const fetchHeaders: Record<string, string> = {};
       let fetchUrl = videoUri;

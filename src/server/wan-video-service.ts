@@ -12,15 +12,15 @@ import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
 
 export interface WanVideoParams {
   imageBase64: string;
-  mimeType?: string;
+  mimeType?: string | undefined;
   prompt: string;
-  userPrompt?: string;
-  durationSeconds?: number;
-  aspectRatio?: string;
-  cameraMotion?: string;
-  motionLevel?: string;
-  style?: string;
-  hfToken?: string;
+  userPrompt?: string | undefined;
+  durationSeconds?: number | undefined;
+  aspectRatio?: string | undefined;
+  cameraMotion?: string | undefined;
+  motionLevel?: string | undefined;
+  style?: string | undefined;
+  hfToken?: string | undefined;
 }
 
 export interface WanVideoJob {
@@ -86,13 +86,13 @@ export async function startWanVideo(params: WanVideoParams): Promise<{
 
     // Token selection order: params.hfToken -> HF_TOKEN_1 -> HF_TOKEN
     let tokenSource = "none";
-    const hfToken = params.hfToken || process.env.HF_TOKEN_1 || process.env.HF_TOKEN;
+    const hfToken = params.hfToken || process.env["HF_TOKEN_1"] || process.env["HF_TOKEN"];
 
     if (params.hfToken) {
       tokenSource = "params.hfToken";
-    } else if (process.env.HF_TOKEN_1) {
+    } else if (process.env["HF_TOKEN_1"]) {
       tokenSource = "HF_TOKEN_1";
-    } else if (process.env.HF_TOKEN) {
+    } else if (process.env["HF_TOKEN"]) {
       tokenSource = "HF_TOKEN";
     }
 

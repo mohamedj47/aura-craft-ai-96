@@ -1,8 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { VideoPromptOptions } from "./video-prompt";
 
-export interface GenerateVideoInput extends VideoPromptOptions {
+export interface GenerateVideoInput {
   image: string;
+  userPrompt?: string;
+  uiDuration?: 5 | 10;
+  uiCameraMotion?: string;
+  uiMotionLevel?: string;
+  uiStyle?: string;
+  uiAspectRatio?: "16:9" | "9:16" | "1:1";
 }
 
 export const generateWanVideoServerFn = createServerFn({ method: "POST" })

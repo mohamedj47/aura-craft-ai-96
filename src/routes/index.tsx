@@ -267,13 +267,13 @@ type Creation = {
   url: string;
   prompt: string;
   ratio: Ratio;
-  country?: string;
-  countryFlag?: string;
-  rootImageId?: number;
-  rootImageUrl?: string;
-  parentImageId?: number;
-  editVersion?: number;
-  editInstruction?: string;
+  country?: string | undefined;
+  countryFlag?: string | undefined;
+  rootImageId?: number | undefined;
+  rootImageUrl?: string | undefined;
+  parentImageId?: number | undefined;
+  editVersion?: number | undefined;
+  editInstruction?: string | undefined;
 };
 
 const TOKEN_COST = 5;
@@ -521,7 +521,7 @@ function Index() {
     const sourceUrl = activeEditSourceUrl || editingCreation.url;
     const isDataUrl = sourceUrl.startsWith("data:");
     const imageBase64 = isDataUrl ? sourceUrl.split("base64,")[1] : undefined;
-    const mimeType = isDataUrl ? sourceUrl.split(";")[0].replace("data:", "") : undefined;
+    const mimeType = isDataUrl ? sourceUrl.split(";")[0]?.replace("data:", "") : undefined;
 
     let userToken = "";
     try {
@@ -649,7 +649,7 @@ function Index() {
   };
 
   const activeCountry =
-    CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) || CHARACTER_COUNTRIES[0];
+    CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) || CHARACTER_COUNTRIES[0]!;
 
   const handleGenerate = async () => {
     if (loading) return;
@@ -875,13 +875,6 @@ function Index() {
           >
             <PanelsTopLeft className="w-3.5 h-3.5" />
             <span>Workspace</span>
-          </Link>
-          <Link
-            to="/anatomy"
-            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm"
-          >
-            <Compass className="w-3.5 h-3.5 text-amber-400" />
-            <span>AnatomaArt</span>
           </Link>
         </div>
       </header>

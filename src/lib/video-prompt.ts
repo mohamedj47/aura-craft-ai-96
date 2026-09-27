@@ -62,7 +62,7 @@ export interface VideoSettings {
   style: CinematicStyle;
   aspectRatio: AspectRatio;
   isAuto: boolean;
-  userPrompt?: string;
+  userPrompt?: string | undefined;
 }
 
 export const CAMERA_MOTION_LABELS: Record<CameraMotion, { ar: string; en: string; desc: string }> =

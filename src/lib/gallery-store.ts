@@ -7,17 +7,17 @@ export interface SavedImage {
   created_at: string;
   user_id?: string | null;
   source: string;
-  ratio?: string;
-  country?: string;
-  width?: number;
-  height?: number;
-  local_data_url?: string;
+  ratio?: string | undefined;
+  country?: string | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  local_data_url?: string | undefined;
 }
 
 export interface SavedVideo {
   id: string;
   video_url: string;
-  source_image_url?: string;
+  source_image_url?: string | undefined;
   prompt: string;
   created_at: string;
   user_id?: string | null;
@@ -26,9 +26,9 @@ export interface SavedVideo {
   motion_level: string;
   style: string;
   aspect_ratio: string;
-  local_data_url?: string;
-  file_size_bytes?: number;
-  source?: string;
+  local_data_url?: string | undefined;
+  file_size_bytes?: number | undefined;
+  source?: string | undefined;
 }
 
 const DB_NAME = "auracraft_db";
@@ -57,7 +57,7 @@ export function isNetworkOrFetchError(err: unknown): boolean {
     text = `${err.name} ${err.message} ${(err as { cause?: unknown })?.cause || ""}`;
   } else if (typeof err === "object") {
     const obj = err as Record<string, unknown>;
-    text = `${obj.message || ""} ${obj.details || ""} ${obj.error || ""} ${obj.code || ""}`;
+    text = `${obj["message"] || ""} ${obj["details"] || ""} ${obj["error"] || ""} ${obj["code"] || ""}`;
   }
   text = text.toLowerCase();
   return (
@@ -169,17 +169,17 @@ function getFromLocalStorage(): SavedImage[] {
  * StrictMode double invokes, and rapid user clicks.
  */
 export async function saveGeneratedImage(params: {
-  id?: string;
+  id?: string | undefined;
   image_url: string;
   prompt: string;
-  created_at?: string;
+  created_at?: string | undefined;
   user_id?: string | null;
-  source?: string;
-  ratio?: string;
-  country?: string;
-  width?: number;
-  height?: number;
-  blob?: Blob;
+  source?: string | undefined;
+  ratio?: string | undefined;
+  country?: string | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+  blob?: Blob | undefined;
 }): Promise<SavedImage> {
   // Generate a reliable deduplication key from the image URL or ID
   const dedupKey = params.id || params.image_url;
@@ -260,7 +260,7 @@ export async function saveGeneratedImage(params: {
       }
 
       // Insert record in Supabase Database table
-      const { error: dbError } = await supabase.from("generated_images").upsert({
+      const { error: dbError } = await (supabase as any).from("generated_images").upsert({
         id,
         user_id: userId,
         image_url: finalUrl,
@@ -375,7 +375,7 @@ export async function getGalleryImages(): Promise<SavedImage[]> {
       // Offline/unauthenticated
     }
 
-    let query = supabase.from("generated_images").select("*");
+    let query = (supabase as any).from("generated_images").select("*");
     if (currentUserId) {
       query = query.or(`user_id.eq.${currentUserId},user_id.is.null`);
     }
@@ -463,7 +463,7 @@ export async function deleteGalleryImage(id: string): Promise<void> {
 
   // 3. Remove from Supabase DB table & Storage bucket
   try {
-    await supabase.from("generated_images").delete().eq("id", id);
+    await (supabase as any).from("generated_images").delete().eq("id", id);
     const userIdFolder = targetItem?.user_id || "public";
     const toRemove = [
       `${userIdFolder}/${id}.png`,
