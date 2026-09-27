@@ -12,15 +12,15 @@ import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
 
 export interface WanVideoParams {
   imageBase64: string;
-  mimeType?: string;
+  mimeType?: string | undefined;
   prompt: string;
   userPrompt?: string | undefined;
-  durationSeconds?: number;
-  aspectRatio?: string;
-  cameraMotion?: string;
-  motionLevel?: string;
-  style?: string;
-  hfToken?: string;
+  durationSeconds?: number | undefined;
+  aspectRatio?: string | undefined;
+  cameraMotion?: string | undefined;
+  motionLevel?: string | undefined;
+  style?: string | undefined;
+  hfToken?: string | undefined;
 }
 
 export interface WanVideoJob {

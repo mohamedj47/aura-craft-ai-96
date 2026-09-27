@@ -57,7 +57,7 @@ export function isQuotaExhaustedError(
   } else if (typeof error === "object" && error !== null) {
     try {
       const obj = error as Record<string, unknown>;
-      message = `${obj.message || ""} ${obj.error || ""} ${obj.details || ""} ${obj.title || ""} ${JSON.stringify(error)}`;
+      message = `${obj["message"] || ""} ${obj["error"] || ""} ${obj["details"] || ""} ${obj["title"] || ""} ${JSON.stringify(error)}`;
     } catch {
       message = String(error);
     }
