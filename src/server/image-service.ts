@@ -139,8 +139,8 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     if (raw.startsWith("data:image/")) {
       const match = raw.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
       if (match) {
-        mimeType = match[1];
-        cleanBase64 = match[2];
+        mimeType = match[1] ?? "image/jpeg";
+        cleanBase64 = match[2] ?? "";
       } else {
         const parts = raw.split("base64,");
         cleanBase64 = parts[1] || "";
@@ -155,8 +155,8 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     if (rawUrl.startsWith("data:image/")) {
       const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
       if (match) {
-        mimeType = match[1];
-        cleanBase64 = match[2];
+        mimeType = match[1] ?? "image/jpeg";
+        cleanBase64 = match[2] ?? "";
       } else {
         const parts = rawUrl.split("base64,");
         cleanBase64 = parts[1] || "";
@@ -221,13 +221,13 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   const finalInstruction = await translateAndPreserveEditPrompt(rawEditPrompt);
 
   const dataUrl = `data:${normalizedMime};base64,${cleanBase64}`;
-  const effectiveToken = req.hfToken || process.env.HF_TOKEN_1 || process.env.HF_TOKEN;
+  const effectiveToken = req.hfToken || process.env["HF_TOKEN_1"] || process.env["HF_TOKEN"];
 
   // 5. Execute Real Image-to-Image with fallback strategy
   const editResult = await callQwenImageEditWithFallback({
     dataUrl,
     prompt: finalInstruction,
-    token: effectiveToken,
+    token: effectiveToken || "",
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
@@ -271,8 +271,8 @@ async function callQwenImageEditWithFallback(
 
   const tokensToTry: Array<string | undefined> = [
     params.token,
-    process.env.HF_TOKEN,
-    process.env.HF_TOKEN_1,
+    process.env["HF_TOKEN"],
+    process.env["HF_TOKEN_1"],
     undefined,
   ].filter((t, idx, arr) =>
     t === undefined ? arr.indexOf(undefined) === idx : Boolean(t) && arr.indexOf(t) === idx,
@@ -562,7 +562,7 @@ async function callInstructPix2PixSpace(
     const metaPart = dataUrl.substring(0, commaIdx);
     const base64Data = dataUrl.substring(commaIdx + 1);
     const mimeMatch = metaPart.match(/:(.*?);/);
-    const mimeType = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const mimeType = mimeMatch?.[1] ?? "image/jpeg";
 
     const buffer = Buffer.from(base64Data, "base64");
     const blob = new Blob([buffer], { type: mimeType });
@@ -691,7 +691,7 @@ async function callInstructPix2PixSpace(
 }
 
 async function fetchGeminiText(promptText: string): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return null;
 
   for (const model of CANDIDATE_MODELS) {
@@ -840,15 +840,15 @@ function translateArabicEditLocally(text: string): string {
   // Pattern: Change color (e.g. غير لون الفستان إلى أحمر)
   let m = clean.match(/(?:غيّر|غير|بدل)\s+لون\s+([^\s]+)\s+(?:إلى|الى|لـ|ل)\s+([^\s]+)/i);
   if (m) {
-    const item = itemMap[m[1]] || m[1];
-    const color = colorMap[m[2]] || m[2];
+    const item = itemMap[m[1] ?? ""] || m[1];
+    const color = colorMap[m[2] ?? ""] || m[2];
     return `Change the ${item} color to ${color}`;
   }
 
   // Pattern: Replace background (e.g. استبدل الخلفية بشاطئ عند الغروب)
   m = clean.match(/(?:استبدل|غيّر|غير|بدل)\s+(?:الخلفية|خلفية)\s+(?:بـ|ب|إلى|الى)\s+(.+)/i);
   if (m) {
-    const target = m[1].trim();
+    const target = m[1]?.trim() ?? "";
     if (target.includes("شاطئ") && target.includes("غروب"))
       return "Replace the background with a beach at sunset";
     if (target.includes("شاطئ") || target.includes("بحر"))
@@ -859,7 +859,7 @@ function translateArabicEditLocally(text: string): string {
   // Pattern: Add item (e.g. أضف نظارة شمسية / أضف ابتسامة)
   m = clean.match(/(?:أضف|اضف|حط|ضع)\s+(.+)/i);
   if (m) {
-    const target = m[1].trim();
+    const target = m[1]?.trim() ?? "";
     if (target.includes("نظار")) return "Add sunglasses";
     if (target.includes("ابتسام")) return "Add a smile";
     if (target.includes("قبع")) return "Add a hat";
@@ -869,7 +869,7 @@ function translateArabicEditLocally(text: string): string {
   // Pattern: Remove item (e.g. احذف الكرسي بجانب الشخص)
   m = clean.match(/(?:احذف|ازل|أزل|امسح|شيل)\s+(.+)/i);
   if (m) {
-    const target = m[1].trim();
+    const target = m[1]?.trim() ?? "";
     if (target.includes("كرسي")) return "Remove the chair next to the person";
     return `Remove the ${itemMap[target] || target}`;
   }
@@ -892,7 +892,7 @@ const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-f
  * [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
  */
 async function enhancePromptWithGemini(prompt: string, style?: string): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refinePromptLocally(prompt, style);
 
   const styleMapping: Record<string, string> = {
@@ -950,7 +950,7 @@ async function enhanceEditPromptWithGemini(
   originalPrompt?: string,
   style?: string,
 ): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refineEditPromptLocally(editInstruction, originalPrompt, style);
 
   const promptInstruction = `You are an expert AI image editing prompt engineer for diffusion-based image-to-image models.
