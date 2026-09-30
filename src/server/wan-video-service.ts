@@ -69,13 +69,65 @@ setInterval(
 
 const GRADIO_BASE = "https://upsampler-wan-2-2-14b-image-to-video.hf.space";
 
-export async function startWanVideo(params: WanVideoParams): Promise<{
+const QUOTA_MESSAGE =
+  "تم استنفاد حصة Hugging Face ZeroGPU المجانية على جميع المفاتيح حالياً. يرجى المحاولة بعد تجدد الحصة.";
+
+export interface WanStartResult {
   ok: boolean;
   operationName?: string;
   error?: string;
   message?: string;
   isQuota?: boolean;
-}> {
+}
+
+/**
+ * Public entry point: tries every configured Hugging Face token in rotation.
+ * A token whose free ZeroGPU quota is exhausted is benched and the next key is
+ * used immediately, so video generation does not stop.
+ */
+export async function startWanVideo(params: WanVideoParams): Promise<WanStartResult> {
+  const candidates = params.hfToken
+    ? [{ name: "params.hfToken", token: params.hfToken }]
+    : getRotatedHfTokens();
+
+  if (candidates.length === 0) {
+    return attemptStartWanVideo(params, undefined, "none", []);
+  }
+
+  const tried: string[] = [];
+  let last: WanStartResult = {
+    ok: false,
+    error: "QUOTA_EXHAUSTED",
+    message: QUOTA_MESSAGE,
+    isQuota: true,
+  };
+
+  for (const candidate of candidates) {
+    tried.push(candidate.token);
+    const res = await attemptStartWanVideo(params, candidate.token, candidate.name, [...tried]);
+    if (res.ok) return res;
+    last = res;
+    if (res.isQuota) {
+      markHfTokenExhausted(candidate.token);
+      console.log(
+        `[WanVideoService] ${candidate.name} quota exhausted — switching to the next key (${hfTokenPoolSummary()})`,
+      );
+      continue;
+    }
+    // Non-quota failure: the space itself misbehaved, another key won't help.
+    return res;
+  }
+
+  return { ...last, message: last.isQuota ? QUOTA_MESSAGE : last.message };
+}
+
+async function attemptStartWanVideo(
+  params: WanVideoParams,
+  hfToken: string | undefined,
+  tokenSource: string,
+  triedTokens: string[],
+  reuseOperationName?: string,
+): Promise<WanStartResult> {
   try {
     let cleanBase64 = params.imageBase64;
     if (cleanBase64.includes("base64,")) {
@@ -84,19 +136,8 @@ export async function startWanVideo(params: WanVideoParams): Promise<{
     const mime = params.mimeType || "image/jpeg";
     const imageBuffer = Buffer.from(cleanBase64, "base64");
 
-    // Token selection order: params.hfToken -> HF_TOKEN_1 -> HF_TOKEN
-    let tokenSource = "none";
-    const hfToken = params.hfToken || process.env["HF_TOKEN_1"] || process.env["HF_TOKEN"];
-
-    if (params.hfToken) {
-      tokenSource = "params.hfToken";
-    } else if (process.env["HF_TOKEN_1"]) {
-      tokenSource = "HF_TOKEN_1";
-    } else if (process.env["HF_TOKEN"]) {
-      tokenSource = "HF_TOKEN";
-    }
-
     console.log(`[WanVideoService] Hugging Face token source: ${tokenSource}`);
+
 
     // 1. Upload reference image to Gradio file staging endpoint
     const form = new FormData();
