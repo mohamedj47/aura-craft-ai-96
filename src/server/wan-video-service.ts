@@ -9,6 +9,8 @@
 import fs from "fs";
 import path from "path";
 import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
+import { getRotatedHfTokens, hfTokenPoolSummary, markHfTokenExhausted } from "./hf-token-pool";
+
 
 export interface WanVideoParams {
   imageBase64: string;
@@ -69,13 +71,65 @@ setInterval(
 
 const GRADIO_BASE = "https://upsampler-wan-2-2-14b-image-to-video.hf.space";
 
-export async function startWanVideo(params: WanVideoParams): Promise<{
+const QUOTA_MESSAGE =
+  "تم استنفاد حصة Hugging Face ZeroGPU المجانية على جميع المفاتيح حالياً. يرجى المحاولة بعد تجدد الحصة.";
+
+export interface WanStartResult {
   ok: boolean;
   operationName?: string;
   error?: string;
   message?: string;
   isQuota?: boolean;
-}> {
+}
+
+/**
+ * Public entry point: tries every configured Hugging Face token in rotation.
+ * A token whose free ZeroGPU quota is exhausted is benched and the next key is
+ * used immediately, so video generation does not stop.
+ */
+export async function startWanVideo(params: WanVideoParams): Promise<WanStartResult> {
+  const candidates = params.hfToken
+    ? [{ name: "params.hfToken", token: params.hfToken }]
+    : getRotatedHfTokens();
+
+  if (candidates.length === 0) {
+    return attemptStartWanVideo(params, undefined, "none", []);
+  }
+
+  const tried: string[] = [];
+  let last: WanStartResult = {
+    ok: false,
+    error: "QUOTA_EXHAUSTED",
+    message: QUOTA_MESSAGE,
+    isQuota: true,
+  };
+
+  for (const candidate of candidates) {
+    tried.push(candidate.token);
+    const res = await attemptStartWanVideo(params, candidate.token, candidate.name, [...tried]);
+    if (res.ok) return res;
+    last = res;
+    if (res.isQuota) {
+      markHfTokenExhausted(candidate.token);
+      console.log(
+        `[WanVideoService] ${candidate.name} quota exhausted — switching to the next key (${hfTokenPoolSummary()})`,
+      );
+      continue;
+    }
+    // Non-quota failure: the space itself misbehaved, another key won't help.
+    return res;
+  }
+
+  return last.isQuota ? { ...last, message: QUOTA_MESSAGE } : last;
+}
+
+async function attemptStartWanVideo(
+  params: WanVideoParams,
+  hfToken: string | undefined,
+  tokenSource: string,
+  triedTokens: string[],
+  reuseOperationName?: string,
+): Promise<WanStartResult> {
   try {
     let cleanBase64 = params.imageBase64;
     if (cleanBase64.includes("base64,")) {
@@ -84,19 +138,8 @@ export async function startWanVideo(params: WanVideoParams): Promise<{
     const mime = params.mimeType || "image/jpeg";
     const imageBuffer = Buffer.from(cleanBase64, "base64");
 
-    // Token selection order: params.hfToken -> HF_TOKEN_1 -> HF_TOKEN
-    let tokenSource = "none";
-    const hfToken = params.hfToken || process.env["HF_TOKEN_1"] || process.env["HF_TOKEN"];
-
-    if (params.hfToken) {
-      tokenSource = "params.hfToken";
-    } else if (process.env["HF_TOKEN_1"]) {
-      tokenSource = "HF_TOKEN_1";
-    } else if (process.env["HF_TOKEN"]) {
-      tokenSource = "HF_TOKEN";
-    }
-
     console.log(`[WanVideoService] Hugging Face token source: ${tokenSource}`);
+
 
     // 1. Upload reference image to Gradio file staging endpoint
     const form = new FormData();
@@ -207,30 +250,39 @@ export async function startWanVideo(params: WanVideoParams): Promise<{
     }
 
     const { event_id } = (await joinRes.json()) as { event_id?: string };
-    const operationName = `wan_${event_id || sessionHash}`;
+    const operationName = reuseOperationName || `wan_${event_id || sessionHash}`;
 
-    const job: WanVideoJob = {
-      id: operationName,
-      status: "running",
-      progress: 10,
-      videoUrl: null,
-      videoBuffer: null,
-      error: null,
-      createdAt: Date.now(),
-      prompt: promptToSend,
-      provider: "primary",
-      params,
-    };
+    const job: WanVideoJob =
+      activeJobs.get(operationName) ||
+      ({
+        id: operationName,
+        status: "running",
+        progress: 10,
+        videoUrl: null,
+        videoBuffer: null,
+        error: null,
+        createdAt: Date.now(),
+        prompt: promptToSend,
+        provider: "primary",
+        params,
+      } as WanVideoJob);
+    job.status = "running";
+    job.error = null;
     activeJobs.set(operationName, job);
 
     // 4. Start background SSE listener on queue/data
-    monitorWanQueueStream(sessionHash, operationName, reqHeaders).catch((err) => {
+    monitorWanQueueStream(sessionHash, operationName, reqHeaders, {
+      params,
+      token: hfToken,
+      triedTokens,
+    }).catch((err) => {
       console.warn(`[WanVideoService] Stream monitor uncaught error for ${operationName}:`, err);
       if (job.status !== "done") {
         job.status = "failed";
         job.error = (err as Error)?.message || String(err);
       }
     });
+
 
     return {
       ok: true,
@@ -260,10 +312,65 @@ export async function startWanVideo(params: WanVideoParams): Promise<{
   }
 }
 
+interface FailoverContext {
+  params: WanVideoParams;
+  token: string | undefined;
+  triedTokens: string[];
+}
+
+/**
+ * Quota ran out mid-stream: bench this key and resubmit the same job on the
+ * next available key, keeping the same job id so the UI never notices.
+ */
+async function failoverOnQuota(
+  job: WanVideoJob,
+  operationName: string,
+  ctx: FailoverContext,
+): Promise<boolean> {
+  markHfTokenExhausted(ctx.token);
+  const next = getRotatedHfTokens(ctx.triedTokens)[0];
+  if (!next) return false;
+
+  console.log(
+    `[WanVideoService] Mid-stream quota hit — retrying ${operationName} with ${next.name} (${hfTokenPoolSummary()})`,
+  );
+  const res = await attemptStartWanVideo(
+    ctx.params,
+    next.token,
+    next.name,
+    [...ctx.triedTokens, next.token],
+    operationName,
+  );
+  if (res.ok) return true;
+  if (res.isQuota) {
+    markHfTokenExhausted(next.token);
+    return failoverOnQuota(job, operationName, {
+      ...ctx,
+      token: next.token,
+      triedTokens: [...ctx.triedTokens, next.token],
+    });
+  }
+  return false;
+}
+
+async function markQuotaFailure(
+  job: WanVideoJob,
+  operationName: string,
+  ctx: FailoverContext,
+): Promise<void> {
+  logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
+  if (await failoverOnQuota(job, operationName, ctx)) return;
+  job.status = "failed";
+  job.isQuota = true;
+  job.errorCode = "QUOTA_EXHAUSTED";
+  job.error = QUOTA_MESSAGE;
+}
+
 async function monitorWanQueueStream(
   sessionHash: string,
   operationName: string,
   headers: Record<string, string>,
+  ctx: FailoverContext,
 ) {
   const job = activeJobs.get(operationName);
   if (!job) return;
@@ -275,16 +382,12 @@ async function monitorWanQueueStream(
   if (!response.ok || !response.body) {
     const isQuota = isQuotaExhaustedError(null, response.status);
     if (isQuota) {
-      logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
-      job.status = "failed";
-      job.isQuota = true;
-      job.errorCode = "QUOTA_EXHAUSTED";
-      job.error =
-        "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.";
+      await markQuotaFailure(job, operationName, ctx);
       return;
     }
     throw new Error(`Failed to connect to Wan 2.2 SSE stream: ${response.status}`);
   }
+
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -321,14 +424,10 @@ async function monitorWanQueueStream(
             const isQuota = isQuotaExhaustedError(errStr);
             if (isQuota) {
               console.log(`[WanVideoService] ZeroGPU quota info: ${errStr}`);
-              logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
-              job.status = "failed";
-              job.isQuota = true;
-              job.errorCode = "QUOTA_EXHAUSTED";
-              job.error =
-                "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.";
+              await markQuotaFailure(job, operationName, ctx);
               return;
             }
+
 
             console.warn(`[WanVideoService] Wan job failed with raw message:`, errStr);
             job.status = "failed";
@@ -388,14 +487,10 @@ async function monitorWanQueueStream(
           const isQuota = isQuotaExhaustedError(e);
           if (isQuota) {
             console.log(`[WanVideoService] ZeroGPU quota info: ${String(e)}`);
-            logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
-            job.status = "failed";
-            job.isQuota = true;
-            job.errorCode = "QUOTA_EXHAUSTED";
-            job.error =
-              "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.";
+            await markQuotaFailure(job, operationName, ctx);
             return;
           }
+
           console.warn("[WanVideoService] Error in queue event handler raw:", e);
           job.status = "failed";
           job.error = (e as Error)?.message || String(e);
