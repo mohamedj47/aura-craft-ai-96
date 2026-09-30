@@ -248,30 +248,39 @@ async function attemptStartWanVideo(
     }
 
     const { event_id } = (await joinRes.json()) as { event_id?: string };
-    const operationName = `wan_${event_id || sessionHash}`;
+    const operationName = reuseOperationName || `wan_${event_id || sessionHash}`;
 
-    const job: WanVideoJob = {
-      id: operationName,
-      status: "running",
-      progress: 10,
-      videoUrl: null,
-      videoBuffer: null,
-      error: null,
-      createdAt: Date.now(),
-      prompt: promptToSend,
-      provider: "primary",
-      params,
-    };
+    const job: WanVideoJob =
+      activeJobs.get(operationName) ||
+      ({
+        id: operationName,
+        status: "running",
+        progress: 10,
+        videoUrl: null,
+        videoBuffer: null,
+        error: null,
+        createdAt: Date.now(),
+        prompt: promptToSend,
+        provider: "primary",
+        params,
+      } as WanVideoJob);
+    job.status = "running";
+    job.error = null;
     activeJobs.set(operationName, job);
 
     // 4. Start background SSE listener on queue/data
-    monitorWanQueueStream(sessionHash, operationName, reqHeaders).catch((err) => {
+    monitorWanQueueStream(sessionHash, operationName, reqHeaders, {
+      params,
+      token: hfToken,
+      triedTokens,
+    }).catch((err) => {
       console.warn(`[WanVideoService] Stream monitor uncaught error for ${operationName}:`, err);
       if (job.status !== "done") {
         job.status = "failed";
         job.error = (err as Error)?.message || String(err);
       }
     });
+
 
     return {
       ok: true,
