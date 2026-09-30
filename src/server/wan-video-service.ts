@@ -120,7 +120,7 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanStartRes
     return res;
   }
 
-  return { ...last, message: last.isQuota ? QUOTA_MESSAGE : last.message };
+  return last.isQuota ? { ...last, message: QUOTA_MESSAGE } : last;
 }
 
 async function attemptStartWanVideo(
