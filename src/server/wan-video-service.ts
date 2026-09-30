@@ -485,14 +485,10 @@ async function monitorWanQueueStream(
           const isQuota = isQuotaExhaustedError(e);
           if (isQuota) {
             console.log(`[WanVideoService] ZeroGPU quota info: ${String(e)}`);
-            logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
-            job.status = "failed";
-            job.isQuota = true;
-            job.errorCode = "QUOTA_EXHAUSTED";
-            job.error =
-              "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.";
+            await markQuotaFailure(job, operationName, ctx);
             return;
           }
+
           console.warn("[WanVideoService] Error in queue event handler raw:", e);
           job.status = "failed";
           job.error = (e as Error)?.message || String(e);
