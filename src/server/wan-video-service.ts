@@ -310,10 +310,65 @@ async function attemptStartWanVideo(
   }
 }
 
+interface FailoverContext {
+  params: WanVideoParams;
+  token: string | undefined;
+  triedTokens: string[];
+}
+
+/**
+ * Quota ran out mid-stream: bench this key and resubmit the same job on the
+ * next available key, keeping the same job id so the UI never notices.
+ */
+async function failoverOnQuota(
+  job: WanVideoJob,
+  operationName: string,
+  ctx: FailoverContext,
+): Promise<boolean> {
+  markHfTokenExhausted(ctx.token);
+  const next = getRotatedHfTokens(ctx.triedTokens)[0];
+  if (!next) return false;
+
+  console.log(
+    `[WanVideoService] Mid-stream quota hit — retrying ${operationName} with ${next.name} (${hfTokenPoolSummary()})`,
+  );
+  const res = await attemptStartWanVideo(
+    ctx.params,
+    next.token,
+    next.name,
+    [...ctx.triedTokens, next.token],
+    operationName,
+  );
+  if (res.ok) return true;
+  if (res.isQuota) {
+    markHfTokenExhausted(next.token);
+    return failoverOnQuota(job, operationName, {
+      ...ctx,
+      token: next.token,
+      triedTokens: [...ctx.triedTokens, next.token],
+    });
+  }
+  return false;
+}
+
+async function markQuotaFailure(
+  job: WanVideoJob,
+  operationName: string,
+  ctx: FailoverContext,
+): Promise<void> {
+  logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
+  if (await failoverOnQuota(job, operationName, ctx)) return;
+  job.status = "failed";
+  job.isQuota = true;
+  job.errorCode = "QUOTA_EXHAUSTED";
+  job.error = QUOTA_MESSAGE;
+}
+
 async function monitorWanQueueStream(
   sessionHash: string,
   operationName: string,
   headers: Record<string, string>,
+  ctx: FailoverContext,
 ) {
   const job = activeJobs.get(operationName);
   if (!job) return;
@@ -325,16 +380,12 @@ async function monitorWanQueueStream(
   if (!response.ok || !response.body) {
     const isQuota = isQuotaExhaustedError(null, response.status);
     if (isQuota) {
-      logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
-      job.status = "failed";
-      job.isQuota = true;
-      job.errorCode = "QUOTA_EXHAUSTED";
-      job.error =
-        "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.";
+      await markQuotaFailure(job, operationName, ctx);
       return;
     }
     throw new Error(`Failed to connect to Wan 2.2 SSE stream: ${response.status}`);
   }
+
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
