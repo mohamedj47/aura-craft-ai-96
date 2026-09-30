@@ -9,6 +9,8 @@
 import fs from "fs";
 import path from "path";
 import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
+import { getRotatedHfTokens, hfTokenPoolSummary, markHfTokenExhausted } from "./hf-token-pool";
+
 
 export interface WanVideoParams {
   imageBase64: string;
