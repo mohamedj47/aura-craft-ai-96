@@ -212,7 +212,13 @@ export default function LivingPortrait() {
     }
     for (let i = 0; i < 60; i++) {
       await new Promise((r) => setTimeout(r, 8000));
-      const s = await checkBackupVideo({ data: { id: start.id } });
+      let s: Awaited<ReturnType<typeof checkBackupVideo>>;
+      try {
+        s = await checkBackupVideo({ data: { id: start.id } });
+      } catch (err) {
+        console.warn("[Backup] poll failed, retrying", err);
+        continue;
+      }
       if (s.status === "completed") {
         setGeneratedVideoUrl(s.videoUrl);
         setStatusMessage("تم توليد الفيديو بنجاح عبر المولد الاحتياطي!");

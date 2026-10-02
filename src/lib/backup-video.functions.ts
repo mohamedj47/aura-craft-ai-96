@@ -70,9 +70,14 @@ export const checkBackupVideo = createServerFn({ method: "POST" })
   .inputValidator((d: { id: string }) => d)
   .handler(async ({ data }) => {
     const key = process.env["LOVABLE_API_KEY"]!;
-    const res = await fetch(`${GATEWAY}/${encodeURIComponent(data.id)}`, {
-      headers: { Authorization: `Bearer ${key}` },
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${GATEWAY}/${encodeURIComponent(data.id)}`, {
+        headers: { Authorization: `Bearer ${key}` },
+      });
+    } catch {
+      return { status: "pending" as const };
+    }
     if (!res.ok) {
       if (res.status === 429 || res.status >= 500) return { status: "pending" as const };
       return { status: "failed" as const, error: await readError(res) };
