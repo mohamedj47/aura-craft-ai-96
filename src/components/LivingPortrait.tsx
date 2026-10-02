@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Sparkles,
   CheckCircle2,
+  Volume2,
 } from "lucide-react";
 import { generateWanVideoServerFn } from "@/lib/video.functions";
 import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
@@ -28,6 +29,8 @@ export default function LivingPortrait() {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [userPrompt, setUserPrompt] = useState("");
+  const [speechText, setSpeechText] = useState("");
+  const [voice, setVoice] = useState<"female" | "male">("female");
   const [duration, setDuration] = useState<5 | 10>(5);
   const [cameraMotion, setCameraMotion] = useState<CameraMotion>("none");
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
@@ -170,6 +173,11 @@ export default function LivingPortrait() {
 
     try {
       const targetImage = imageBase64 || imageSrc || "";
+      if (speechText.trim()) {
+        setStatusMessage("جارٍ تحريك الصورة ومزامنة الشفاه مع الصوت...");
+        await runBackup(targetImage, userPrompt, 0, speechText.trim(), voice);
+        return;
+      }
       const res = await generateWanVideoServerFn({
         data: {
           image: targetImage,
@@ -196,7 +204,13 @@ export default function LivingPortrait() {
   };
 
   // Backup generator: continues automatically when Hugging Face quota runs out or fails.
-  const runBackup = async (image: string, prompt: string, attempt = 0): Promise<void> => {
+  const runBackup = async (
+    image: string,
+    prompt: string,
+    attempt = 0,
+    spokenText = "",
+    selectedVoice: "female" | "male" = voice,
+  ): Promise<void> => {
     setIsQuotaExhausted(false);
     setStatusMessage(
       attempt === 0
@@ -204,7 +218,14 @@ export default function LivingPortrait() {
         : "حدث عطل مؤقت لدى المولد الاحتياطي — جارٍ إعادة المحاولة تلقائياً...",
     );
     const start = await startBackupVideo({
-      data: { image, prompt: prompt || "Subtle natural motion.", duration, aspectRatio },
+      data: {
+        image,
+        prompt: prompt || "Subtle natural motion.",
+        duration,
+        aspectRatio,
+        speechText: spokenText,
+        voice: selectedVoice,
+      },
     });
     if (!start.ok) {
       setStatusMessage(start.error);
@@ -228,7 +249,7 @@ export default function LivingPortrait() {
         const transient = /internal error|unavailable|try again|timeout/i.test(s.error);
         if (transient && attempt < 1) {
           await new Promise((r) => setTimeout(r, 5000));
-          return runBackup(image, prompt, attempt + 1);
+          return runBackup(image, prompt, attempt + 1, spokenText, selectedVoice);
         }
         setStatusMessage(
           transient
@@ -335,6 +356,52 @@ export default function LivingPortrait() {
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
             />
           </div>
+
+          {/* Spoken dialogue */}
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-300">
+              <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
+              نص الكلام (اختياري)
+            </label>
+            <textarea
+              rows={3}
+              value={speechText}
+              onChange={(e) => setSpeechText(e.target.value)}
+              maxLength={220}
+              dir="auto"
+              placeholder="مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+            />
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <span className="text-[10px] text-slate-500">اتركه فارغاً للحركة والصوت المحيطي فقط</span>
+              <span className="font-mono text-[10px] text-slate-500">{speechText.length}/220</span>
+            </div>
+          </div>
+
+          {speechText.trim() && (
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">الصوت</label>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  ["female", "صوت أنثوي"],
+                  ["male", "صوت رجالي"],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setVoice(value)}
+                    className={`py-1.5 rounded-lg text-xs font-medium transition ${
+                      voice === value
+                        ? "bg-indigo-600 text-white"
+                        : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Duration */}
           <div>
@@ -480,12 +547,12 @@ export default function LivingPortrait() {
             {generating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Generating with Wan 2.2...</span>
+                <span>{speechText.trim() ? "Generating speech & lip sync..." : "Generating with Wan 2.2..."}</span>
               </>
             ) : (
               <>
                 <Video className="h-4 w-4" />
-                <span>Generate Video with Wan 2.2</span>
+                <span>{speechText.trim() ? "Generate Talking Video" : "Generate Video with Wan 2.2"}</span>
               </>
             )}
           </motion.button>
