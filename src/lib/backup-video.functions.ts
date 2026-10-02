@@ -7,6 +7,8 @@ interface StartInput {
   prompt: string;
   duration?: number;
   aspectRatio?: string;
+  speechText?: string;
+  voice?: "female" | "male";
 }
 
 async function readError(res: Response): Promise<string> {
@@ -40,6 +42,12 @@ export const startBackupVideo = createServerFn({ method: "POST" })
     if (data.aspectRatio === "16:9" || data.aspectRatio === "9:16")
       rf["aspect_ratio"] = data.aspectRatio;
 
+    const speechText = data.speechText?.trim();
+    const voiceDirection = data.voice === "male" ? "a natural adult male voice" : "a natural adult female voice";
+    const audioDirection = speechText
+      ? `The person looks toward the camera and speaks this exact Arabic dialogue clearly: "${speechText}". Use ${voiceDirection}, natural Egyptian Arabic pronunciation, audible clean speech, and precise lip synchronization for every word. Add subtle blinking, breathing, and small natural head movements while speaking. Preserve the original face and identity. No subtitles, captions, written text, background music, or extra dialogue.`
+      : "Add soft ambient sound that matches the scene. No dialogue.";
+
     const res = await fetch(GATEWAY, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -49,7 +57,7 @@ export const startBackupVideo = createServerFn({ method: "POST" })
           { type: "image", data: b64 || "", mime_type: mime },
           {
             type: "text",
-            text: `Animate this image <FIRST_FRAME> in a single continuous shot. ${data.prompt} Keep the person's identity and appearance exactly the same. Soft ambient sound.`,
+            text: `Animate this image <FIRST_FRAME> in a single continuous shot. ${data.prompt} ${audioDirection} Keep the person's identity and appearance exactly the same. Consider facial micro-detail, expression, speech timing, and stable anatomy.`,
           },
         ],
         response_format: rf,
