@@ -213,7 +213,9 @@ export default function LivingPortrait() {
   ): Promise<void> => {
     setIsQuotaExhausted(false);
     setStatusMessage(
-      attempt === 0
+      spokenText && attempt === 0
+        ? "جارٍ توليد الكلام وتحريك الشفاه بصوت متزامن..."
+        : attempt === 0
         ? "انتهت حصة Hugging Face أو تعذّر الوصول إليه — جارٍ التوليد عبر المولد الاحتياطي..."
         : "حدث عطل مؤقت لدى المولد الاحتياطي — جارٍ إعادة المحاولة تلقائياً...",
     );
@@ -322,10 +324,14 @@ export default function LivingPortrait() {
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
               <p className="text-xs font-mono font-bold text-slate-200">
-                Generating authentic video via Wan 2.2...
+                {speechText.trim()
+                  ? "Generating speech with synchronized lip movement..."
+                  : "Generating authentic video via Wan 2.2..."}
               </p>
               <p className="text-[11px] text-slate-400 text-center max-w-xs px-4">
-                Executing diffusion pipeline on Hugging Face ZeroGPU
+                {speechText.trim()
+                  ? "Creating audible dialogue and natural facial motion"
+                  : "Executing diffusion pipeline on Hugging Face ZeroGPU"}
               </p>
             </div>
           )}
