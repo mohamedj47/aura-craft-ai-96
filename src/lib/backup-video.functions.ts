@@ -20,7 +20,7 @@ async function readError(res: Response): Promise<string> {
 }
 
 export const startBackupVideo = createServerFn({ method: "POST" })
-  .validator((d: StartInput) => d)
+  .inputValidator((d: StartInput) => d)
   .handler(async ({ data }) => {
     const key = process.env["LOVABLE_API_KEY"];
     if (!key) return { ok: false as const, error: "مولد الفيديو الاحتياطي غير مُعدّ." };
@@ -67,12 +67,17 @@ export const startBackupVideo = createServerFn({ method: "POST" })
   });
 
 export const checkBackupVideo = createServerFn({ method: "POST" })
-  .validator((d: { id: string }) => d)
+  .inputValidator((d: { id: string }) => d)
   .handler(async ({ data }) => {
     const key = process.env["LOVABLE_API_KEY"]!;
-    const res = await fetch(`${GATEWAY}/${encodeURIComponent(data.id)}`, {
-      headers: { Authorization: `Bearer ${key}` },
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${GATEWAY}/${encodeURIComponent(data.id)}`, {
+        headers: { Authorization: `Bearer ${key}` },
+      });
+    } catch {
+      return { status: "pending" as const };
+    }
     if (!res.ok) {
       if (res.status === 429 || res.status >= 500) return { status: "pending" as const };
       return { status: "failed" as const, error: await readError(res) };
