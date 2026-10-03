@@ -63,7 +63,7 @@ function SandboxPage() {
     return Object.keys(FLAGS).filter((w) => lower.includes(w));
   }, [text]);
 
-  const script = `Subject speaks calmly to camera. Natural movement ${movement}%. Gesture: ${gesture}. Blink: ${blink}. Fully clothed, neutral background, no on-screen text.`;
+  const script = `Subject speaks calmly to camera. Natural movement ${movement}%. Gesture: ${gesture}. Blink: ${blink} (${blinkRate}/min). Gesture intensity ${intensity}%. Camera: ${camera} shot. Fully clothed, neutral background, no on-screen text.`;
 
   useEffect(() => {
     if (!playing) { setMouth(0); return; }
@@ -79,7 +79,7 @@ function SandboxPage() {
   }, [playing, text.length]);
 
   const run = async () => {
-    setLogs([]);
+    setLogs([]); setProgress(0);
     const steps = [
       { t: hits.length ? `Input Sanitization: ${hits.length} flagged term(s)` : "Input Sanitization: OK", ok: !hits.length },
       { t: "Avatar Verification: OK (pre-approved illustration)", ok: true },
