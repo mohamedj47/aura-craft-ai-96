@@ -48,6 +48,10 @@ function SandboxPage() {
   const [movement, setMovement] = useState(50);
   const [gesture, setGesture] = useState("open-hands");
   const [blink, setBlink] = useState("minimal");
+  const [intensity, setIntensity] = useState(40);
+  const [blinkRate, setBlinkRate] = useState(12);
+  const [camera, setCamera] = useState("medium");
+  const [progress, setProgress] = useState(0);
   const [logs, setLogs] = useState<{ t: string; ok: boolean }[]>([]);
   const [playing, setPlaying] = useState(false);
   const [mouth, setMouth] = useState(0);
@@ -87,7 +91,10 @@ function SandboxPage() {
       setLogs((l) => [...l, s]);
       if (!s.ok && s.t.startsWith("Video")) return;
     }
-    if (!hits.length) setPlaying(true);
+    if (hits.length) return;
+    for (let p = 10; p <= 100; p += 10) { await new Promise((r) => setTimeout(r, 150)); setProgress(p); }
+    setLogs((l) => [...l, { t: "Simulated API Response: 200 OK", ok: true }]);
+    setPlaying(true);
   };
 
   const fixAll = () => {
@@ -153,6 +160,15 @@ function SandboxPage() {
                   <option value="minimal">Minimal blink</option><option value="natural">Natural blink</option>
                 </select>
               </div>
+              <label className="block text-xs text-slate-400">Gesture Intensity: {intensity}%
+                <input type="range" min={0} max={100} value={intensity} onChange={(e) => setIntensity(+e.target.value)} className="mt-1 w-full accent-cyan-400" />
+              </label>
+              <label className="block text-xs text-slate-400">Blink Frequency: {blinkRate}/min
+                <input type="range" min={5} max={30} value={blinkRate} onChange={(e) => setBlinkRate(+e.target.value)} className="mt-1 w-full accent-cyan-400" />
+              </label>
+              <select value={camera} onChange={(e) => setCamera(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-sm">
+                <option value="medium">Camera: Medium shot</option><option value="close">Camera: Close-up</option><option value="wide">Camera: Wide shot</option>
+              </select>
               <pre className="whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs text-cyan-300">{script}</pre>
             </section>
           </div>
@@ -160,7 +176,16 @@ function SandboxPage() {
           <div className="space-y-6">
             <section className="rounded-2xl p-[1px] bg-gradient-to-br from-cyan-400 to-emerald-500">
               <div className="rounded-2xl bg-slate-900 p-4">
-                <div className={`aspect-square rounded-xl bg-gradient-to-br ${avatar.bg} p-6`}><Avatar a={avatar} mouth={mouth} /></div>
+                <div className={`relative aspect-square overflow-hidden rounded-xl bg-gradient-to-br ${avatar.bg} p-6`}>
+                  <div style={{ transform: `scale(${camera === "close" ? 1.35 : camera === "wide" ? 0.8 : 1}) rotate(${playing ? Math.sin(mouth * 3) * intensity * 0.04 : 0}deg)`, transition: "transform .3s" }} className="h-full w-full"><Avatar a={avatar} mouth={mouth} /></div>
+                  {progress > 0 && progress < 100 && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/70 text-xs">
+                      <p>Rendering… {progress}%</p>
+                      <div className="h-1.5 w-2/3 rounded bg-slate-700"><div className="h-full rounded bg-cyan-400" style={{ width: `${progress}%` }} /></div>
+                    </div>
+                  )}
+                  <span className={`absolute left-2 top-2 rounded px-2 py-0.5 text-[10px] font-semibold ${playing ? "bg-red-500" : "bg-slate-800"}`}>{playing ? "● PLAYING" : "IDLE"}</span>
+                </div>
                 <div className="mt-3 flex gap-2">
                   <button onClick={run} className="flex-1 rounded-lg bg-cyan-400 py-2 text-sm font-semibold text-slate-950 flex items-center justify-center gap-2"><Play className="h-4 w-4" />Run Simulation</button>
                   <button onClick={() => setPlaying(false)} className="rounded-lg border border-slate-700 px-3"><Square className="h-4 w-4" /></button>
