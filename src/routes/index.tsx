@@ -876,6 +876,12 @@ function Index() {
             <PanelsTopLeft className="w-3.5 h-3.5" />
             <span>Workspace</span>
           </Link>
+          <Link
+            to="/anatomy"
+            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm"
+          >
+            <span>AnatomaArt</span>
+          </Link>
         </div>
       </header>
 
