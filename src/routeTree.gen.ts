@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AnatomyRouteImport } from './routes/anatomy'
 import { Route as EnhanceRouteImport } from './routes/enhance'
 import { Route as GalleryRouteImport } from './routes/gallery'
 import { Route as SandboxRouteImport } from './routes/sandbox'
@@ -18,6 +19,11 @@ import { Route as WorkspaceRouteImport } from './routes/workspace'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnatomyRoute = AnatomyRouteImport.update({
+  id: '/anatomy',
+  path: '/anatomy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EnhanceRoute = EnhanceRouteImport.update({
@@ -43,6 +49,7 @@ const WorkspaceRoute = WorkspaceRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/anatomy': typeof AnatomyRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
   '/sandbox': typeof SandboxRoute
@@ -50,6 +57,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/anatomy': typeof AnatomyRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
   '/sandbox': typeof SandboxRoute
@@ -58,6 +66,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/anatomy': typeof AnatomyRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
   '/sandbox': typeof SandboxRoute
@@ -65,14 +74,23 @@ export interface FileRoutesById {
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/enhance' | '/gallery' | '/sandbox' | '/workspace'
+  fullPaths:
+    '/' | '/anatomy' | '/enhance' | '/gallery' | '/sandbox' | '/workspace'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/enhance' | '/gallery' | '/sandbox' | '/workspace'
-  id: '__root__' | '/' | '/enhance' | '/gallery' | '/sandbox' | '/workspace'
+  to: '/' | '/anatomy' | '/enhance' | '/gallery' | '/sandbox' | '/workspace'
+  id:
+    | '__root__'
+    | '/'
+    | '/anatomy'
+    | '/enhance'
+    | '/gallery'
+    | '/sandbox'
+    | '/workspace'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AnatomyRoute: typeof AnatomyRoute
   EnhanceRoute: typeof EnhanceRoute
   GalleryRoute: typeof GalleryRoute
   SandboxRoute: typeof SandboxRoute
@@ -86,6 +104,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/anatomy': {
+      id: '/anatomy'
+      path: '/anatomy'
+      fullPath: '/anatomy'
+      preLoaderRoute: typeof AnatomyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/enhance': {
@@ -121,6 +146,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AnatomyRoute: AnatomyRoute,
   EnhanceRoute: EnhanceRoute,
   GalleryRoute: GalleryRoute,
   SandboxRoute: SandboxRoute,
