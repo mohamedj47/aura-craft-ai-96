@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 import { AlertTriangle, CheckCircle2, Play, Square, Terminal, Sparkles, ArrowRight } from "lucide-react";
 
 export const Route = createFileRoute("/sandbox")({
@@ -56,6 +57,10 @@ function SandboxPage() {
   const [playing, setPlaying] = useState(false);
   const [mouth, setMouth] = useState(0);
   const raf = useRef<number | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const svgRef = useRef<HTMLDivElement>(null);
+  const BG: Record<string, [string, string]> = { nova: ["#6366f1", "#22d3ee"], omar: ["#10b981", "#2dd4bf"], lina: ["#f43f5e", "#fbbf24"], bot: ["#8b5cf6", "#e879f9"] };
   const avatar = AVATARS.find((a) => a.id === avatarId) ?? AVATARS[0];
 
   const hits = useMemo(() => {
@@ -78,23 +83,50 @@ function SandboxPage() {
     return () => { if (raf.current) cancelAnimationFrame(raf.current); };
   }, [playing, text.length]);
 
+  const avatarPng = async (): Promise<string> => {
+    const svg = svgRef.current?.querySelector("svg");
+    if (!svg) throw new Error("no avatar");
+    const xml = new XMLSerializer().serializeToString(svg).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720"');
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml); });
+    const c = document.createElement("canvas"); c.width = 1024; c.height = 1024;
+    const ctx = c.getContext("2d")!;
+    const [c1, c2] = BG[avatar.id] ?? ["#6366f1", "#22d3ee"];
+    const g = ctx.createLinearGradient(0, 0, 1024, 1024); g.addColorStop(0, c1); g.addColorStop(1, c2);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 1024, 1024);
+    ctx.drawImage(img, 152, 152, 720, 720);
+    return c.toDataURL("image/png");
+  };
+
+  const log = (t: string, ok = true) => setLogs((l) => [...l, { t, ok }]);
+
   const run = async () => {
-    setLogs([]); setProgress(0);
-    const steps = [
-      { t: hits.length ? `Input Sanitization: ${hits.length} flagged term(s)` : "Input Sanitization: OK", ok: !hits.length },
-      { t: "Avatar Verification: OK (pre-approved illustration)", ok: true },
-      { t: hits.length ? "Safety Check: review flagged terms" : "Safety Check: clean", ok: !hits.length },
-      { t: hits.length ? "Video Generation: halted (simulation)" : "Video Generation: Successful (simulation)", ok: !hits.length },
-    ];
-    for (const s of steps) {
-      await new Promise((r) => setTimeout(r, 450));
-      setLogs((l) => [...l, s]);
-      if (!s.ok && s.t.startsWith("Video")) return;
+    if (busy) return;
+    setLogs([]); setProgress(0); setVideoUrl(null); setPlaying(false);
+    if (hits.length) { log(`Input Sanitization: ${hits.length} flagged term(s) — fix before generating`, false); return; }
+    log("Input Sanitization: OK");
+    setBusy(true);
+    try {
+      const image = await avatarPng();
+      log("Avatar rendered to image: OK");
+      setProgress(5);
+      const start = await startBackupVideo({ data: { image, prompt: script, duration: 5, aspectRatio: "1:1", speechText: text.trim(), voice: avatar.id === "omar" ? "male" : "female" } });
+      if (!start.ok) { log(start.error, false); return; }
+      log("Video job submitted — generating (may take 1–3 min)...");
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 8000));
+        setProgress((p) => Math.min(95, p + 4));
+        let st: Awaited<ReturnType<typeof checkBackupVideo>>;
+        try { st = await checkBackupVideo({ data: { id: start.id } }); } catch { continue; }
+        if (st.status === "completed") { setProgress(100); setVideoUrl(st.videoUrl); log("Video ready ✓"); return; }
+        if (st.status === "failed") { log(st.error, false); return; }
+      }
+      log("Generation took too long. Try again later.", false);
+    } catch {
+      log("Could not start video generation. Try again.", false);
+    } finally {
+      setBusy(false);
     }
-    if (hits.length) return;
-    for (let p = 10; p <= 100; p += 10) { await new Promise((r) => setTimeout(r, 150)); setProgress(p); }
-    setLogs((l) => [...l, { t: "Simulated API Response: 200 OK", ok: true }]);
-    setPlaying(true);
   };
 
   const fixAll = () => {
@@ -177,18 +209,19 @@ function SandboxPage() {
             <section className="rounded-2xl p-[1px] bg-gradient-to-br from-cyan-400 to-emerald-500">
               <div className="rounded-2xl bg-slate-900 p-4">
                 <div className={`relative aspect-square overflow-hidden rounded-xl bg-gradient-to-br ${avatar.bg} p-6`}>
-                  <div style={{ transform: `scale(${camera === "close" ? 1.35 : camera === "wide" ? 0.8 : 1}) rotate(${playing ? Math.sin(mouth * 3) * intensity * 0.04 : 0}deg)`, transition: "transform .3s" }} className="h-full w-full"><Avatar a={avatar} mouth={mouth} /></div>
+                  <div style={{ transform: `scale(${camera === "close" ? 1.35 : camera === "wide" ? 0.8 : 1}) rotate(${playing ? Math.sin(mouth * 3) * intensity * 0.04 : 0}deg)`, transition: "transform .3s" }} className="h-full w-full" ref={svgRef}><Avatar a={avatar} mouth={mouth} /></div>
+                  {videoUrl && <video src={videoUrl} controls autoPlay playsInline className="absolute inset-0 h-full w-full bg-slate-950 object-contain" />}
                   {progress > 0 && progress < 100 && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/70 text-xs">
-                      <p>Rendering… {progress}%</p>
+                      <p>Generating real video… {progress}%</p>
                       <div className="h-1.5 w-2/3 rounded bg-slate-700"><div className="h-full rounded bg-cyan-400" style={{ width: `${progress}%` }} /></div>
                     </div>
                   )}
-                  <span className={`absolute left-2 top-2 rounded px-2 py-0.5 text-[10px] font-semibold ${playing ? "bg-red-500" : "bg-slate-800"}`}>{playing ? "● PLAYING" : "IDLE"}</span>
+                  <span className={`absolute left-2 top-2 rounded px-2 py-0.5 text-[10px] font-semibold ${videoUrl || busy ? "bg-red-500" : "bg-slate-800"}`}>{videoUrl ? "● VIDEO" : busy ? "GENERATING" : "IDLE"}</span>
                 </div>
                 <div className="mt-3 flex gap-2">
-                  <button onClick={run} className="flex-1 rounded-lg bg-cyan-400 py-2 text-sm font-semibold text-slate-950 flex items-center justify-center gap-2"><Play className="h-4 w-4" />Run Simulation</button>
-                  <button onClick={() => setPlaying(false)} className="rounded-lg border border-slate-700 px-3"><Square className="h-4 w-4" /></button>
+                  <button onClick={run} disabled={busy} className="disabled:opacity-50 flex-1 rounded-lg bg-cyan-400 py-2 text-sm font-semibold text-slate-950 flex items-center justify-center gap-2"><Play className="h-4 w-4" />{busy ? "Generating..." : "Generate Video"}</button>
+                  <button onClick={() => { setPlaying(false); setVideoUrl(null); }} className="rounded-lg border border-slate-700 px-3"><Square className="h-4 w-4" /></button>
                 </div>
               </div>
             </section>
