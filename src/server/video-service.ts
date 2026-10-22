@@ -1,25 +1,40 @@
-import { startWanVideo, getWanJob, getWanVideoBuffer } from "./wan-video-service";
-import { isQuotaExhaustedError, logVideoEvent } from "./video-quota";
+import { GoogleGenAI } from "@google/genai";
 import {
-  type CameraMotion,
-  type MotionLevel,
-  type CinematicStyle,
-  buildVideoPrompt,
-  inferAnalysisFromContext,
-} from "@/lib/video-prompt";
+  startWanVideo,
+  getWanJob,
+  getWanVideoBuffer,
+  hasWanCachedVideo,
+} from "./wan-video-service";
+import { isQuotaExhaustedError, isZeroGpuUnavailableError, logVideoEvent } from "./video-quota";
+
+let aiInstance: GoogleGenAI | null = null;
+
+function getGoogleGenAI(): GoogleGenAI | null {
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
+  if (!apiKey) {
+    return null;
+  }
+  if (!aiInstance) {
+    aiInstance = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+  }
+  return aiInstance;
+}
 
 export interface StartVideoRequest {
   imageBase64: string;
-  mimeType?: string;
+  mimeType?: string | undefined;
   prompt: string;
-  durationSeconds?: number;
-  aspectRatio?: "16:9" | "9:16" | "1:1";
-  resolution?: "720p" | "1080p";
-  analysis?: ImageAnalysisResult;
-  userPrompt?: string;
-  cameraMotion?: string;
-  motionLevel?: string;
-  style?: string;
+  durationSeconds?: number | undefined;
+  aspectRatio?: "16:9" | "9:16" | "1:1" | undefined;
+  resolution?: "720p" | "1080p" | undefined;
+  analysis?: ImageAnalysisResult | undefined;
+  userPrompt?: string | undefined;
+  cameraMotion?: string | undefined;
+  motionLevel?: string | undefined;
+  style?: string | undefined;
 }
 
 export interface ImageAnalysisResult {
@@ -43,8 +58,8 @@ export interface ImageAnalysisResult {
 }
 
 export async function analyzeImageForVideo(
-  _imageBase64: string,
-  _mimeType?: string,
+  imageBase64: string,
+  mimeType?: string,
 ): Promise<ImageAnalysisResult> {
   const fallbackAnalysis: ImageAnalysisResult = {
     hasPerson: true,
@@ -61,103 +76,92 @@ export async function analyzeImageForVideo(
       "Subtle natural breathing, realistic blinking, slight head movement, and gentle posture adjustment.",
   };
 
-  return fallbackAnalysis;
-}
-
-export interface GenerateVideoParams {
-  image: string;
-  userPrompt?: string;
-  uiDuration?: 5 | 10;
-  uiCameraMotion?: string;
-  uiMotionLevel?: string;
-  uiStyle?: string;
-  uiAspectRatio?: "16:9" | "9:16" | "1:1";
-}
-
-export interface GenerateVideoResult {
-  success: boolean;
-  videoUrl?: string;
-  finalPrompt?: string;
-  error?: string;
-  isQuota?: boolean;
-}
-
-/**
- * Direct Image-to-Video generation using Wan 2.2
- */
-export async function generateVideo(params: GenerateVideoParams): Promise<GenerateVideoResult> {
-  let cleanBase64 = params.image;
-  let mime = "image/jpeg";
-
-  if (cleanBase64.startsWith("data:")) {
-    const commaIdx = cleanBase64.indexOf(",");
-    if (commaIdx !== -1) {
-      const header = cleanBase64.substring(0, commaIdx);
-      mime = header.split(":")[1]?.split(";")[0] || "image/jpeg";
-      cleanBase64 = cleanBase64.substring(commaIdx + 1);
-    }
+  const ai = getGoogleGenAI();
+  if (!ai) {
+    return fallbackAnalysis;
   }
 
-  const analysis = inferAnalysisFromContext(params.userPrompt);
-  const prompt = buildVideoPrompt(
-    {
-      duration: (params.uiDuration === 10 ? "8" : "5") as "5" | "8",
-      cameraMotion: (params.uiCameraMotion as CameraMotion) || "none",
-      motionLevel: (params.uiMotionLevel as MotionLevel) || "medium",
-      style: (params.uiStyle as CinematicStyle) || "cinematic_realistic",
-      aspectRatio: (params.uiAspectRatio as "16:9" | "9:16" | "1:1") || "1:1",
-      isAuto: false,
-      userPrompt: params.userPrompt,
-    },
-    analysis,
-  );
+  let cleanBase64 = imageBase64;
+  if (cleanBase64.includes("base64,")) {
+    cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
+  }
+  const mime = mimeType || "image/jpeg";
 
-  const startRes = await startWanVideo({
-    imageBase64: cleanBase64,
-    mimeType: mime,
-    prompt,
-    userPrompt: params.userPrompt,
-    durationSeconds: params.uiDuration || 5,
-    aspectRatio: params.uiAspectRatio,
-    cameraMotion: params.uiCameraMotion,
-    motionLevel: params.uiMotionLevel,
-    style: params.uiStyle,
-  });
-
-  if (!startRes.ok || !startRes.operationName) {
-    return {
-      success: false,
-      error: startRes.message || startRes.error || "Failed to start Wan 2.2 video generation",
-      isQuota: startRes.isQuota ?? false,
-      finalPrompt: prompt,
+  try {
+    const imagePart = {
+      inlineData: {
+        mimeType: mime,
+        data: cleanBase64,
+      },
     };
+    const promptPart = {
+      text: `Analyze this image in detail for cinematic video animation. Determine:
+1. Is there a person or human subject? (hasPerson)
+2. Is there more than one person? (hasMultiplePeople)
+3. What is the subject's primary pose? Choose exactly one: "standing", "sitting", "walking", "looking_at_camera", "close_up_portrait", "full_body", or "general_subject".
+4. Is the subject looking directly towards the camera? (isLookingAtCamera)
+5. Is the face clearly visible with distinct features? (hasClearFace)
+6. Is it a full body or wide shot? (isFullBody)
+7. A short phrase identifying the main subject (mainSubjectDescription).
+8. A short phrase describing the environment and elements that can naturally move, such as ocean waves, breeze, foliage, clouds, or ambient light (environmentDescription).
+9. A short phrase describing clothing and hair dynamics (hairClothingDescription).
+10. A 1-2 sentence recommendation for natural human character motion (suggestedMotion).
+
+Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLookingAtCamera, hasClearFace, isFullBody, mainSubjectDescription, environmentDescription, hairClothingDescription, suggestedMotion.`,
+    };
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.1-flash-lite",
+        contents: { parts: [imagePart, promptPart] },
+        config: {
+          responseMimeType: "application/json",
+        },
+      });
+    } catch {
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-flash-latest",
+          contents: { parts: [imagePart, promptPart] },
+          config: {
+            responseMimeType: "application/json",
+          },
+        });
+      } catch {
+        response = await ai.models.generateContent({
+          model: "gemini-3.8-flash",
+          contents: { parts: [imagePart, promptPart] },
+          config: {
+            responseMimeType: "application/json",
+          },
+        });
+      }
+    }
+
+    const text = response.text?.trim() || "{}";
+    const parsed = JSON.parse(text);
+
+    return {
+      hasPerson: parsed.hasPerson ?? true,
+      hasMultiplePeople: Boolean(parsed.hasMultiplePeople),
+      pose: parsed.pose || "standing",
+      isLookingAtCamera: Boolean(parsed.isLookingAtCamera),
+      hasClearFace: parsed.hasClearFace ?? true,
+      isFullBody: Boolean(parsed.isFullBody),
+      mainSubjectDescription: parsed.mainSubjectDescription || "Main subject",
+      environmentDescription:
+        parsed.environmentDescription ||
+        "Atmospheric surrounding environment with ambient air currents",
+      hairClothingDescription:
+        parsed.hairClothingDescription || "Realistic movement of hair strands and clothing fabrics",
+      suggestedMotion:
+        parsed.suggestedMotion ||
+        "Natural breathing rhythm, gentle body weight shift, realistic blinking, and small expressive head movements.",
+    };
+  } catch {
+    return fallbackAnalysis;
   }
-
-  const opName = startRes.operationName;
-  const maxWaitMs = 120_000;
-  const pollIntervalMs = 3000;
-  const startTime = Date.now();
-
-  while (Date.now() - startTime < maxWaitMs) {
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-    const job = getWanJob(opName);
-    if (!job) {
-      return { success: false, error: "Video job lost", finalPrompt: prompt };
-    }
-    if (job.status === "done" && job.videoUrl) {
-      return { success: true, videoUrl: job.videoUrl, finalPrompt: prompt };
-    }
-    if (job.status === "failed") {
-      return {
-        success: false,
-        error: job.error || "Wan 2.2 generation failed",
-        isQuota: job.isQuota || job.errorCode === "QUOTA_EXHAUSTED",
-        finalPrompt: prompt,
-      };
-    }
-  }
-
-  return { success: false, error: "Generation timed out", finalPrompt: prompt };
 }
 
 export async function startVideoGeneration(req: StartVideoRequest) {
@@ -182,12 +186,12 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     imageBase64: cleanBase64,
     mimeType: mime,
     prompt: req.prompt,
-    ...(userPromptText ? { userPrompt: userPromptText } : {}),
-    ...(req.durationSeconds ? { durationSeconds: req.durationSeconds } : {}),
-    ...(req.aspectRatio ? { aspectRatio: req.aspectRatio } : {}),
-    ...(req.cameraMotion ? { cameraMotion: req.cameraMotion } : {}),
-    ...(req.motionLevel ? { motionLevel: req.motionLevel } : {}),
-    ...(req.style ? { style: req.style } : {}),
+    userPrompt: userPromptText,
+    durationSeconds: req.durationSeconds,
+    aspectRatio: req.aspectRatio,
+    cameraMotion: req.cameraMotion,
+    motionLevel: req.motionLevel,
+    style: req.style,
   };
 
   try {
@@ -208,16 +212,40 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     const isQuota =
       wanResult.isQuota ||
       wanResult.error === "QUOTA_EXHAUSTED" ||
+      wanResult.error === "ALL_TOKENS_COOLDOWN" ||
       isQuotaExhaustedError(wanResult.message, undefined, wanResult.error);
 
     if (isQuota) {
       logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
       return {
         ok: false,
-        error: "QUOTA_EXHAUSTED",
+        error: wanResult.error || "QUOTA_EXHAUSTED",
         message:
-          "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
+          wanResult.message ||
+          "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
         isQuota: true,
+        fallbackAvailable: wanResult.fallbackAvailable,
+        requestedDuration: wanResult.requestedDuration,
+        requestedGpuSeconds: wanResult.requestedGpuSeconds,
+        availableGpuSeconds: wanResult.availableGpuSeconds,
+        bestAvailableGpuSeconds: wanResult.bestAvailableGpuSeconds,
+        fallbackDuration: wanResult.fallbackDuration,
+        fallbackGpuSeconds: wanResult.fallbackGpuSeconds,
+        fallbackTokenSource: wanResult.fallbackTokenSource,
+        reason: wanResult.reason,
+      };
+    }
+
+    const isUnavailable =
+      wanResult.error === "ZEROGPU_UNAVAILABLE" ||
+      isZeroGpuUnavailableError(wanResult.message || wanResult.error);
+
+    if (isUnavailable) {
+      return {
+        ok: false,
+        error: "ZEROGPU_UNAVAILABLE",
+        message: "خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
+        isZeroGpuUnavailable: true,
       };
     }
 
@@ -238,9 +266,18 @@ export async function startVideoGeneration(req: StartVideoRequest) {
       return {
         ok: false,
         error: "QUOTA_EXHAUSTED",
-        message:
-          "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة.",
+        message: "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
         isQuota: true,
+      };
+    }
+
+    const isUnavailable = isZeroGpuUnavailableError(err);
+    if (isUnavailable) {
+      return {
+        ok: false,
+        error: "ZEROGPU_UNAVAILABLE",
+        message: "خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
+        isZeroGpuUnavailable: true,
       };
     }
 
@@ -254,14 +291,23 @@ export async function startVideoGeneration(req: StartVideoRequest) {
 
 export async function checkVideoStatus(operationName: string) {
   try {
-    // 1. Check if this is a Wan 2.2 job
-    if (operationName.startsWith("wan_")) {
+    // Check if this is a Wan 2.2 job
+    if (operationName && operationName.startsWith("wan_")) {
       const job = getWanJob(operationName);
       if (!job) {
+        // Recovery mechanism: check if completed MP4 is cached on disk (e.g. after server restart)
+        if (hasWanCachedVideo(operationName)) {
+          return {
+            ok: true,
+            done: true,
+            videoUri: `/api/video/stream?uri=${encodeURIComponent(operationName)}`,
+          };
+        }
+
         return {
           ok: false,
-          error: "not_found",
-          message: "لم يتم العثور على مهمة التوليد أو انتهت صلاحيتها",
+          error: "invalid_operation",
+          message: "معرف المهمة غير صالح",
         };
       }
 
@@ -274,12 +320,26 @@ export async function checkVideoStatus(operationName: string) {
       }
 
       if (job.status === "failed") {
+        const isQuota =
+          job.isQuota || job.errorCode === "QUOTA_EXHAUSTED" || isQuotaExhaustedError(job.error);
+        const isUnavailable =
+          job.errorCode === "ZEROGPU_UNAVAILABLE" || isZeroGpuUnavailableError(job.error);
+
         return {
           ok: true,
           done: false,
-          error: job.error || "تعذر إكمال توليد الفيديو عبر محرك Wan 2.2",
-          isQuota: job.isQuota || job.errorCode === "QUOTA_EXHAUSTED",
-          errorCode: job.errorCode,
+          error: isQuota
+            ? "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا."
+            : isUnavailable
+              ? "خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا."
+              : job.error || "تعذر إكمال توليد الفيديو عبر محرك Wan 2.2",
+          isQuota,
+          isZeroGpuUnavailable: isUnavailable,
+          errorCode: isQuota
+            ? "QUOTA_EXHAUSTED"
+            : isUnavailable
+              ? "ZEROGPU_UNAVAILABLE"
+              : job.errorCode,
         };
       }
 
@@ -292,8 +352,8 @@ export async function checkVideoStatus(operationName: string) {
 
     return {
       ok: false,
-      error: "not_found",
-      message: "لم يتم العثور على مهمة التوليد أو انتهت صلاحيتها",
+      error: "invalid_operation",
+      message: "معرف المهمة غير صالح",
     };
   } catch (err: unknown) {
     const errorMsg = (err as Error)?.message || String(err);
@@ -306,6 +366,88 @@ export async function checkVideoStatus(operationName: string) {
   }
 }
 
+export async function generateVideo(params: {
+  image: string;
+  userPrompt?: string;
+  uiCameraMotion?: string;
+  uiMotionLevel?: string;
+  uiDuration?: number;
+  uiStyle?: string;
+  uiAspectRatio?: string;
+  prompt?: string;
+}) {
+  let cleanBase64 = params.image;
+  let mimeType = "image/jpeg";
+  if (cleanBase64.startsWith("data:")) {
+    const parts = cleanBase64.split(",");
+    const header = parts[0];
+    cleanBase64 = parts[1] || "";
+    const m = header?.match(/data:(.*?);/);
+    if (m && m[1]) mimeType = m[1];
+  }
+
+  const prompt =
+    params.userPrompt ||
+    params.prompt ||
+    "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
+
+  const startRes = await startVideoGeneration({
+    imageBase64: cleanBase64,
+    mimeType,
+    prompt,
+    userPrompt: params.userPrompt,
+    cameraMotion: params.uiCameraMotion,
+    motionLevel: params.uiMotionLevel,
+    durationSeconds: params.uiDuration,
+    style: params.uiStyle,
+    aspectRatio: params.uiAspectRatio as "16:9" | "9:16" | "1:1" | undefined,
+  });
+
+  if (!startRes.ok || !startRes.operationName) {
+    return {
+      success: false,
+      error: startRes.message || startRes.error,
+      isQuota: startRes.isQuota,
+      finalPrompt: prompt,
+    };
+  }
+
+  const operationName = startRes.operationName;
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const status = await checkVideoStatus(operationName);
+    if (status.error) {
+      return {
+        success: false,
+        error: status.error,
+        isQuota: status.isQuota,
+        finalPrompt: prompt,
+      };
+    }
+    if (status.done && status.videoUri) {
+      const buf = getWanVideoBuffer(operationName);
+      if (buf) {
+        return {
+          success: true,
+          videoUrl: `data:video/mp4;base64,${buf.toString("base64")}`,
+          finalPrompt: prompt,
+        };
+      }
+      return {
+        success: true,
+        videoUrl: status.videoUri,
+        finalPrompt: prompt,
+      };
+    }
+  }
+
+  return {
+    success: false,
+    error: "استغرق التوليد وقتاً طويلاً. يرجى المحاولة لاحقاً.",
+    finalPrompt: prompt,
+  };
+}
+
 export async function streamVideoFromUri(videoUri: string): Promise<Response> {
   try {
     // 1. Check if this is a Wan 2.2 job stream
@@ -314,10 +456,10 @@ export async function streamVideoFromUri(videoUri: string): Promise<Response> {
       jobId = videoUri;
     } else if (videoUri.includes("jobId=")) {
       const match = videoUri.match(/jobId=([^&]+)/);
-      if (match?.[1]) jobId = match[1];
+      if (match && match[1]) jobId = match[1];
     } else if (videoUri.includes("uri=")) {
       const match = videoUri.match(/uri=([^&]+)/);
-      if (match?.[1]) {
+      if (match && match[1]) {
         const val = decodeURIComponent(match[1]);
         if (val.startsWith("wan_")) jobId = val;
       }

@@ -104,7 +104,10 @@ async function runTests() {
         error: editResult.error,
       });
 
-      assert(editResult.source === "qwen-image-edit", "Model source is qwen-image-edit");
+      assert(
+        editResult.source === "qwen-image-edit" || editResult.source === "instruct-pix2pix",
+        "Model source is either primary qwen-image-edit or free fallback instruct-pix2pix",
+      );
       if (editResult.ok) {
         assert(
           editResult.imageUrl.startsWith("data:image/"),

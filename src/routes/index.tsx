@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Lock,
   Mail,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import { autoSaveGeneratedImage } from "@/lib/gallery-store";
+import { getAppliedEngineImage, type AnatomyData } from "@/lib/anatomy-store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -448,7 +449,51 @@ function Index() {
   const [editPrompt, setEditPrompt] = useState<string>("");
   const [editLoading, setEditLoading] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editStatus, setEditStatus] = useState<string | null>(null);
   const [isUsingRootOriginal, setIsUsingRootOriginal] = useState<boolean>(false);
+
+  // Sync image when applied from AnatomaArt Studio (COPY/REFERENCE, coexisting with AnatomaArt Studio)
+  useEffect(() => {
+    const handleApplyAnatomy = (data: AnatomyData) => {
+      if (!data?.imageUrl) return;
+      const uploadId = Date.now();
+      const newCreation: Creation = {
+        id: uploadId,
+        url: data.imageUrl,
+        prompt: `صورة معايرة تشريحياً من AnatomaArt Studio (تناسق: ${data.symmetryFactor}%, عضلات: ${data.muscleDefinition}%, أصابع: ${data.fingerRefinement}%)`,
+        ratio: "1:1",
+        rootImageId: uploadId,
+        rootImageUrl: data.imageUrl,
+        editVersion: 0,
+      };
+      setEditingCreation(newCreation);
+      setActiveEditSourceUrl(data.imageUrl);
+      setIsUsingRootOriginal(false);
+      setEditPrompt("");
+      setEditError(null);
+    };
+
+    const currentApplied = getAppliedEngineImage();
+    if (currentApplied?.imageUrl) {
+      const lastKey = "auracraft_last_handled_anatomy_timestamp";
+      const lastTs = sessionStorage.getItem(lastKey);
+      if (lastTs !== String(currentApplied.appliedAt)) {
+        sessionStorage.setItem(lastKey, String(currentApplied.appliedAt));
+        handleApplyAnatomy(currentApplied);
+      }
+    }
+
+    const listener = (e: Event) => {
+      const custom = e as CustomEvent<AnatomyData>;
+      if (custom.detail) {
+        handleApplyAnatomy(custom.detail);
+      }
+    };
+    window.addEventListener("auracraft:anatomy-applied", listener);
+    return () => {
+      window.removeEventListener("auracraft:anatomy-applied", listener);
+    };
+  }, []);
 
   const handleOpenEdit = (creation: Creation) => {
     setEditingCreation(creation);
@@ -456,6 +501,7 @@ function Index() {
     setIsUsingRootOriginal(false);
     setEditPrompt("");
     setEditError(null);
+    setEditStatus(null);
   };
 
   const handleUploadImageToEdit = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -513,6 +559,7 @@ function Index() {
 
     setEditLoading(true);
     setEditError(null);
+    setEditStatus(null);
 
     const { width, height } = RATIOS[editingCreation.ratio || "1:1"] || {
       width: 1024,
@@ -521,7 +568,7 @@ function Index() {
     const sourceUrl = activeEditSourceUrl || editingCreation.url;
     const isDataUrl = sourceUrl.startsWith("data:");
     const imageBase64 = isDataUrl ? sourceUrl.split("base64,")[1] : undefined;
-    const mimeType = isDataUrl ? sourceUrl.split(";")[0]?.replace("data:", "") : undefined;
+    const mimeType = isDataUrl ? (sourceUrl.split(";")[0] ?? "").replace("data:", "") : undefined;
 
     let userToken = "";
     try {
@@ -551,10 +598,19 @@ function Index() {
       });
 
       let targetUrl = "";
+      let isFallbackUsed = false;
+      let responseStatusMsg = "";
+
       if (res.ok) {
         const data = await res.json();
         if (data.ok && data.imageUrl) {
           targetUrl = data.imageUrl;
+          isFallbackUsed = Boolean(data.isFallback);
+          responseStatusMsg =
+            data.statusMessage ||
+            (data.isFallback
+              ? "تم تعديل الصورة بنجاح بواسطة المحرك البديل المجاني (InstructPix2Pix)."
+              : "");
         } else {
           setEditError(
             data.error || "فشل تعديل الصورة: لم يرجع مزود الذكاء الاصطناعي صورة معدلة صالحة.",
@@ -567,6 +623,10 @@ function Index() {
         setEditError(data.error || `خطأ في خادم تعديل الصور (${res.status})`);
         setEditLoading(false);
         return;
+      }
+
+      if (isFallbackUsed && responseStatusMsg) {
+        setEditStatus(responseStatusMsg);
       }
 
       if (!targetUrl) {
@@ -648,8 +708,9 @@ function Index() {
     }
   };
 
-  const activeCountry =
-    CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) || CHARACTER_COUNTRIES[0]!;
+  const fallbackCountry = CHARACTER_COUNTRIES[0] as CharacterCountry;
+  const activeCountry: CharacterCountry =
+    CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) ?? fallbackCountry;
 
   const handleGenerate = async () => {
     if (loading) return;
@@ -763,7 +824,7 @@ function Index() {
           finalPrompt,
         )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
         const fallbackImg = new Image();
-        fallbackImg.onload = () => {
+        fallbackImg.onload = async () => {
           const creationId = Date.now();
           const countryLabel =
             activeCountry.code !== "none"
@@ -786,6 +847,21 @@ function Index() {
             ...prev,
           ]);
           setLoading(false);
+
+          try {
+            await autoSaveGeneratedImage({
+              id: `img_${creationId}`,
+              image_url: fallbackUrl,
+              prompt: text,
+              ratio,
+              country: countryLabel,
+              width,
+              height,
+              source: "auracraft-studio",
+            });
+          } catch (saveErr) {
+            console.warn("[AuraCraft Gallery] Auto-save fallback note:", saveErr);
+          }
         };
         fallbackImg.onerror = () => {
           setError("Generation failed. Please try again.");
@@ -814,6 +890,20 @@ function Index() {
         ...prev,
       ]);
       setLoading(false);
+
+      try {
+        await autoSaveGeneratedImage({
+          id: `img_${creationId}`,
+          image_url: fallbackUrl,
+          prompt: text,
+          ratio,
+          width,
+          height,
+          source: "auracraft-studio",
+        });
+      } catch (saveErr) {
+        console.warn("[AuraCraft Gallery] Auto-save catch fallback note:", saveErr);
+      }
     }
   };
 
@@ -880,6 +970,7 @@ function Index() {
             to="/anatomy"
             className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm"
           >
+            <Compass className="w-3.5 h-3.5 text-amber-400" />
             <span>AnatomaArt</span>
           </Link>
         </div>
@@ -1354,6 +1445,13 @@ function Index() {
                       </div>
                     </div>
                   </div>
+
+                  {editStatus && (
+                    <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2">
+                      <span className="flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                      <span>{editStatus}</span>
+                    </div>
+                  )}
 
                   {editError && (
                     <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs">

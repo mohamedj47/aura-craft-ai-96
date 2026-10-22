@@ -57,7 +57,11 @@ export function isQuotaExhaustedError(
   } else if (typeof error === "object" && error !== null) {
     try {
       const obj = error as Record<string, unknown>;
-      message = `${obj["message"] || ""} ${obj["error"] || ""} ${obj["details"] || ""} ${obj["title"] || ""} ${JSON.stringify(error)}`;
+      const msg = typeof obj["message"] === "string" ? obj["message"] : "";
+      const err = typeof obj["error"] === "string" ? obj["error"] : "";
+      const det = typeof obj["details"] === "string" ? obj["details"] : "";
+      const tit = typeof obj["title"] === "string" ? obj["title"] : "";
+      message = `${msg} ${err} ${det} ${tit} ${JSON.stringify(error)}`;
     } catch {
       message = String(error);
     }
@@ -91,10 +95,10 @@ export function isQuotaExhaustedError(
 }
 
 export interface QuotaDetails {
-  requestedSeconds?: number;
-  leftSeconds?: number;
-  resetIn?: string;
-  isRunsLimit?: boolean;
+  requestedSeconds?: number | undefined;
+  leftSeconds?: number | undefined;
+  resetIn?: string | undefined;
+  isRunsLimit?: boolean | undefined;
 }
 
 export function extractQuotaDetails(error: unknown): QuotaDetails {
@@ -106,15 +110,15 @@ export function extractQuotaDetails(error: unknown): QuotaDetails {
 
   // Check "110s requested vs. 67s left"
   const secMatch = text.match(/(\d+)s\s+requested\s+vs\.?\s+(\d+)s\s+left/i);
-  if (secMatch) {
-    details.requestedSeconds = parseInt(secMatch[1] ?? "0", 10);
-    details.leftSeconds = parseInt(secMatch[2] ?? "0", 10);
+  if (secMatch && secMatch[1] && secMatch[2]) {
+    details.requestedSeconds = parseInt(secMatch[1], 10);
+    details.leftSeconds = parseInt(secMatch[2], 10);
   }
 
   // Check "Try again in 23:34:36"
   const tryAgainMatch = text.match(/try again in\s+([\d:]+)/i);
-  if (tryAgainMatch) {
-    details.resetIn = tryAgainMatch[1] ?? "";
+  if (tryAgainMatch && tryAgainMatch[1]) {
+    details.resetIn = tryAgainMatch[1];
   }
 
   // Check ZeroGPU runs limit
@@ -125,33 +129,59 @@ export function extractQuotaDetails(error: unknown): QuotaDetails {
   return details;
 }
 
-export type VideoLogEvent =
-  | "PRIMARY_STARTED"
-  | "PRIMARY_COMPLETED"
-  | "PRIMARY_QUOTA_EXHAUSTED"
-  | "SECONDARY_STARTED"
-  | "SECONDARY_COMPLETED"
-  | "SECONDARY_FAILED";
+export function isZeroGpuUnavailableError(error: unknown, status?: number): boolean {
+  const httpStatus =
+    status ||
+    (error as { status?: number; statusCode?: number })?.status ||
+    (error as { statusCode?: number })?.statusCode;
+
+  if (httpStatus === 503 || httpStatus === 502 || httpStatus === 504) {
+    return true;
+  }
+
+  let message = "";
+  if (typeof error === "string") {
+    message = error;
+  } else if (error instanceof Error) {
+    message = `${error.name} ${error.message}`;
+  } else if (typeof error === "object" && error !== null) {
+    try {
+      const obj = error as Record<string, unknown>;
+      message = `${String(obj["message"] || "")} ${String(obj["error"] || "")} ${String(obj["details"] || "")} ${String(obj["title"] || "")}`;
+    } catch {
+      message = String(error);
+    }
+  }
+
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("zerogpu unavailable") ||
+    lower.includes("service unavailable") ||
+    lower.includes("space is sleeping") ||
+    lower.includes("space is paused") ||
+    lower.includes("gpu is offline") ||
+    lower.includes("no gpu available") ||
+    lower.includes("queue full") ||
+    lower.includes("503") ||
+    lower.includes("502") ||
+    lower.includes("504") ||
+    lower.includes("connection refused") ||
+    lower.includes("failed to fetch")
+  );
+}
+
+export type VideoLogEvent = "PRIMARY_STARTED" | "PRIMARY_COMPLETED" | "PRIMARY_QUOTA_EXHAUSTED";
 
 export function logVideoEvent(event: VideoLogEvent, details?: string) {
   switch (event) {
     case "PRIMARY_STARTED":
-      console.log("VIDEO PROVIDER: PRIMARY\nVIDEO STATUS: STARTED");
+      console.log("VIDEO PROVIDER: PRIMARY (Wan 2.2)\nVIDEO STATUS: STARTED");
       break;
     case "PRIMARY_COMPLETED":
-      console.log("VIDEO PROVIDER: PRIMARY\nVIDEO STATUS: COMPLETED");
+      console.log("VIDEO PROVIDER: PRIMARY (Wan 2.2)\nVIDEO STATUS: COMPLETED");
       break;
     case "PRIMARY_QUOTA_EXHAUSTED":
-      console.log("VIDEO PROVIDER: PRIMARY\nVIDEO STATUS: QUOTA_EXHAUSTED");
-      break;
-    case "SECONDARY_STARTED":
-      console.log("VIDEO PROVIDER: SECONDARY\nVIDEO STATUS: STARTED");
-      break;
-    case "SECONDARY_COMPLETED":
-      console.log("VIDEO PROVIDER: SECONDARY\nVIDEO STATUS: COMPLETED");
-      break;
-    case "SECONDARY_FAILED":
-      console.log("VIDEO PROVIDER: SECONDARY\nVIDEO STATUS: FAILED");
+      console.log("VIDEO PROVIDER: PRIMARY (Wan 2.2)\nVIDEO STATUS: QUOTA_EXHAUSTED");
       break;
   }
   if (details) {

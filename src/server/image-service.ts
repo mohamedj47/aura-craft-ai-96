@@ -5,6 +5,8 @@
  * 2. Pollinations AI Real-Time Text-to-Image & Image-to-Image (FLUX/Diffusion)
  */
 
+import { GoogleGenAI } from "@google/genai";
+
 export interface ImageGenerateRequest {
   prompt: string;
   width?: number;
@@ -138,9 +140,9 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     const raw = req.imageBase64.trim();
     if (raw.startsWith("data:image/")) {
       const match = raw.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
-      if (match) {
-        mimeType = match[1] ?? "image/jpeg";
-        cleanBase64 = match[2] ?? "";
+      if (match && match[1] && match[2]) {
+        mimeType = match[1];
+        cleanBase64 = match[2];
       } else {
         const parts = raw.split("base64,");
         cleanBase64 = parts[1] || "";
@@ -154,9 +156,9 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     const rawUrl = req.imageUrl.trim();
     if (rawUrl.startsWith("data:image/")) {
       const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
-      if (match) {
-        mimeType = match[1] ?? "image/jpeg";
-        cleanBase64 = match[2] ?? "";
+      if (match && match[1] && match[2]) {
+        mimeType = match[1];
+        cleanBase64 = match[2];
       } else {
         const parts = rawUrl.split("base64,");
         cleanBase64 = parts[1] || "";
@@ -227,7 +229,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   const editResult = await callQwenImageEditWithFallback({
     dataUrl,
     prompt: finalInstruction,
-    token: effectiveToken || "",
+    token: effectiveToken,
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
@@ -253,7 +255,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
 interface QwenEditCallParams {
   dataUrl: string;
   prompt: string;
-  token?: string;
+  token?: string | undefined;
 }
 
 interface EditFallbackResult {
@@ -562,7 +564,7 @@ async function callInstructPix2PixSpace(
     const metaPart = dataUrl.substring(0, commaIdx);
     const base64Data = dataUrl.substring(commaIdx + 1);
     const mimeMatch = metaPart.match(/:(.*?);/);
-    const mimeType = mimeMatch?.[1] ?? "image/jpeg";
+    const mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : "image/jpeg";
 
     const buffer = Buffer.from(base64Data, "base64");
     const blob = new Blob([buffer], { type: mimeType });
@@ -690,34 +692,6 @@ async function callInstructPix2PixSpace(
   }
 }
 
-async function fetchGeminiText(promptText: string): Promise<string | null> {
-  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
-  if (!apiKey) return null;
-
-  for (const model of CANDIDATE_MODELS) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text;
-      }
-    } catch {
-      // try next model
-    }
-  }
-  return null;
-}
-
 async function translateAndPreserveEditPrompt(editInstruction: string): Promise<string> {
   const clean = editInstruction.trim();
   if (!/[\u0600-\u06FF]/.test(clean)) {
@@ -725,7 +699,14 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     return clean;
   }
 
-  const prompt = `You are a direct translation engine for an Image-to-Image editing model.
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
+  if (apiKey) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const prompt = `You are a direct translation engine for an Image-to-Image editing model.
 USER EDIT REQUEST (Arabic): "${clean}"
 
 Translate this Arabic image editing instruction into a direct, clear English instruction for an Image-to-Image diffusion model (e.g., "Change the dress color to red", "Replace the background with a beach at sunset", "Add sunglasses", "Remove the chair next to the person", "Add a smile").
@@ -736,9 +717,23 @@ CRITICAL RULES:
 3. Preserve the exact user intent.
 4. Output ONLY the plain English translation, with no quotation marks, no markdown, and no explanation.`;
 
-  const translated = await fetchGeminiText(prompt);
-  if (translated && translated.length > 2) {
-    return translated.replace(/^["']|["']$/g, "").trim();
+      for (const model of CANDIDATE_MODELS) {
+        try {
+          const res = await ai.models.generateContent({
+            model,
+            contents: prompt,
+          });
+          const text = res.text?.trim().replace(/^["']|["']$/g, "");
+          if (text && text.length > 2) {
+            return text;
+          }
+        } catch {
+          continue;
+        }
+      }
+    } catch {
+      // Fall through to local translator
+    }
   }
 
   return translateArabicEditLocally(clean);
@@ -839,16 +834,18 @@ function translateArabicEditLocally(text: string): string {
 
   // Pattern: Change color (e.g. غير لون الفستان إلى أحمر)
   let m = clean.match(/(?:غيّر|غير|بدل)\s+لون\s+([^\s]+)\s+(?:إلى|الى|لـ|ل)\s+([^\s]+)/i);
-  if (m) {
-    const item = itemMap[m[1] ?? ""] || m[1];
-    const color = colorMap[m[2] ?? ""] || m[2];
+  if (m && m[1] && m[2]) {
+    const rawItem = m[1];
+    const rawColor = m[2];
+    const item = itemMap[rawItem] || rawItem;
+    const color = colorMap[rawColor] || rawColor;
     return `Change the ${item} color to ${color}`;
   }
 
   // Pattern: Replace background (e.g. استبدل الخلفية بشاطئ عند الغروب)
   m = clean.match(/(?:استبدل|غيّر|غير|بدل)\s+(?:الخلفية|خلفية)\s+(?:بـ|ب|إلى|الى)\s+(.+)/i);
-  if (m) {
-    const target = m[1]?.trim() ?? "";
+  if (m && m[1]) {
+    const target = m[1].trim();
     if (target.includes("شاطئ") && target.includes("غروب"))
       return "Replace the background with a beach at sunset";
     if (target.includes("شاطئ") || target.includes("بحر"))
@@ -858,8 +855,8 @@ function translateArabicEditLocally(text: string): string {
 
   // Pattern: Add item (e.g. أضف نظارة شمسية / أضف ابتسامة)
   m = clean.match(/(?:أضف|اضف|حط|ضع)\s+(.+)/i);
-  if (m) {
-    const target = m[1]?.trim() ?? "";
+  if (m && m[1]) {
+    const target = m[1].trim();
     if (target.includes("نظار")) return "Add sunglasses";
     if (target.includes("ابتسام")) return "Add a smile";
     if (target.includes("قبع")) return "Add a hat";
@@ -868,8 +865,8 @@ function translateArabicEditLocally(text: string): string {
 
   // Pattern: Remove item (e.g. احذف الكرسي بجانب الشخص)
   m = clean.match(/(?:احذف|ازل|أزل|امسح|شيل)\s+(.+)/i);
-  if (m) {
-    const target = m[1]?.trim() ?? "";
+  if (m && m[1]) {
+    const target = m[1].trim();
     if (target.includes("كرسي")) return "Remove the chair next to the person";
     return `Remove the ${itemMap[target] || target}`;
   }
@@ -904,6 +901,14 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
   const selectedStyle =
     (style && styleMapping[style]) || style || "photorealistic professional photography";
 
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
   const promptInstruction = `You are an expert AI text-to-image prompt engineer for state-of-the-art diffusion models (Flux).
 Your absolute highest priority rule is:
 USER PROMPT = SOURCE OF TRUTH
@@ -933,9 +938,33 @@ Output ONLY the final plain text English prompt. Do NOT include brackets, catego
 
 USER PROMPT: "${prompt}"`;
 
-  const enhanced = await fetchGeminiText(promptInstruction);
-  if (enhanced && enhanced.length > 10) {
-    return enhanced.replace(/^["']|["']$/g, "").trim();
+  for (const model of CANDIDATE_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: promptInstruction,
+        });
+
+        const text = response.text?.trim().replace(/^["']|["']$/g, "");
+        if (text && text.length > 10) {
+          return text;
+        }
+      } catch (err: unknown) {
+        const errMsg = (err as Error)?.message || String(err);
+        const isTemporary =
+          errMsg.includes("503") ||
+          errMsg.includes("high demand") ||
+          errMsg.includes("UNAVAILABLE") ||
+          errMsg.includes("429");
+
+        if (isTemporary && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        break;
+      }
+    }
   }
 
   return refinePromptLocally(prompt, style);
@@ -953,6 +982,14 @@ async function enhanceEditPromptWithGemini(
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refineEditPromptLocally(editInstruction, originalPrompt, style);
 
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
   const promptInstruction = `You are an expert AI image editing prompt engineer for diffusion-based image-to-image models.
 The user is modifying an existing image.
 SOURCE IMAGE CONTEXT: "${originalPrompt || "Existing high-quality image"}"
@@ -971,9 +1008,20 @@ Format the final prompt in this order:
 
 Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.`;
 
-  const enhanced = await fetchGeminiText(promptInstruction);
-  if (enhanced && enhanced.length > 10) {
-    return enhanced.replace(/^["']|["']$/g, "").trim();
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: promptInstruction,
+      });
+
+      const text = response.text?.trim().replace(/^["']|["']$/g, "");
+      if (text && text.length > 10) {
+        return text;
+      }
+    } catch {
+      break;
+    }
   }
 
   return refineEditPromptLocally(editInstruction, originalPrompt, style);

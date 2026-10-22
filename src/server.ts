@@ -51,11 +51,70 @@ import {
   analyzeImageForVideo,
 } from "./server/video-service";
 import { generateImage, editImage } from "./server/image-service";
+import { diagnoseZeroGpuQuota, CACHE_DIR } from "./server/wan-video-service";
+import {
+  handleUploadRequest,
+  createVideoSseStream,
+  WanVideoRequestSchema,
+} from "./server/wan-contracts";
+import {
+  reserveCredits,
+  commitCredits,
+  refundCredits,
+  getUserCredits,
+} from "./server/credit-manager";
+import path from "path";
+import fs from "fs";
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const url = new URL(request.url);
+
+      // Upload Endpoints (/upload and /api/upload)
+      if (
+        (url.pathname === "/upload" || url.pathname === "/api/upload") &&
+        request.method === "POST"
+      ) {
+        return await handleUploadRequest(request);
+      }
+
+      // Serve uploaded images (/api/upload/:file or /upload/:file)
+      if (
+        (url.pathname.startsWith("/api/upload/") || url.pathname.startsWith("/upload/")) &&
+        request.method === "GET"
+      ) {
+        const filename = path.basename(url.pathname);
+        const filePath = path.join(CACHE_DIR, "uploads", filename);
+        if (fs.existsSync(filePath)) {
+          const buffer = fs.readFileSync(filePath);
+          const ext = path.extname(filename).toLowerCase();
+          const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+          return new Response(buffer, {
+            status: 200,
+            headers: {
+              "Content-Type": mime,
+              "Cache-Control": "public, max-age=86400",
+            },
+          });
+        }
+        return new Response("Uploaded file not found", { status: 404 });
+      }
+
+      // User Credits Endpoint
+      if (url.pathname === "/api/credits" && request.method === "GET") {
+        const userId = url.searchParams.get("userId") || "guest_user";
+        return new Response(
+          JSON.stringify({
+            success: true,
+            credits: getUserCredits(userId),
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
 
       // Image Generation Endpoint
       if (url.pathname === "/api/image/generate" && request.method === "POST") {
@@ -168,6 +227,26 @@ export default {
         } catch (e) {
           return new Response(
             JSON.stringify({ ok: false, error: "analysis_failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // ZeroGPU Quota Diagnostic Endpoint
+      if (url.pathname === "/api/video/quota" && request.method === "GET") {
+        try {
+          const clientToken = request.headers.get("x-hf-token") || undefined;
+          const diag = await diagnoseZeroGpuQuota(clientToken);
+          return new Response(JSON.stringify(diag), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "diagnostic_failed", message: String(e) }),
             {
               status: 500,
               headers: { "Content-Type": "application/json" },

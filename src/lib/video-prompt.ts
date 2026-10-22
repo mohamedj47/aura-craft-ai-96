@@ -5,6 +5,7 @@
  */
 
 export type CameraMotion =
+  | "static"
   | "none"
   | "zoom_in"
   | "zoom_out"
@@ -18,6 +19,8 @@ export type CameraMotion =
   | "handheld";
 
 export type MotionLevel = "low" | "medium" | "high";
+
+export type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
 export type CinematicStyle =
   | "cinematic_realistic"
@@ -65,8 +68,15 @@ export interface VideoSettings {
   userPrompt?: string | undefined;
 }
 
+export type VideoPromptOptions = VideoSettings;
+
 export const CAMERA_MOTION_LABELS: Record<CameraMotion, { ar: string; en: string; desc: string }> =
   {
+    static: {
+      ar: "كاميرا ثابتة",
+      en: "Static Camera",
+      desc: "كاميرا ثابتة تماماً مع الحفاظ على المشهد وحركة العناصر والشخصيات الطبيعية",
+    },
     none: {
       ar: "بدون حركة",
       en: "Static Camera",

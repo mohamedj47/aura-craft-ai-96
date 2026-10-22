@@ -41,7 +41,8 @@ export const Route = createFileRoute("/gallery")({
   component: GalleryPage,
 });
 
-export default function GalleryPage() {
+function GalleryPage() {
+  const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<"images" | "videos">("images");
   const [images, setImages] = useState<SavedImage[]>([]);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
@@ -63,6 +64,7 @@ export default function GalleryPage() {
   };
 
   useEffect(() => {
+    setMounted(true);
     loadMedia();
 
     const handleImageSaved = () => loadMedia();
@@ -76,6 +78,28 @@ export default function GalleryPage() {
       window.removeEventListener("auracraft:video-saved", handleVideoSaved);
     };
   }, []);
+
+  // Keyboard accessibility (Escape key to dismiss Lightbox) and body scroll lock
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedImage(null);
+        setSelectedVideo(null);
+      }
+    };
+
+    if (selectedImage || selectedVideo) {
+      window.addEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+    }
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = "";
+    };
+  }, [selectedImage, selectedVideo]);
 
   const handleDeleteImage = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -156,7 +180,7 @@ export default function GalleryPage() {
               }`}
             >
               <ImageIcon className="w-4 h-4" />
-              <span>الصور ({images.length})</span>
+              <span>الصور ({mounted ? images.length : 0})</span>
             </button>
 
             <button
@@ -169,7 +193,7 @@ export default function GalleryPage() {
               }`}
             >
               <VideoIcon className="w-4 h-4" />
-              <span>الفيديوهات ({videos.length})</span>
+              <span>الفيديوهات ({mounted ? videos.length : 0})</span>
             </button>
           </div>
 
@@ -179,7 +203,7 @@ export default function GalleryPage() {
         </div>
 
         {/* Content Section */}
-        {loading ? (
+        {!mounted || loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
               <div
@@ -289,7 +313,7 @@ export default function GalleryPage() {
               >
                 <div className="relative aspect-video overflow-hidden bg-black flex items-center justify-center">
                   <video
-                    src={vid.local_data_url || vid.video_url}
+                    src={vid.video_url || vid.local_data_url}
                     className="w-full h-full object-cover"
                     muted
                     loop
@@ -355,7 +379,7 @@ export default function GalleryPage() {
       </main>
 
       {/* Image Modal Lightbox */}
-      {selectedImage && (
+      {mounted && selectedImage && (
         <div
           onClick={() => setSelectedImage(null)}
           className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-8"
@@ -403,7 +427,7 @@ export default function GalleryPage() {
       )}
 
       {/* Video Modal Lightbox */}
-      {selectedVideo && (
+      {mounted && selectedVideo && (
         <div
           onClick={() => setSelectedVideo(null)}
           className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-8"
@@ -414,7 +438,7 @@ export default function GalleryPage() {
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
               <video
-                src={selectedVideo.local_data_url || selectedVideo.video_url}
+                src={selectedVideo.video_url || selectedVideo.local_data_url}
                 controls
                 autoPlay
                 loop

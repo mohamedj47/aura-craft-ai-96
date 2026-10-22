@@ -71,15 +71,25 @@ export default function ImageToVideo() {
   const [lastSavedRecord, setLastSavedRecord] = useState<SavedVideo | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
-  const [usedProvider, setUsedProvider] = useState<"primary" | "secondary" | null>(null);
-  const [hfToken, setHfToken] = useState<string>(() => {
+  const [usedProvider, setUsedProvider] = useState<"wan" | null>(null);
+  const [hfToken, setHfToken] = useState<string>("");
+
+  useEffect(() => {
     try {
-      return localStorage.getItem("auracraft_hf_token") || "";
+      const stored = localStorage.getItem("auracraft_hf_token");
+      if (stored) setHfToken(stored);
     } catch {
-      return "";
+      // Ignore
     }
-  });
+  }, []);
   const [showHfTokenSettings, setShowHfTokenSettings] = useState<boolean>(false);
+  const [fallbackOffer, setFallbackOffer] = useState<{
+    requestedDuration: number;
+    requestedGpuSeconds: number;
+    availableGpuSeconds: number;
+    fallbackDuration: number;
+    fallbackGpuSeconds: number;
+  } | null>(null);
 
   const handleHfTokenChange = (val: string) => {
     setHfToken(val);
@@ -88,6 +98,15 @@ export default function ImageToVideo() {
     } catch {
       // ignore
     }
+  };
+
+  const handleAcceptFallback = (fallbackDur: number) => {
+    setDuration(String(fallbackDur) as "5" | "8");
+    setFallbackOffer(null);
+    setErrorMessage(null);
+    setTimeout(() => {
+      void handleGenerateVideo(fallbackDur);
+    }, 50);
   };
 
   // Refs
@@ -180,19 +199,22 @@ export default function ImageToVideo() {
   };
 
   // Main Generation Handler
-  const handleGenerateVideo = async () => {
+  const handleGenerateVideo = async (overrideDuration?: number) => {
     if (!selectedFile || !imageSrc) {
       setErrorMessage("يرجى اختيار صورة أولاً للبدء");
       return;
     }
 
+    setFallbackOffer(null);
     setIsGenerating(true);
     setProgress(5);
     setErrorMessage(null);
     setCurrentStepText("جاري تهيئة الإعدادات وتحليل حركة الشخصية والمشهد...");
 
+    const activeDuration = overrideDuration ?? parseInt(duration, 10);
+
     const settings: VideoSettings = {
-      duration,
+      duration: String(activeDuration) as "5" | "8",
       cameraMotion,
       motionLevel,
       style,
@@ -252,11 +274,8 @@ export default function ImageToVideo() {
       let videoSuccess = false;
       let finalVideoUrl: string | null = null;
       let videoBlobResult: Blob | null = null;
-      const detectedProvider: "primary" | "secondary" = "primary";
 
-      setCurrentStepText(
-        "جاري إرسال الصورة لنموذج Veo Video Generation (veo-3.1-fast-generate-preview)...",
-      );
+      setCurrentStepText("جاري إرسال الصورة لنموذج Wan 2.2 Image-to-Video...");
       setProgress(15);
       setUsedProvider(null);
 
@@ -271,7 +290,7 @@ export default function ImageToVideo() {
           cameraMotion,
           motionLevel,
           style,
-          durationSeconds: parseInt(duration, 10),
+          durationSeconds: activeDuration,
           aspectRatio,
           analysis: activeAnalysis,
           hfToken: hfToken.trim() || undefined,
@@ -283,13 +302,33 @@ export default function ImageToVideo() {
       if (!startRes.ok || !startData.ok || !startData.operationName) {
         const errMsg = startData?.message || startData?.error || "AI Video API request failed";
         console.warn("[ImageToVideo] Video API response error raw:", errMsg);
-        setErrorMessage(startData?.message || `تعذر بدء توليد الفيديو: ${errMsg}`);
+        if (startData?.fallbackAvailable) {
+          setFallbackOffer({
+            requestedDuration: startData.requestedDuration || activeDuration,
+            requestedGpuSeconds: startData.requestedGpuSeconds || 150,
+            availableGpuSeconds: startData.availableGpuSeconds || 0,
+            fallbackDuration: startData.fallbackDuration || 3,
+            fallbackGpuSeconds: startData.fallbackGpuSeconds || 85,
+          });
+          setIsGenerating(false);
+          setProgress(0);
+          setCurrentStepText("حصة الرصيد تتطلب تعديل مدة الفيديو");
+          return;
+        }
+
+        if (startData?.isQuota || startData?.error === "QUOTA_EXHAUSTED") {
+          setErrorMessage("حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.");
+        } else if (startData?.error === "ZEROGPU_UNAVAILABLE" || startData?.isZeroGpuUnavailable) {
+          setErrorMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+        } else {
+          setErrorMessage(startData?.message || `تعذر بدء توليد الفيديو: ${errMsg}`);
+        }
         setCurrentStepText("فشل بدء توليد الفيديو");
         return;
       }
 
       const operationName = startData.operationName;
-      setCurrentStepText("جاري معالجة وتوليد الفيديو بواسطة Google Veo...");
+      setCurrentStepText("جاري معالجة وتوليد الفيديو بواسطة Wan 2.2...");
 
       // Poll operation for up to 180 seconds
       let attempts = 0;
@@ -311,7 +350,18 @@ export default function ImageToVideo() {
         if (statusData.error) {
           const errMsg = statusData.error;
           console.warn("[ImageToVideo] Video operation raw note:", errMsg);
-          setErrorMessage(errMsg);
+          if (statusData.isQuota || statusData.errorCode === "QUOTA_EXHAUSTED") {
+            setErrorMessage(
+              "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+            );
+          } else if (
+            statusData.isZeroGpuUnavailable ||
+            statusData.errorCode === "ZEROGPU_UNAVAILABLE"
+          ) {
+            setErrorMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+          } else {
+            setErrorMessage(errMsg);
+          }
           setCurrentStepText("فشل توليد الفيديو");
           return;
         }
@@ -348,8 +398,8 @@ export default function ImageToVideo() {
       }
 
       setProgress(100);
-      setUsedProvider(detectedProvider);
-      setCurrentStepText("تم إنشاء الفيديو بواسطة Veo وحفظه بنجاح!");
+      setUsedProvider("wan");
+      setCurrentStepText("تم إنشاء الفيديو بواسطة Wan 2.2 وحفظه بنجاح!");
       setGeneratedVideoBlob(videoBlobResult);
       setGeneratedVideoUrl(finalVideoUrl);
 
@@ -374,11 +424,19 @@ export default function ImageToVideo() {
         errMsg.toLowerCase().includes("quota") ||
         errMsg.includes("ZeroGPU") ||
         errMsg.includes("exceeded");
+      const isUnavailable =
+        errMsg.includes("503") ||
+        errMsg.includes("502") ||
+        errMsg.includes("504") ||
+        errMsg.toLowerCase().includes("unavailable") ||
+        errMsg.toLowerCase().includes("failed to fetch");
 
       setErrorMessage(
         isQuota
-          ? "تم استنفاد حصة Hugging Face ZeroGPU المجانية حالياً. يرجى المحاولة بعد تجدد الحصة."
-          : `تعذر توليد الفيديو: ${errMsg}`,
+          ? "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا."
+          : isUnavailable
+            ? "خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا."
+            : `تعذر توليد الفيديو: ${errMsg}`,
       );
       setCurrentStepText("فشل توليد الفيديو بواسطة Wan 2.2");
     } finally {
@@ -801,8 +859,54 @@ export default function ImageToVideo() {
               <span className="text-indigo-300 font-semibold">{aspectRatio}</span>
             </div>
 
+            {/* Smart Duration Fallback Confirmation Dialog */}
+            {fallbackOffer && (
+              <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-right space-y-3 animate-in fade-in zoom-in-95 duration-200">
+                <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
+                  <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    حصة ZeroGPU الحالية غير كافية لـ {fallbackOffer.requestedDuration} ثوانٍ
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  الرصيد المتاح حالياً هو{" "}
+                  <strong className="text-amber-300 font-bold">
+                    {fallbackOffer.availableGpuSeconds} ثانية
+                  </strong>
+                  ، بينما تتطلب مدة {fallbackOffer.requestedDuration} ثوانٍ ما يعادل{" "}
+                  <strong className="text-amber-300 font-bold">
+                    {fallbackOffer.requestedGpuSeconds} ثانية GPU
+                  </strong>
+                  .
+                  <br />
+                  يمكنك توليد فيديو مدته{" "}
+                  <strong className="text-emerald-300 font-bold">
+                    {fallbackOffer.fallbackDuration} ثوانٍ
+                  </strong>{" "}
+                  بدلاً من ذلك (يتطلب {fallbackOffer.fallbackGpuSeconds} ثانية).
+                </p>
+                <div className="flex items-center gap-2 justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setFallbackOffer(null)}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAcceptFallback(fallbackOffer.fallbackDuration)}
+                    className="px-4 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-emerald-500 text-slate-950 hover:brightness-110 transition shadow-md flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>توليد {fallbackOffer.fallbackDuration} ثوانٍ الآن</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Error Display */}
-            {errorMessage && (
+            {errorMessage && !fallbackOffer && (
               <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex flex-col gap-1.5">
                 <div className="font-semibold flex items-center gap-1.5">
                   <span>⚠️</span>
@@ -815,7 +919,7 @@ export default function ImageToVideo() {
             <button
               type="button"
               disabled={isGenerating || !imageSrc}
-              onClick={handleGenerateVideo}
+              onClick={() => handleGenerateVideo()}
               className={`w-full py-3.5 px-6 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 shadow-xl ${
                 isGenerating || !imageSrc
                   ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/50"
@@ -910,7 +1014,7 @@ export default function ImageToVideo() {
                       <span className="text-slate-400">محرك المعالجة:</span>
                       <span className="font-semibold px-2 py-0.5 rounded-full border text-[10px] flex items-center gap-1 bg-indigo-500/10 border-indigo-500/30 text-indigo-300">
                         <Sparkles className="w-3 h-3 text-indigo-400" />
-                        Google Veo (veo-3.1-fast-generate-preview)
+                        Wan 2.2 I2V (14B Lightning)
                       </span>
                     </div>
                   )}
@@ -927,7 +1031,7 @@ export default function ImageToVideo() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleGenerateVideo}
+                      onClick={() => handleGenerateVideo()}
                       className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition border border-slate-700"
                     >
                       <RotateCcw className="w-4 h-4" />

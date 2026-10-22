@@ -8,11 +8,10 @@ import {
   AlertCircle,
   Sparkles,
   CheckCircle2,
-  Volume2,
 } from "lucide-react";
-import { generateWanVideoServerFn } from "@/lib/video.functions";
-import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
+import { saveGeneratedVideo } from "@/lib/gallery-store";
+import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 
 type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
@@ -30,8 +29,7 @@ export default function LivingPortrait() {
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [userPrompt, setUserPrompt] = useState("");
   const [speechText, setSpeechText] = useState("");
-  const [voice, setVoice] = useState<"female" | "male">("female");
-  const [duration, setDuration] = useState<5 | 10>(5);
+  const [duration, setDuration] = useState<number>(5);
   const [cameraMotion, setCameraMotion] = useState<CameraMotion>("none");
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
   const [style, setStyle] = useState<VideoStyle>("cinematic");
@@ -39,15 +37,29 @@ export default function LivingPortrait() {
 
   const [generating, setGenerating] = useState(false);
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(null);
+  const [generatedVideoBlob, setGeneratedVideoBlob] = useState<Blob | null>(null);
+  const [savingToGallery, setSavingToGallery] = useState(false);
+  const [isSavedToGallery, setIsSavedToGallery] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
+  const [fallbackOffer, setFallbackOffer] = useState<{
+    requestedDuration: number;
+    requestedGpuSeconds: number;
+    availableGpuSeconds: number;
+    fallbackDuration: number;
+    fallbackGpuSeconds: number;
+  } | null>(null);
 
   // --- File loading ---
   const loadFile = (file?: File) => {
     if (!file?.type.startsWith("image/")) return;
     setStatusMessage(null);
     setIsQuotaExhausted(false);
+    setFallbackOffer(null);
     setGeneratedVideoUrl(null);
+    setGeneratedVideoBlob(null);
+    setIsSavedToGallery(false);
+    setSavingToGallery(false);
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -163,105 +175,304 @@ export default function LivingPortrait() {
     };
   };
 
+  const handleCancelFallback = () => {
+    setFallbackOffer(null);
+    setGenerating(false);
+    setIsQuotaExhausted(false);
+    setStatusMessage(null);
+  };
+
+  const handleAcceptFallback = async (chosenDuration: number) => {
+    setFallbackOffer(null);
+    setDuration(chosenDuration);
+    await handleGenerateVideo(chosenDuration);
+  };
+
   // --- Real Wan 2.2 Video Generation ---
-  // ZERO FAKE FALLBACK: If Wan 2.2 fails or quota is exhausted, no fake canvas video is recorded!
-  const handleGenerateVideo = async () => {
+  // Pure Wan 2.2 I2V: If quota is exhausted or service unavailable, show meaningful error. No fake or secondary fallbacks!
+  const handleGenerateVideo = async (durationOverride?: number) => {
     if (!imageBase64 && !imageSrc) return;
+    const activeDuration = durationOverride ?? duration;
     setGenerating(true);
     setStatusMessage(null);
     setIsQuotaExhausted(false);
+    setFallbackOffer(null);
+    setIsSavedToGallery(false);
+    setSavingToGallery(false);
+    setGeneratedVideoBlob(null);
 
     try {
       const targetImage = imageBase64 || imageSrc || "";
+      let cleanBase64 = targetImage;
+      let mimeType = "image/jpeg";
+
+      if (targetImage.startsWith("blob:") || targetImage.startsWith("http")) {
+        const blobRes = await fetch(targetImage);
+        const blob = await blobRes.blob();
+        mimeType = blob.type || "image/jpeg";
+        cleanBase64 = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => {
+            const res = (r.result as string) || "";
+            const b64 = res.includes(",") ? (res.split(",")[1] ?? "") : res;
+            resolve(b64);
+          };
+          r.onerror = reject;
+          r.readAsDataURL(blob);
+        });
+      } else if (targetImage.startsWith("data:")) {
+        const parts = targetImage.split(",");
+        const header = parts[0];
+        const m = header?.match(/data:(.*?);/);
+        if (m && m[1]) mimeType = m[1];
+        cleanBase64 = parts[1] || "";
+      }
+
+      const prompt =
+        userPrompt?.trim() ||
+        "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
+
+      // If speechText is provided, route via talking-portrait audio-capable gateway (per AGENTS.md)
       if (speechText.trim()) {
-        setStatusMessage("جارٍ تحريك الصورة ومزامنة الشفاه مع الصوت...");
-        await runBackup(targetImage, userPrompt, 0, speechText.trim(), voice);
+        setStatusMessage("جاري إنشاء فيديو متحدث مع نطق متزامن...");
+        const backupStart = await startBackupVideo({
+          data: {
+            image: imageSrc || imageBase64 || "",
+            prompt,
+            duration: activeDuration,
+            aspectRatio,
+            speechText: speechText.trim(),
+          },
+        });
+
+        if (!backupStart.ok || !backupStart.id) {
+          setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
+          setGenerating(false);
+          return;
+        }
+
+        let attempts = 0;
+        const maxAttempts = 60;
+        while (attempts < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 3000));
+          attempts++;
+          const st = await checkBackupVideo({ data: { id: backupStart.id } });
+          if (st.status === "completed" && st.videoUrl) {
+            let videoBlob: Blob | undefined;
+            let finalVideoUrl = st.videoUrl;
+            try {
+              const dlRes = await fetch(st.videoUrl);
+              if (dlRes.ok) {
+                videoBlob = await dlRes.blob();
+                finalVideoUrl = URL.createObjectURL(videoBlob);
+              }
+            } catch {
+              // Ignore
+            }
+            if (videoBlob) setGeneratedVideoBlob(videoBlob);
+            setGeneratedVideoUrl(finalVideoUrl);
+            setStatusMessage("تم توليد الفيديو المتحدث بنجاح!");
+            try {
+              await saveGeneratedVideo({
+                video_url: finalVideoUrl,
+                source_image_url: imageSrc || imageBase64 || "",
+                prompt: `${speechText.trim()} — ${userPrompt || "Talking Portrait"}`,
+                duration: `${activeDuration}s`,
+                camera_motion: cameraMotion,
+                motion_level: motionLevel,
+                style,
+                aspect_ratio: aspectRatio,
+                video_blob: videoBlob,
+              });
+              setIsSavedToGallery(true);
+            } catch (autoSaveErr) {
+              console.warn("[LivingPortrait] Auto-save note:", autoSaveErr);
+            }
+            setGenerating(false);
+            return;
+          }
+          if (st.status === "failed") {
+            setStatusMessage(st.error || "تعذر إكمال توليد الفيديو المتحدث.");
+            setGenerating(false);
+            return;
+          }
+        }
+        setStatusMessage("انتهت مهلة انتظار المعالجة. يرجى المحاولة مرة أخرى.");
+        setGenerating(false);
         return;
       }
-      const res = await generateWanVideoServerFn({
-        data: {
-          image: targetImage,
-          userPrompt,
-          uiCameraMotion: cameraMotion,
-          uiMotionLevel: motionLevel,
-          uiDuration: duration,
-          uiStyle: style,
-          uiAspectRatio: aspectRatio,
-        },
+
+      // 1. Start job asynchronously via /api/video/start
+      const startRes = await fetch("/api/video/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: cleanBase64,
+          mimeType,
+          prompt,
+          userPrompt: userPrompt?.trim(),
+          cameraMotion,
+          motionLevel,
+          durationSeconds: activeDuration,
+          style,
+          aspectRatio,
+        }),
       });
 
-      if (res.success && res.videoUrl) {
-        setGeneratedVideoUrl(res.videoUrl);
-        setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+      const startData = await startRes.json();
+      if (!startRes.ok || !startData.ok || !startData.operationName) {
+        if (startData?.fallbackAvailable) {
+          setFallbackOffer({
+            requestedDuration: startData.requestedDuration || activeDuration,
+            requestedGpuSeconds: startData.requestedGpuSeconds || 150,
+            availableGpuSeconds: startData.availableGpuSeconds || 0,
+            fallbackDuration: startData.fallbackDuration || 3,
+            fallbackGpuSeconds: startData.fallbackGpuSeconds || 85,
+          });
+          setGenerating(false);
+          setIsQuotaExhausted(false);
+          setStatusMessage(null);
+          return;
+        }
+
+        if (startData?.isQuota || startData?.error === "QUOTA_EXHAUSTED") {
+          setIsQuotaExhausted(true);
+          setStatusMessage(
+            "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+          );
+        } else if (startData?.error === "ZEROGPU_UNAVAILABLE" || startData?.isZeroGpuUnavailable) {
+          setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+        } else {
+          setStatusMessage(startData?.message || startData?.error || "تعذر بدء توليد الفيديو");
+        }
         return;
       }
-      await runBackup(targetImage, res.finalPrompt || userPrompt);
-    } catch {
-      await runBackup(imageBase64 || imageSrc || "", userPrompt);
+
+      const operationName = startData.operationName;
+
+      // 2. Poll /api/video/status up to 60 attempts * 3000ms = 180s
+      let attempts = 0;
+      const maxAttempts = 60;
+      let videoSuccess = false;
+
+      while (attempts < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 3000));
+        attempts++;
+
+        const statusRes = await fetch("/api/video/status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operationName }),
+        });
+
+        const statusData = await statusRes.json();
+
+        if (statusData.error) {
+          const isQuota = statusData.isQuota || statusData.errorCode === "QUOTA_EXHAUSTED";
+          const isUnavailable =
+            statusData.isZeroGpuUnavailable || statusData.errorCode === "ZEROGPU_UNAVAILABLE";
+          if (isQuota) {
+            setIsQuotaExhausted(true);
+            setStatusMessage(
+              "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+            );
+          } else if (isUnavailable) {
+            setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+          } else {
+            setStatusMessage(statusData.error);
+          }
+          return;
+        }
+
+        if (statusData.done && statusData.videoUri) {
+          const fetchUrl = statusData.videoUri.startsWith("/")
+            ? statusData.videoUri
+            : `/api/video/stream?uri=${encodeURIComponent(statusData.videoUri)}`;
+          const dlRes = await fetch(fetchUrl);
+          if (dlRes.ok) {
+            const videoBlob = await dlRes.blob();
+            const finalVideoUrl = URL.createObjectURL(videoBlob);
+            setGeneratedVideoBlob(videoBlob);
+            setGeneratedVideoUrl(finalVideoUrl);
+            setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+            videoSuccess = true;
+
+            // Auto-save generated video to Gallery store so it is permanently preserved
+            try {
+              await saveGeneratedVideo({
+                video_url: finalVideoUrl,
+                source_image_url: imageSrc || imageBase64 || "",
+                prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
+                duration: `${duration}s`,
+                camera_motion: cameraMotion,
+                motion_level: motionLevel,
+                style,
+                aspect_ratio: aspectRatio,
+                video_blob: videoBlob,
+              });
+              setIsSavedToGallery(true);
+            } catch (autoSaveErr) {
+              console.warn("[LivingPortrait] Auto-save video to gallery note:", autoSaveErr);
+            }
+          } else {
+            setStatusMessage("تعذر تحميل ملف الفيديو الناتج");
+          }
+          break;
+        }
+      }
+
+      if (!videoSuccess) {
+        setStatusMessage("انتهت مهلة انتظار المعالجة دون اكتمال. يرجى المحاولة مرة أخرى.");
+      }
+    } catch (err: unknown) {
+      const errMsg = (err as Error)?.message || String(err);
+      const isQuota = errMsg.toLowerCase().includes("quota") || errMsg.includes("ZeroGPU");
+      const isUnavailable =
+        errMsg.includes("503") ||
+        errMsg.includes("502") ||
+        errMsg.includes("504") ||
+        errMsg.toLowerCase().includes("unavailable") ||
+        errMsg.toLowerCase().includes("failed to fetch");
+
+      if (isQuota) {
+        setIsQuotaExhausted(true);
+        setStatusMessage("حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.");
+      } else if (isUnavailable) {
+        setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+      } else {
+        setStatusMessage(`تعذر توليد الفيديو: ${errMsg}`);
+      }
     } finally {
       setGenerating(false);
     }
   };
 
-  // Backup generator: continues automatically when Hugging Face quota runs out or fails.
-  const runBackup = async (
-    image: string,
-    prompt: string,
-    attempt = 0,
-    spokenText = "",
-    selectedVoice: "female" | "male" = voice,
-  ): Promise<void> => {
-    setIsQuotaExhausted(false);
-    setStatusMessage(
-      spokenText && attempt === 0
-        ? "جارٍ توليد الكلام وتحريك الشفاه بصوت متزامن..."
-        : attempt === 0
-        ? "انتهت حصة Hugging Face أو تعذّر الوصول إليه — جارٍ التوليد عبر المولد الاحتياطي..."
-        : "حدث عطل مؤقت لدى المولد الاحتياطي — جارٍ إعادة المحاولة تلقائياً...",
-    );
-    const start = await startBackupVideo({
-      data: {
-        image,
-        prompt: prompt || "Subtle natural motion.",
-        duration,
-        aspectRatio,
-        speechText: spokenText,
-        voice: selectedVoice,
-      },
-    });
-    if (!start.ok) {
-      setStatusMessage(start.error);
+  const handleSaveToGallery = async () => {
+    if (!generatedVideoUrl || savingToGallery) {
       return;
     }
-    for (let i = 0; i < 60; i++) {
-      await new Promise((r) => setTimeout(r, 8000));
-      let s: Awaited<ReturnType<typeof checkBackupVideo>>;
-      try {
-        s = await checkBackupVideo({ data: { id: start.id } });
-      } catch (err) {
-        console.warn("[Backup] poll failed, retrying", err);
-        continue;
-      }
-      if (s.status === "completed") {
-        setGeneratedVideoUrl(s.videoUrl);
-        setStatusMessage("تم توليد الفيديو بنجاح عبر المولد الاحتياطي!");
-        return;
-      }
-      if (s.status === "failed") {
-        const transient = /internal error|unavailable|try again|timeout/i.test(s.error);
-        if (transient && attempt < 1) {
-          await new Promise((r) => setTimeout(r, 5000));
-          return runBackup(image, prompt, attempt + 1, spokenText, selectedVoice);
-        }
-        setStatusMessage(
-          transient
-            ? "المولد الاحتياطي يواجه ضغطاً مؤقتاً حالياً. يرجى المحاولة بعد دقائق."
-            : s.error,
-        );
-        return;
-      }
+
+    setSavingToGallery(true);
+    try {
+      await saveGeneratedVideo({
+        video_url: generatedVideoUrl,
+        source_image_url: imageSrc || imageBase64 || "",
+        prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
+        duration: `${duration}s`,
+        camera_motion: cameraMotion,
+        motion_level: motionLevel,
+        style,
+        aspect_ratio: aspectRatio,
+        video_blob: generatedVideoBlob || undefined,
+      });
+      setIsSavedToGallery(true);
+      setStatusMessage("تم حفظ الفيديو في المعرض بنجاح ✓");
+    } catch (error) {
+      console.error("[LivingPortrait] Failed to save video to Gallery:", error);
+      setStatusMessage("تعذر حفظ الفيديو في المعرض. حاول مرة أخرى.");
+    } finally {
+      setSavingToGallery(false);
     }
-    setStatusMessage("استغرق التوليد وقتاً طويلاً. يرجى المحاولة لاحقاً.");
   };
 
   return (
@@ -324,14 +535,10 @@ export default function LivingPortrait() {
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
               <p className="text-xs font-mono font-bold text-slate-200">
-                {speechText.trim()
-                  ? "Generating speech with synchronized lip movement..."
-                  : "Generating authentic video via Wan 2.2..."}
+                Generating authentic video via Wan 2.2...
               </p>
               <p className="text-[11px] text-slate-400 text-center max-w-xs px-4">
-                {speechText.trim()
-                  ? "Creating audible dialogue and natural facial motion"
-                  : "Executing diffusion pipeline on Hugging Face ZeroGPU"}
+                Executing diffusion pipeline on Hugging Face ZeroGPU
               </p>
             </div>
           )}
@@ -363,51 +570,27 @@ export default function LivingPortrait() {
             />
           </div>
 
-          {/* Spoken dialogue */}
+          {/* Speech Text (Optional) */}
           <div>
-            <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-300">
-              <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
-              نص الكلام (اختياري)
+            <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span>نص الكلام (اختياري)</span>
+                <span className="text-indigo-400">🔊</span>
+              </span>
             </label>
             <textarea
               rows={3}
               value={speechText}
-              onChange={(e) => setSpeechText(e.target.value)}
-              maxLength={220}
-              dir="auto"
-              placeholder="مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم."
+              onChange={(e) => setSpeechText(e.target.value.slice(0, 220))}
+              placeholder=".مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم"
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+              dir="rtl"
             />
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <span className="text-[10px] text-slate-500">اتركه فارغاً للحركة والصوت المحيطي فقط</span>
-              <span className="font-mono text-[10px] text-slate-500">{speechText.length}/220</span>
+            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+              <span>اتركه فارغاً للحركة والصوت المحيطي فقط</span>
+              <span className="font-mono">{speechText.length}/220</span>
             </div>
           </div>
-
-          {speechText.trim() && (
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">الصوت</label>
-              <div className="grid grid-cols-2 gap-2">
-                {([
-                  ["female", "صوت أنثوي"],
-                  ["male", "صوت رجالي"],
-                ] as const).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => setVoice(value)}
-                    className={`py-1.5 rounded-lg text-xs font-medium transition ${
-                      voice === value
-                        ? "bg-indigo-600 text-white"
-                        : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Duration */}
           <div>
@@ -419,7 +602,10 @@ export default function LivingPortrait() {
                 <button
                   key={d}
                   type="button"
-                  onClick={() => setDuration(d as 5 | 10)}
+                  onClick={() => {
+                    setDuration(d);
+                    setFallbackOffer(null);
+                  }}
                   className={`py-1.5 rounded-lg text-xs font-medium transition ${
                     duration === d
                       ? "bg-indigo-600 text-white"
@@ -430,6 +616,12 @@ export default function LivingPortrait() {
                 </button>
               ))}
             </div>
+            {duration !== 5 && duration !== 10 && (
+              <div className="mt-1.5 flex items-center justify-between px-2.5 py-1 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-300">
+                <span>المدة المحددة حاليًا حسب الرصيد:</span>
+                <span className="font-bold">{duration} ثوانٍ</span>
+              </div>
+            )}
           </div>
 
           {/* Camera Motion */}
@@ -519,8 +711,52 @@ export default function LivingPortrait() {
             </div>
           </div>
 
-          {/* Error Message Display */}
-          {statusMessage && (
+          {/* Smart Duration Fallback Confirmation Dialog */}
+          {fallbackOffer && (
+            <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-500/50 text-right space-y-3 animate-in fade-in zoom-in-95 duration-200">
+              <div className="flex items-center gap-2 text-amber-300 font-bold text-xs">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  حصة ZeroGPU الحالية غير كافية لـ {fallbackOffer.requestedDuration} ثوانٍ
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                لا توجد حصة كافية لتوليد فيديو مدته{" "}
+                <strong className="text-amber-300 font-bold">
+                  {fallbackOffer.requestedDuration} ثوانٍ
+                </strong>{" "}
+                (يتطلب {fallbackOffer.requestedGpuSeconds} ثانية GPU). الرصيد المتاح حاليًا (
+                <strong className="text-amber-300 font-bold">
+                  {fallbackOffer.availableGpuSeconds} ثانية
+                </strong>
+                ) يسمح بتوليد فيديو مدته{" "}
+                <strong className="text-emerald-300 font-bold">
+                  {fallbackOffer.fallbackDuration} ثوانٍ
+                </strong>{" "}
+                (يتطلب {fallbackOffer.fallbackGpuSeconds} ثانية).
+              </p>
+              <div className="flex items-center gap-2 justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={handleCancelFallback}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAcceptFallback(fallbackOffer.fallbackDuration)}
+                  className="px-4 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-amber-500 to-emerald-500 text-slate-950 hover:brightness-110 transition shadow-md flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>توليد {fallbackOffer.fallbackDuration} ثوانٍ الآن</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Status / Error Message Display (hidden when fallbackOffer is shown) */}
+          {statusMessage && !fallbackOffer && (
             <div
               className={`rounded-xl border p-3 text-xs flex items-start gap-2 ${
                 isQuotaExhausted
@@ -546,35 +782,67 @@ export default function LivingPortrait() {
             type="button"
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.98 }}
-            onClick={handleGenerateVideo}
+            onClick={() => handleGenerateVideo()}
             disabled={(!imageSrc && !imageBase64) || generating}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-xs font-bold text-white disabled:opacity-40 shadow-lg shadow-indigo-600/30"
           >
             {generating ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{speechText.trim() ? "Generating speech & lip sync..." : "Generating with Wan 2.2..."}</span>
+                <span>Generating with Wan 2.2...</span>
               </>
             ) : (
               <>
                 <Video className="h-4 w-4" />
-                <span>{speechText.trim() ? "Generate Talking Video" : "Generate Video with Wan 2.2"}</span>
+                <span>Generate Video with Wan 2.2</span>
               </>
             )}
           </motion.button>
 
-          {/* Download button if video is ready */}
+          {/* Action buttons if video is ready */}
           {generatedVideoUrl && (
-            <a
-              href={generatedVideoUrl}
-              download={`auracraft-wan2.2-${Date.now()}.mp4`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition"
-            >
-              <Download className="h-4 w-4" />
-              <span>Download MP4</span>
-            </a>
+            <div className="space-y-2">
+              <a
+                href={generatedVideoUrl}
+                download={`auracraft-wan2.2-${Date.now()}.mp4`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition shadow-sm"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download MP4</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleSaveToGallery}
+                disabled={savingToGallery || isSavedToGallery}
+                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold transition shadow-sm ${
+                  isSavedToGallery
+                    ? "bg-slate-800 text-emerald-400 border border-emerald-500/30 cursor-default"
+                    : savingToGallery
+                      ? "bg-slate-800 text-slate-400 border border-slate-700 cursor-wait"
+                      : "bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                }`}
+              >
+                {savingToGallery ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : isSavedToGallery ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    <span>Saved to Gallery ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Save to Gallery</span>
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </aside>
       </div>
