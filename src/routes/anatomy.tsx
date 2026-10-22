@@ -191,7 +191,7 @@ function AnatomyStudio() {
           </Link>
           <Link
             to="/enhance"
-            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition shadow-sm"
+            className="px-3.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-500 transition shadow-sm"
           >
             4K Enhance
           </Link>

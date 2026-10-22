@@ -954,7 +954,7 @@ function Index() {
           </Link>
           <Link
             to="/enhance"
-            className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
+            className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 shadow-md transition flex items-center gap-2"
           >
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
