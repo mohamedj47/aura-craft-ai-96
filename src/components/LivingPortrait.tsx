@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
 import { saveGeneratedVideo } from "@/lib/gallery-store";
-import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 
 type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
@@ -28,7 +27,6 @@ export default function LivingPortrait() {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [userPrompt, setUserPrompt] = useState("");
-  const [speechText, setSpeechText] = useState("");
   const [duration, setDuration] = useState<number>(5);
   const [cameraMotion, setCameraMotion] = useState<CameraMotion>("none");
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
@@ -231,76 +229,6 @@ export default function LivingPortrait() {
       const prompt =
         userPrompt?.trim() ||
         "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
-
-      // If speechText is provided, route via talking-portrait audio-capable gateway (per AGENTS.md)
-      if (speechText.trim()) {
-        setStatusMessage("جاري إنشاء فيديو متحدث مع نطق متزامن...");
-        const backupStart = await startBackupVideo({
-          data: {
-            image: imageSrc || imageBase64 || "",
-            prompt,
-            duration: activeDuration,
-            aspectRatio,
-            speechText: speechText.trim(),
-          },
-        });
-
-        if (!backupStart.ok || !backupStart.id) {
-          setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
-          setGenerating(false);
-          return;
-        }
-
-        let attempts = 0;
-        const maxAttempts = 60;
-        while (attempts < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 3000));
-          attempts++;
-          const st = await checkBackupVideo({ data: { id: backupStart.id } });
-          if (st.status === "completed" && st.videoUrl) {
-            let videoBlob: Blob | undefined;
-            let finalVideoUrl = st.videoUrl;
-            try {
-              const dlRes = await fetch(st.videoUrl);
-              if (dlRes.ok) {
-                videoBlob = await dlRes.blob();
-                finalVideoUrl = URL.createObjectURL(videoBlob);
-              }
-            } catch {
-              // Ignore
-            }
-            if (videoBlob) setGeneratedVideoBlob(videoBlob);
-            setGeneratedVideoUrl(finalVideoUrl);
-            setStatusMessage("تم توليد الفيديو المتحدث بنجاح!");
-            try {
-              await saveGeneratedVideo({
-                video_url: finalVideoUrl,
-                source_image_url: imageSrc || imageBase64 || "",
-                prompt: `${speechText.trim()} — ${userPrompt || "Talking Portrait"}`,
-                duration: `${activeDuration}s`,
-                camera_motion: cameraMotion,
-                motion_level: motionLevel,
-                style,
-                aspect_ratio: aspectRatio,
-                video_blob: videoBlob,
-              });
-              setIsSavedToGallery(true);
-            } catch (autoSaveErr) {
-              console.warn("[LivingPortrait] Auto-save note:", autoSaveErr);
-            }
-            setGenerating(false);
-            return;
-          }
-          if (st.status === "failed") {
-            setStatusMessage(st.error || "تعذر إكمال توليد الفيديو المتحدث.");
-            setGenerating(false);
-            return;
-          }
-        }
-        setStatusMessage("انتهت مهلة انتظار المعالجة. يرجى المحاولة مرة أخرى.");
-        setGenerating(false);
-        return;
-      }
 
       // 1. Start job asynchronously via /api/video/start
       const startRes = await fetch("/api/video/start", {
@@ -568,28 +496,6 @@ export default function LivingPortrait() {
               placeholder="e.g. The woman raises her hand and waves at the camera while camera remains completely static..."
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
             />
-          </div>
-
-          {/* Speech Text (Optional) */}
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <span>نص الكلام (اختياري)</span>
-                <span className="text-indigo-400">🔊</span>
-              </span>
-            </label>
-            <textarea
-              rows={3}
-              value={speechText}
-              onChange={(e) => setSpeechText(e.target.value.slice(0, 220))}
-              placeholder=".مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              dir="rtl"
-            />
-            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
-              <span>اتركه فارغاً للحركة والصوت المحيطي فقط</span>
-              <span className="font-mono">{speechText.length}/220</span>
-            </div>
           </div>
 
           {/* Duration */}
