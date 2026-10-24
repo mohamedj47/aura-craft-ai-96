@@ -630,19 +630,50 @@ export async function diagnoseZeroGpuQuota(
  * VIDEO GENERATION
  * ========================================================= */
 
+function detectImageFormat(
+  buffer: Buffer,
+  fallbackMime: string = "image/jpeg",
+): { mime: string; ext: string } {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: "image/jpeg", ext: "jpg" };
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return { mime: "image/png", ext: "png" };
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.toString("ascii", 0, 4) === "RIFF" &&
+    buffer.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return { mime: "image/webp", ext: "webp" };
+  }
+  if (buffer.length >= 3 && buffer.toString("ascii", 0, 3) === "GIF") {
+    return { mime: "image/gif", ext: "gif" };
+  }
+  const ext = fallbackMime.includes("png") ? "png" : "jpg";
+  return { mime: fallbackMime, ext };
+}
+
 async function resolveImageBytes(
   params: WanVideoParams,
-): Promise<{ buffer: Buffer; mime: string }> {
+): Promise<{ buffer: Buffer; mime: string; ext: string }> {
+  let buf: Buffer;
+  let rawMime: string;
+
   if (params.imageBase64) {
     let cleanBase64 = params.imageBase64;
     if (cleanBase64.includes("base64,")) {
       cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
     }
-    const mime = params.mimeType || "image/jpeg";
-    return { buffer: Buffer.from(cleanBase64, "base64"), mime };
-  }
-
-  if (params.imageUrl) {
+    rawMime = params.mimeType || "image/jpeg";
+    buf = Buffer.from(cleanBase64, "base64");
+  } else if (params.imageUrl) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     const resp = await fetch(params.imageUrl, { signal: controller.signal }).finally(() =>
@@ -652,17 +683,24 @@ async function resolveImageBytes(
       throw new Error(`Failed to fetch input image from imageUrl (${resp.status})`);
     }
     const arrayBuf = await resp.arrayBuffer();
-    const mime = resp.headers.get("content-type") || "image/jpeg";
-    return { buffer: Buffer.from(arrayBuf), mime };
+    rawMime = resp.headers.get("content-type") || "image/jpeg";
+    buf = Buffer.from(arrayBuf);
+  } else {
+    throw new Error("No image data provided. Either imageBase64 or imageUrl is required.");
   }
 
-  throw new Error("No image data provided. Either imageBase64 or imageUrl is required.");
+  if (buf.length < 50) {
+    throw new Error("ملف الصورة المرجعية غير صالح أو فارغ ولا يمكن معالجته.");
+  }
+
+  const detected = detectImageFormat(buf, rawMime);
+  return { buffer: buf, mime: detected.mime, ext: detected.ext };
 }
 
 export async function startWanVideo(params: WanVideoParams): Promise<WanVideoStartResult> {
   const attemptCount = ((params._attemptCount as number) || 0) + 1;
   try {
-    const { buffer: imageBuffer, mime } = await resolveImageBytes(params);
+    const { buffer: imageBuffer, mime, ext } = await resolveImageBytes(params);
 
     const requiredSeconds = calculateRequiredGpuSeconds(params);
     const tokenEntry = getNextToken(params.hfToken, requiredSeconds);
@@ -761,7 +799,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
 
     // 1. Upload reference image to Gradio file staging endpoint
     const form = new FormData();
-    const ext = mime.includes("png") ? "png" : "jpg";
     form.append(
       "files",
       new Blob([new Uint8Array(imageBuffer)], { type: mime }),

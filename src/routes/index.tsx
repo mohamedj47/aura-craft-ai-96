@@ -443,6 +443,68 @@ function Index() {
     message: string;
   } | null>(null);
 
+  // Pollinations API provider states
+  const [selectedProvider, setSelectedProvider] = useState<"auto" | "pollinations-official">(
+    "auto",
+  );
+  const [pollinationsConfigured, setPollinationsConfigured] = useState<boolean>(false);
+  const [pollinationsModels, setPollinationsModels] = useState<
+    Array<{ id: string; name: string; badge?: string }>
+  >([
+    {
+      id: "black-forest-labs/flux.1-schnell",
+      name: "FLUX.1 Schnell (افتراضي - دقة فائقة وسرعة)",
+      badge: "Recommended",
+    },
+    {
+      id: "black-forest-labs/flux.2-klein-4b",
+      name: "FLUX.2 Klein 4B (الجيل الجديد)",
+      badge: "New",
+    },
+    {
+      id: "openai/gpt-image-1.5",
+      name: "GPT Image 1.5 (OpenAI)",
+      badge: "Creative",
+    },
+    {
+      id: "bytedance/seedream-4.0",
+      name: "ByteDance SeeDream 4.0",
+      badge: "Photorealistic",
+    },
+    {
+      id: "google/gemini-2.5-flash-image",
+      name: "Gemini 2.5 Flash Image",
+      badge: "Smart",
+    },
+    {
+      id: "x-ai/grok-imagine-image",
+      name: "Grok Imagine Image",
+      badge: "Cinematic",
+    },
+    {
+      id: "ideogram-ai/ideogram-v4-turbo",
+      name: "Ideogram v4 Turbo (تايبوغرافيا ونصوص)",
+      badge: "Typography",
+    },
+  ]);
+  const [selectedPollinationsModel, setSelectedPollinationsModel] = useState<string>(
+    "black-forest-labs/flux.1-schnell",
+  );
+
+  useEffect(() => {
+    fetch("/api/pollinations/status")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data && typeof data.configured === "boolean") {
+          setPollinationsConfigured(data.configured);
+        }
+        if (Array.isArray(data?.availableModels) && data.availableModels.length > 0) {
+          setPollinationsModels(data.availableModels);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   // Image Editing states
   const [editingCreation, setEditingCreation] = useState<Creation | null>(null);
   const [activeEditSourceUrl, setActiveEditSourceUrl] = useState<string>("");
@@ -730,7 +792,7 @@ function Index() {
     const finalPrompt = optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
 
     try {
-      // Request generation from server image service (AI Horde -> Wikimedia -> Picsum)
+      // Request generation from server image service
       const res = await fetch("/api/image/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -740,15 +802,25 @@ function Index() {
           height,
           ratio,
           style: imageStyle,
+          provider: selectedProvider,
+          model:
+            selectedProvider === "pollinations-official" ? selectedPollinationsModel : undefined,
         }),
       });
 
       let targetUrl = "";
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.imageUrl) {
-          targetUrl = data.imageUrl;
-        }
+      const data = await res.json().catch(() => null);
+
+      if (res.ok && data?.ok && data.imageUrl) {
+        targetUrl = data.imageUrl;
+      } else if (selectedProvider === "pollinations-official") {
+        // Strict error handling for official Pollinations API: do NOT create fake placeholders or dummy fallbacks
+        setError(
+          data?.error ||
+            `فشل التوليد عبر مزود Pollinations الرسمي (رمز الاستجابة: ${res.status}). يرجى التحقق من المفتاح والرصيد.`,
+        );
+        setLoading(false);
+        return;
       }
 
       if (!targetUrl) {
@@ -758,119 +830,56 @@ function Index() {
         )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
       }
 
-      const img = new Image();
-      img.onload = async () => {
-        const creationId = Date.now();
-        const countryLabel =
-          activeCountry.code !== "none"
-            ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-            : undefined;
+      const creationId = Date.now();
+      const countryLabel =
+        activeCountry.code !== "none"
+          ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
+          : undefined;
 
-        setTokens((t) => Math.max(0, t - TOKEN_COST));
-        setCreations((prev) => [
-          {
-            id: creationId,
-            url: targetUrl,
-            prompt: text,
-            ratio,
-            country: countryLabel,
-            countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-            rootImageId: creationId,
-            rootImageUrl: targetUrl,
-            editVersion: 0,
-          },
-          ...prev,
-        ]);
-        setLoading(false);
+      setTokens((t) => Math.max(0, t - TOKEN_COST));
+      setCreations((prev) => [
+        {
+          id: creationId,
+          url: targetUrl,
+          prompt: text,
+          ratio,
+          country: countryLabel,
+          countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
+          rootImageId: creationId,
+          rootImageUrl: targetUrl,
+          editVersion: 0,
+        },
+        ...prev,
+      ]);
+      setLoading(false);
 
-        // Loading state during save
-        setSaveStatus({
-          state: "saving",
-          message: "جاري حفظ الصورة في معرضك...",
-        });
+      // Auto-save generated image immediately in the background
+      setSaveStatus({
+        state: "saving",
+        message: "جاري حفظ الصورة في معرضك...",
+      });
 
-        // Auto-save generated image immediately
-        try {
-          await autoSaveGeneratedImage({
-            id: `img_${creationId}`,
-            image_url: targetUrl,
-            prompt: text,
-            ratio,
-            country: countryLabel,
-            width,
-            height,
-            source: "auracraft-studio",
-          });
-
+      autoSaveGeneratedImage({
+        id: `img_${creationId}`,
+        image_url: targetUrl,
+        prompt: text,
+        ratio,
+        country: countryLabel,
+        width,
+        height,
+        source: "auracraft-studio",
+      })
+        .then(() => {
           setSaveStatus({
             state: "success",
             message: "تم حفظ الصورة في معرض الصور ✓",
           });
-          setTimeout(() => setSaveStatus(null), 5000);
-        } catch (err) {
-          console.error("[AuraCraft Gallery] Error saving generated image to gallery:", err);
-          setSaveStatus({
-            state: "error",
-            message: "تم إنشاء الصورة، ولكن تعذر حفظها في معرض الصور. حاول مرة أخرى.",
-          });
-          setTimeout(() => setSaveStatus(null), 6000);
-        }
-      };
-
-      img.onerror = () => {
-        // Guaranteed fallback if targetUrl had any loading issue in browser
-        const seed = Math.floor(Math.random() * 1000000);
-        const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          finalPrompt,
-        )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-        const fallbackImg = new Image();
-        fallbackImg.onload = async () => {
-          const creationId = Date.now();
-          const countryLabel =
-            activeCountry.code !== "none"
-              ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-              : undefined;
-
-          setTokens((t) => Math.max(0, t - TOKEN_COST));
-          setCreations((prev) => [
-            {
-              id: creationId,
-              url: fallbackUrl,
-              prompt: text,
-              ratio,
-              country: countryLabel,
-              countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-              rootImageId: creationId,
-              rootImageUrl: fallbackUrl,
-              editVersion: 0,
-            },
-            ...prev,
-          ]);
-          setLoading(false);
-
-          try {
-            await autoSaveGeneratedImage({
-              id: `img_${creationId}`,
-              image_url: fallbackUrl,
-              prompt: text,
-              ratio,
-              country: countryLabel,
-              width,
-              height,
-              source: "auracraft-studio",
-            });
-          } catch (saveErr) {
-            console.warn("[AuraCraft Gallery] Auto-save fallback note:", saveErr);
-          }
-        };
-        fallbackImg.onerror = () => {
-          setError("Generation failed. Please try again.");
-          setLoading(false);
-        };
-        fallbackImg.src = fallbackUrl;
-      };
-
-      img.src = targetUrl;
+          setTimeout(() => setSaveStatus(null), 4000);
+        })
+        .catch((err) => {
+          console.warn("[AuraCraft Gallery] Auto-save note:", err);
+          setSaveStatus(null);
+        });
     } catch (err) {
       console.warn("[ImageGenerator] Generation request note:", err);
       const safeSeed = encodeURIComponent(text.slice(0, 25) || "auracraft");
@@ -954,7 +963,7 @@ function Index() {
           </Link>
           <Link
             to="/enhance"
-            className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
+            className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 shadow-md transition flex items-center gap-2"
           >
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
@@ -1143,6 +1152,72 @@ function Index() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* AI Generation Provider Selection */}
+            <div className="pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>محرك التوليد (AI Engine)</span>
+                </label>
+                {pollinationsConfigured && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/30">
+                    API Key متصل
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setSelectedProvider("auto")}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-medium transition ${
+                    selectedProvider === "auto"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  تلقائي (FLUX هجين)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedProvider("pollinations-official")}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-medium transition flex items-center justify-center gap-1 ${
+                    selectedProvider === "pollinations-official"
+                      ? "bg-indigo-600 text-white shadow-sm"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <span>Pollinations API</span>
+                  <span className="text-[9px] px-1 py-0.5 bg-indigo-500/40 rounded text-indigo-200 font-mono">
+                    رسمي
+                  </span>
+                </button>
+              </div>
+
+              {selectedProvider === "pollinations-official" && (
+                <div className="space-y-1.5 pt-1">
+                  <label className="block text-[11px] text-slate-400">
+                    نموذج Pollinations المختار:
+                  </label>
+                  <select
+                    value={selectedPollinationsModel}
+                    onChange={(e) => setSelectedPollinationsModel(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-indigo-500/50 text-xs text-white focus:outline-none focus:border-indigo-400"
+                  >
+                    {pollinationsModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-slate-500 leading-tight">
+                    يتم استدعاء{" "}
+                    <span className="font-mono text-slate-400">gen.pollinations.ai</span> بمفتاح
+                    الخادم المشفر دون بدائل وهمية.
+                  </p>
+                </div>
+              )}
             </div>
 
             {error && <p className="text-xs text-rose-400">{error}</p>}
