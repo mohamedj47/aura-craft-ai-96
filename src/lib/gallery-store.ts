@@ -628,9 +628,6 @@ export async function autoSaveGeneratedVideo(params: {
   return record;
 }
 
-// Alias for manual or automated gallery video saving
-export const saveGeneratedVideo = autoSaveGeneratedVideo;
-
 /**
  * Retrieve all saved videos from IndexedDB and localStorage
  */

@@ -10,7 +10,6 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
-import { saveGeneratedVideo } from "@/lib/gallery-store";
 
 type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
@@ -35,9 +34,6 @@ export default function LivingPortrait() {
 
   const [generating, setGenerating] = useState(false);
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(null);
-  const [generatedVideoBlob, setGeneratedVideoBlob] = useState<Blob | null>(null);
-  const [savingToGallery, setSavingToGallery] = useState(false);
-  const [isSavedToGallery, setIsSavedToGallery] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
   const [fallbackOffer, setFallbackOffer] = useState<{
@@ -55,9 +51,6 @@ export default function LivingPortrait() {
     setIsQuotaExhausted(false);
     setFallbackOffer(null);
     setGeneratedVideoUrl(null);
-    setGeneratedVideoBlob(null);
-    setIsSavedToGallery(false);
-    setSavingToGallery(false);
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -195,9 +188,6 @@ export default function LivingPortrait() {
     setStatusMessage(null);
     setIsQuotaExhausted(false);
     setFallbackOffer(null);
-    setIsSavedToGallery(false);
-    setSavingToGallery(false);
-    setGeneratedVideoBlob(null);
 
     try {
       const targetImage = imageBase64 || imageSrc || "";
@@ -320,7 +310,6 @@ export default function LivingPortrait() {
           if (dlRes.ok) {
             const videoBlob = await dlRes.blob();
             const finalVideoUrl = URL.createObjectURL(videoBlob);
-            setGeneratedVideoBlob(videoBlob);
             setGeneratedVideoUrl(finalVideoUrl);
             setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
             videoSuccess = true;
@@ -354,32 +343,6 @@ export default function LivingPortrait() {
       }
     } finally {
       setGenerating(false);
-    }
-  };
-
-  const handleSaveToGallery = async () => {
-    if (!generatedVideoUrl || savingToGallery || isSavedToGallery) {
-      return;
-    }
-
-    setSavingToGallery(true);
-    try {
-      await saveGeneratedVideo({
-        video_url: generatedVideoUrl,
-        source_image_url: imageSrc || imageBase64 || "",
-        prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
-        duration: `${duration}s`,
-        camera_motion: cameraMotion,
-        motion_level: motionLevel,
-        style,
-        aspect_ratio: aspectRatio,
-        video_blob: generatedVideoBlob || undefined,
-      });
-      setIsSavedToGallery(true);
-    } catch (error) {
-      console.error("[LivingPortrait] Failed to save video to Gallery:", error);
-    } finally {
-      setSavingToGallery(false);
     }
   };
 
@@ -685,50 +648,18 @@ export default function LivingPortrait() {
             )}
           </motion.button>
 
-          {/* Action buttons if video is ready */}
+          {/* Download button if video is ready */}
           {generatedVideoUrl && (
-            <div className="space-y-2">
-              <a
-                href={generatedVideoUrl}
-                download={`auracraft-wan2.2-${Date.now()}.mp4`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition shadow-sm"
-              >
-                <Download className="h-4 w-4" />
-                <span>Download MP4</span>
-              </a>
-
-              <button
-                type="button"
-                onClick={handleSaveToGallery}
-                disabled={savingToGallery || isSavedToGallery}
-                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold transition shadow-sm ${
-                  isSavedToGallery
-                    ? "bg-slate-800 text-emerald-400 border border-emerald-500/30 cursor-default"
-                    : savingToGallery
-                      ? "bg-slate-800 text-slate-400 border border-slate-700 cursor-wait"
-                      : "bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-                }`}
-              >
-                {savingToGallery ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Saving...</span>
-                  </>
-                ) : isSavedToGallery ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                    <span>Saved to Gallery ✓</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4" />
-                    <span>Save to Gallery</span>
-                  </>
-                )}
-              </button>
-            </div>
+            <a
+              href={generatedVideoUrl}
+              download={`auracraft-wan2.2-${Date.now()}.mp4`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition"
+            >
+              <Download className="h-4 w-4" />
+              <span>Download MP4</span>
+            </a>
           )}
         </aside>
       </div>
