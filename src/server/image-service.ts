@@ -28,9 +28,9 @@ export interface ImageGenerateResponse {
     | "pollinations-official"
     | "ai-horde"
     | "gemini-enhanced";
-  enhancedPrompt?: string;
-  error?: string;
-  statusCode?: number;
+  enhancedPrompt?: string | undefined;
+  error?: string | undefined;
+  statusCode?: number | undefined;
 }
 
 export const POLLINATIONS_MODELS = [
@@ -97,12 +97,12 @@ export interface ImageEditResponse {
  */
 export async function callOfficialPollinationsApi(params: {
   prompt: string;
-  width?: number;
-  height?: number;
-  model?: string;
-  seed?: number;
-}): Promise<{ ok: boolean; imageUrl?: string; error?: string; statusCode?: number }> {
-  const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
+  width?: number | undefined;
+  height?: number | undefined;
+  model?: string | undefined;
+  seed?: number | undefined;
+}): Promise<{ ok: boolean; imageUrl?: string | undefined; error?: string | undefined; statusCode?: number | undefined }> {
+  const apiKey = process.env["POLLINATIONS_API_KEY"]?.trim();
 
   if (!apiKey) {
     return {
@@ -334,7 +334,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
   }
 
   // 4. Fallback Tier: If POLLINATIONS_API_KEY is configured, use official API first
-  if (process.env.POLLINATIONS_API_KEY?.trim()) {
+  if (process.env["POLLINATIONS_API_KEY"]?.trim()) {
     try {
       const officialFallback = await callOfficialPollinationsApi({
         prompt: enhancedPrompt,

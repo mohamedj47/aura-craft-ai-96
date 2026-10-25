@@ -805,7 +805,7 @@ async function resolveImageBytes(
 
   // 5. Decode and normalize via sharp into guaranteed standard, uncorrupted RGB PNG
   try {
-    const sharpImg = sharp(buf, { failOnError: false });
+    const sharpImg = sharp(buf, { failOnError: false } as Record<string, unknown>);
     const meta = await sharpImg.metadata();
 
     if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {

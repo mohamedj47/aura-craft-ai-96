@@ -141,7 +141,7 @@ export default {
         return new Response(
           JSON.stringify({
             success: true,
-            hasApiKey: Boolean(process.env.POLLINATIONS_API_KEY?.trim()),
+            hasApiKey: Boolean(process.env["POLLINATIONS_API_KEY"]?.trim()),
             models: POLLINATIONS_MODELS,
           }),
           {

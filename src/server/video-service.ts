@@ -5,6 +5,13 @@ import {
   getWanVideoBuffer,
   hasWanCachedVideo,
 } from "./wan-video-service";
+
+export {
+  startWanVideo,
+  getWanJob,
+  getWanVideoBuffer,
+  hasWanCachedVideo,
+};
 import { isQuotaExhaustedError, isZeroGpuUnavailableError, logVideoEvent } from "./video-quota";
 
 let aiInstance: GoogleGenAI | null = null;
@@ -25,6 +32,7 @@ function getGoogleGenAI(): GoogleGenAI | null {
 
 export interface StartVideoRequest {
   imageBase64: string;
+  imageUrl?: string | undefined;
   mimeType?: string | undefined;
   prompt: string;
   durationSeconds?: number | undefined;
