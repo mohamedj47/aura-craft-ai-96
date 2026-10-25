@@ -6,7 +6,6 @@
  */
 
 import { GoogleGenAI } from "@google/genai";
-import { getRotatedHfTokens, markHfTokenExhausted } from "./hf-token-pool";
 
 export interface ImageGenerateRequest {
   prompt: string;
@@ -14,62 +13,15 @@ export interface ImageGenerateRequest {
   height?: number;
   style?: string;
   ratio?: string;
-  provider?: "auto" | "pollinations-official" | "flux-schnell";
-  model?: string;
 }
 
 export interface ImageGenerateResponse {
   ok: boolean;
   imageUrl: string;
-  source:
-    | "flux-schnell"
-    | "flux-dev"
-    | "pollinations"
-    | "pollinations-official"
-    | "ai-horde"
-    | "gemini-enhanced";
-  enhancedPrompt?: string | undefined;
-  error?: string | undefined;
-  statusCode?: number | undefined;
+  source: "pollinations" | "ai-horde" | "gemini-enhanced";
+  enhancedPrompt?: string;
+  error?: string;
 }
-
-export const POLLINATIONS_MODELS = [
-  {
-    id: "black-forest-labs/flux.1-schnell",
-    name: "FLUX.1 Schnell (افتراضي - دقة فائقة وسرعة)",
-    badge: "Recommended",
-  },
-  {
-    id: "black-forest-labs/flux.2-klein-4b",
-    name: "FLUX.2 Klein 4B (الجيل الجديد)",
-    badge: "New",
-  },
-  {
-    id: "openai/gpt-image-1.5",
-    name: "GPT Image 1.5 (OpenAI)",
-    badge: "Creative",
-  },
-  {
-    id: "bytedance/seedream-4.0",
-    name: "ByteDance SeeDream 4.0",
-    badge: "Photorealistic",
-  },
-  {
-    id: "google/gemini-2.5-flash-image",
-    name: "Gemini 2.5 Flash Image",
-    badge: "Smart",
-  },
-  {
-    id: "x-ai/grok-imagine-image",
-    name: "Grok Imagine Image",
-    badge: "Cinematic",
-  },
-  {
-    id: "ideogram-ai/ideogram-v4-turbo",
-    name: "Ideogram v4 Turbo (تايبوغرافيا ونصوص)",
-    badge: "Typography",
-  },
-] as const;
 
 export interface ImageEditRequest {
   imageBase64?: string;
@@ -89,159 +41,6 @@ export interface ImageEditResponse {
   source: "qwen-image-edit";
   enhancedPrompt?: string;
   error?: string;
-}
-
-/**
- * Official Pollinations API Caller (https://gen.pollinations.ai)
- * Validated against official schema: https://gen.pollinations.ai/docs/open-api/generate-schema
- */
-export async function callOfficialPollinationsApi(params: {
-  prompt: string;
-  width?: number | undefined;
-  height?: number | undefined;
-  model?: string | undefined;
-  seed?: number | undefined;
-}): Promise<{ ok: boolean; imageUrl?: string | undefined; error?: string | undefined; statusCode?: number | undefined }> {
-  const apiKey = process.env["POLLINATIONS_API_KEY"]?.trim();
-
-  if (!apiKey) {
-    return {
-      ok: false,
-      error: "مفتاح POLLINATIONS_API_KEY غير موجود في متغيرات البيئة على السيرفر.",
-      statusCode: 401,
-    };
-  }
-
-  const width = params.width || 1024;
-  const height = params.height || 1024;
-  const size = `${width}x${height}`;
-  const model = params.model || "black-forest-labs/flux.1-schnell";
-  const seed = params.seed ?? Math.floor(Math.random() * 1000000);
-
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35000);
-
-    const resp = await fetch("https://gen.pollinations.ai/v1/images/generations", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        prompt: params.prompt,
-        model,
-        size,
-        seed,
-        response_format: "b64_json",
-      }),
-    }).finally(() => clearTimeout(timeoutId));
-
-    if (!resp.ok) {
-      interface PollinationsApiError {
-        error?: {
-          message?: string;
-          code?: string;
-          type?: string;
-        };
-      }
-      let errData: PollinationsApiError = {};
-      try {
-        errData = (await resp.json()) as PollinationsApiError;
-      } catch {
-        const text = await resp.text().catch(() => "");
-        errData = { error: { message: text } };
-      }
-
-      const errCode = errData?.error?.code || "";
-      const errMsg = errData?.error?.message || "";
-
-      if (resp.status === 401 || errCode === "UNAUTHORIZED") {
-        return {
-          ok: false,
-          error:
-            "مفتاح Pollinations API غير صالح أو غير معتمد (401 Unauthorized). يرجى التأكد من قيمة POLLINATIONS_API_KEY.",
-          statusCode: 401,
-        };
-      }
-
-      if (
-        resp.status === 402 ||
-        errCode === "PAYMENT_REQUIRED" ||
-        errCode === "KEY_BUDGET_EXHAUSTED" ||
-        errCode === "INSUFFICIENT_BALANCE"
-      ) {
-        return {
-          ok: false,
-          error:
-            "رصيد حساب Pollinations أو ميزانية المفتاح نفدت (402 Insufficient Balance / Budget Exhausted).",
-          statusCode: 402,
-        };
-      }
-
-      if (resp.status === 403 || errCode === "FORBIDDEN") {
-        return {
-          ok: false,
-          error: `تم رفض الوصول من Pollinations API (403 Forbidden): ${errMsg || "النموذج غير متاح لهذا المفتاح أو الصلاحيات غير كافية"}`,
-          statusCode: 403,
-        };
-      }
-
-      if (resp.status === 429) {
-        return {
-          ok: false,
-          error:
-            "تم تجاوز حدود الاستخدام المسموحة لمفتاح Pollinations (429 Rate Limit Exceeded). يرجى الانتظار قليلاً.",
-          statusCode: 429,
-        };
-      }
-
-      return {
-        ok: false,
-        error: `خطأ من مزود Pollinations الرسمي (${resp.status}): ${errMsg || "تعذر توليد الصورة"}`,
-        statusCode: resp.status,
-      };
-    }
-
-    const data = await resp.json();
-    const item = data?.data?.[0];
-    if (item?.b64_json) {
-      return {
-        ok: true,
-        imageUrl: `data:image/jpeg;base64,${item.b64_json}`,
-        statusCode: 200,
-      };
-    }
-
-    if (item?.url) {
-      return {
-        ok: true,
-        imageUrl: item.url,
-        statusCode: 200,
-      };
-    }
-
-    return {
-      ok: false,
-      error: "لم ترجع استجابة Pollinations أي بيانات صورة صالحة.",
-      statusCode: 502,
-    };
-  } catch (err: unknown) {
-    const errorObj = err instanceof Error ? err : new Error(String(err));
-    if (errorObj.name === "AbortError") {
-      return {
-        ok: false,
-        error: "انتهت مهلة انتظار خوادم Pollinations.ai (تجاوزت 35 ثانية دون استجابة).",
-        statusCode: 504,
-      };
-    }
-    return {
-      ok: false,
-      error: `فشل الاتصال بخوادم Pollinations.ai: ${errorObj.message}`,
-      statusCode: 500,
-    };
-  }
 }
 
 export async function generateImage(req: ImageGenerateRequest): Promise<ImageGenerateResponse> {
@@ -270,101 +69,15 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     enhancedPrompt = refinePromptLocally(rawPrompt, req.style);
   }
 
-  console.log(
-    `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
-  );
-
-  // 2. If the user explicitly selects the official Pollinations API provider
-  if (req.provider === "pollinations-official") {
-    console.log(
-      `[ImageService] Generating via Official Pollinations API with model: ${req.model || "black-forest-labs/flux.1-schnell"}`,
-    );
-    const officialRes = await callOfficialPollinationsApi({
-      prompt: enhancedPrompt,
-      width,
-      height,
-      model: req.model,
-    });
-
-    if (!officialRes.ok || !officialRes.imageUrl) {
-      return {
-        ok: false,
-        imageUrl: "",
-        source: "pollinations-official",
-        enhancedPrompt,
-        error: officialRes.error || "فشل التوليد عبر مزود Pollinations الرسمي.",
-        statusCode: officialRes.statusCode,
-      };
-    }
-
-    return {
-      ok: true,
-      imageUrl: officialRes.imageUrl,
-      source: "pollinations-official",
-      enhancedPrompt,
-      statusCode: 200,
-    };
-  }
-
-  // 3. Primary Fast Tier: FLUX.1-schnell diffusion model (3-4s fast check)
-  const hfTokens = getRotatedHfTokens();
-  if (hfTokens.length > 0) {
-    const token = hfTokens[0]?.token;
-    try {
-      const fluxRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token);
-      if (fluxRes.ok && fluxRes.imageUrl) {
-        console.log("[ImageService] FLUX.1-schnell generation succeeded ✓");
-        return {
-          ok: true,
-          imageUrl: fluxRes.imageUrl,
-          source: "flux-schnell",
-          enhancedPrompt,
-        };
-      }
-      if (
-        fluxRes.error?.includes("quota") ||
-        fluxRes.error?.includes("exceeded") ||
-        fluxRes.error?.includes("429")
-      ) {
-        markHfTokenExhausted(token);
-      }
-    } catch {
-      // Immediate graceful handoff to high-speed tier
-    }
-  }
-
-  // 4. Fallback Tier: If POLLINATIONS_API_KEY is configured, use official API first
-  if (process.env["POLLINATIONS_API_KEY"]?.trim()) {
-    try {
-      const officialFallback = await callOfficialPollinationsApi({
-        prompt: enhancedPrompt,
-        width,
-        height,
-      });
-      if (officialFallback.ok && officialFallback.imageUrl) {
-        console.log("[ImageService] Official Pollinations API fallback succeeded ✓");
-        return {
-          ok: true,
-          imageUrl: officialFallback.imageUrl,
-          source: "pollinations-official",
-          enhancedPrompt,
-          statusCode: 200,
-        };
-      }
-    } catch {
-      // Continue to direct clean CDN URL
-    }
-  }
-
-  // 5. High-Speed Direct Tier: Pollinations AI with clean flags and quick server-side preload
-  const seed = Math.floor(Math.random() * 10000000);
+  const seed = Math.floor(Math.random() * 1000000);
   const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     enhancedPrompt,
-  )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
+  )}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`;
 
+  // 2. Attempt quick server-side image fetch (6s max), else immediately return direct CDN URL
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
 
     const res = await fetch(pollinationsUrl, {
       signal: controller.signal,
@@ -376,271 +89,26 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
 
     if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
       const buffer = await res.arrayBuffer();
-      // Only return base64 if valid generated image (>25KB)
-      if (buffer.byteLength > 25000) {
-        const base64 = Buffer.from(buffer).toString("base64");
-        const mime = res.headers.get("content-type") || "image/jpeg";
-        return {
-          ok: true,
-          imageUrl: `data:${mime};base64,${base64}`,
-          source: "pollinations",
-          enhancedPrompt,
-        };
-      }
+      const base64 = Buffer.from(buffer).toString("base64");
+      const mime = res.headers.get("content-type") || "image/jpeg";
+      return {
+        ok: true,
+        imageUrl: `data:${mime};base64,${base64}`,
+        source: "pollinations",
+        enhancedPrompt,
+      };
     }
   } catch {
-    // Seamless progressive handoff to direct CDN URL
+    // Normal handoff to direct CDN URL for client-side progressive streaming
   }
 
+  // Seamlessly return direct CDN generation URL for browser rendering
   return {
     ok: true,
     imageUrl: pollinationsUrl,
     source: "pollinations",
     enhancedPrompt,
   };
-}
-
-/**
- * Official Black Forest Labs FLUX.1-schnell Space Caller
- */
-async function callFluxSchnellSpace(
-  prompt: string,
-  width: number = 1024,
-  height: number = 1024,
-  token?: string,
-): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
-  const spaceUrl = "https://black-forest-labs-flux-1-schnell.hf.space";
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const seed = Math.floor(Math.random() * 1000000);
-  let eventId = "";
-
-  try {
-    const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        data: [prompt, seed, true, width, height, 4],
-      }),
-    });
-
-    if (!callRes.ok) {
-      const errText = await callRes.text().catch(() => "");
-      return {
-        ok: false,
-        error: `FLUX call rejected (${callRes.status}): ${errText.slice(0, 150)}`,
-      };
-    }
-
-    const callData = await callRes.json();
-    eventId = callData.event_id;
-    if (!eventId) {
-      return { ok: false, error: "FLUX failed to assign event ID." };
-    }
-  } catch (err) {
-    return { ok: false, error: `FLUX network error: ${String(err)}` };
-  }
-
-  // Read event stream with 4s fast check
-  try {
-    const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 4000);
-
-    const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
-      signal: streamController.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-
-    if (!streamRes.ok) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: `FLUX stream rejected (${streamRes.status})` };
-    }
-
-    const reader = streamRes.body?.getReader();
-    if (!reader) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: "FLUX empty stream response" };
-    }
-
-    const decoder = new TextDecoder();
-    let done = false;
-    let buffer = "";
-    let resultImageUrl = "";
-    let providerError = "";
-
-    while (!done) {
-      const { value, done: rDone } = await reader.read();
-      done = rDone;
-      if (value) {
-        buffer += decoder.decode(value, { stream: !done });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) {
-          if (line.startsWith("data:")) {
-            try {
-              const raw = line.slice(5).trim();
-              if (raw === "null") continue;
-              const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
-                providerError =
-                  typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              }
-              if (Array.isArray(parsed) && parsed[0]) {
-                const item = parsed[0] as { url?: string; path?: string };
-                if (item.url) {
-                  resultImageUrl = item.url;
-                } else if (item.path) {
-                  resultImageUrl = `${spaceUrl}/gradio_api/file=${item.path}`;
-                }
-              }
-            } catch {
-              // Ignore partial JSON parse errors
-            }
-          }
-        }
-      }
-    }
-    clearTimeout(streamTimeout);
-
-    if (providerError) {
-      return { ok: false, error: providerError };
-    }
-
-    if (!resultImageUrl) {
-      return { ok: false, error: "FLUX completed without image URL" };
-    }
-
-    // Fetch image bytes and return clean Base64 data URL
-    const imgRes = await fetch(resultImageUrl, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (imgRes.ok) {
-      const buf = await imgRes.arrayBuffer();
-      const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
-      return {
-        ok: true,
-        imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
-      };
-    }
-
-    return {
-      ok: true,
-      imageUrl: resultImageUrl,
-    };
-  } catch (err) {
-    return { ok: false, error: `FLUX stream exception: ${String(err)}` };
-  }
-}
-
-/**
- * Official Black Forest Labs FLUX.1-dev Space Caller (Secondary Tier)
- */
-async function callFluxDevSpace(
-  prompt: string,
-  width: number = 1024,
-  height: number = 1024,
-  token?: string,
-): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
-  const spaceUrl = "https://black-forest-labs-flux-1-dev.hf.space";
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const seed = Math.floor(Math.random() * 1000000);
-  try {
-    const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        data: [prompt, seed, true, width, height, 3.5, 24],
-      }),
-    });
-
-    if (!callRes.ok) {
-      return { ok: false, error: `FLUX-dev call rejected (${callRes.status})` };
-    }
-
-    const callData = await callRes.json();
-    const eventId = callData.event_id;
-    if (!eventId) return { ok: false, error: "FLUX-dev failed to assign event ID." };
-
-    const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 35000);
-
-    const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
-      signal: streamController.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-
-    if (!streamRes.ok) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: `FLUX-dev stream error (${streamRes.status})` };
-    }
-
-    const reader = streamRes.body?.getReader();
-    if (!reader) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: "FLUX-dev stream empty" };
-    }
-
-    const decoder = new TextDecoder();
-    let done = false;
-    let buffer = "";
-    let resultImageUrl = "";
-
-    while (!done) {
-      const { value, done: rDone } = await reader.read();
-      done = rDone;
-      if (value) {
-        buffer += decoder.decode(value, { stream: !done });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-        for (const line of lines) {
-          if (line.startsWith("data:")) {
-            try {
-              const raw = line.slice(5).trim();
-              if (raw === "null") continue;
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed[0]) {
-                const item = parsed[0] as { url?: string; path?: string };
-                if (item.url) resultImageUrl = item.url;
-                else if (item.path) resultImageUrl = `${spaceUrl}/gradio_api/file=${item.path}`;
-              }
-            } catch {
-              // Ignore
-            }
-          }
-        }
-      }
-    }
-    clearTimeout(streamTimeout);
-
-    if (!resultImageUrl) return { ok: false, error: "FLUX-dev returned no image" };
-
-    const imgRes = await fetch(resultImageUrl, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (imgRes.ok) {
-      const buf = await imgRes.arrayBuffer();
-      const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
-      return {
-        ok: true,
-        imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
-      };
-    }
-
-    return { ok: true, imageUrl: resultImageUrl };
-  } catch (err) {
-    return { ok: false, error: `FLUX-dev exception: ${String(err)}` };
-  }
 }
 
 const SUPPORTED_EDIT_MIMES = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
@@ -765,6 +233,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
+    console.log("[ImageEdit] Result: ERROR");
     return {
       ok: false,
       imageUrl: "",
@@ -772,6 +241,8 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
       error: editResult.error || "Real image editing provider failed to generate image.",
     };
   }
+
+  console.log("[ImageEdit] Result: SUCCESS");
 
   return {
     ok: true,
@@ -1454,12 +925,6 @@ CRITICAL CONSTRAINTS:
 9. If the user requested "Scene", you MUST strictly maintain Scene framing.
 10. If the user requested a person sitting, they must remain sitting (do not make them standing).
 11. If the user specified precise details, they MUST be clearly reflected.
-12. COMMERCIAL PRODUCTS & BEVERAGES:
-    - If the user requests a product, drink, bottle, can, or food, treat it as world-class high-end commercial advertising photography.
-    - If any brand name is mentioned (such as "Coca-Cola", "Pepsi", "Nike", "Apple", "Rolex", etc.), explicitly describe: "featuring the exact authentic trademark script logo '[Brand]' inscribed in razor-sharp, flawless typography, zero typos, zero spelling errors".
-    - If liquid, splash, ice, or pouring is mentioned: specify "captured with high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex, crystalline airborne droplets, glistening condensation beads, effervescent bubbles".
-    - Lighting: dramatic soft rim lighting, vibrant deep studio backdrop, clean glossy reflections, commercial billboard advertisement aesthetic.
-    - Quality: 8k resolution, impeccable clarity, no watermarks, no blur, no logos in corners.
 
 Translate any Arabic into clear, accurate English while faithfully preserving the user's intent.
 
@@ -1564,121 +1029,6 @@ Output ONLY the final plain text English prompt. Do NOT include brackets, catego
 
 function refinePromptLocally(prompt: string, style?: string): string {
   const clean = prompt.trim().replace(/\s+/g, " ");
-  const lower = clean.toLowerCase();
-
-  // 1. High-fidelity Arabic Commercial & Product Translation Map
-  let translatedCore = clean;
-  let isCommercialProduct = false;
-  let hasSplashOrLiquid = false;
-
-  const isArabic = /[\u0600-\u06FF]/.test(clean);
-
-  if (isArabic) {
-    // Specific Brand & Product Recognition
-    if (/كوكاكولا|كوكا كولا|كولا/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold contoured glass bottle of Coca-Cola, inscribed with the authentic crisp white Spencerian Coca-Cola script logo clearly and accurately printed on the front label";
-    } else if (/بيبسي/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold can and bottle of Pepsi with the authentic crisp Pepsi spherical logo cleanly rendered";
-    } else if (/سفن اب|سفن-اب/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold 7Up bottle with fresh lime slices and crisp effervescent carbonation";
-    } else if (/ريد بول/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore = "an ice-cold can of Red Bull energy drink with crisp authentic logo";
-    } else if (/عطر|زجاجة عطر/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore = "a luxury crystal glass perfume bottle with an elegant golden cap and mist";
-    } else if (/قهوة|كوب قهوة|فنجان قهوة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a warm ceramic cup of artisan cappuccino with intricate latte art and scattered roasted coffee beans";
-    } else if (/عصير/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a tall chilled glass of freshly squeezed fruit juice with vibrant citrus garnishes and ice cubes";
-    } else if (/برجر/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a gourmet artisan beef burger with melted cheddar cheese, fresh lettuce, sesame seed bun";
-    } else if (/بيتزا/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a wood-fired artisan pizza with bubbling mozzarella cheese pull and fresh basil leaves";
-    } else if (/سيارة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a sleek modern luxury sports automobile in an elegant showroom with aerodynamic curves";
-    } else if (/ساعة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a luxury Swiss chronograph wristwatch with a sapphire crystal face and brushed steel strap";
-    }
-
-    // Dynamic Liquid & Splash detection in Arabic
-    if (/رذاذ|سبلاش|طرطشة|رش|تطاير|منعش|مثلج|مثلجة|ثلج/i.test(clean)) {
-      hasSplashOrLiquid = true;
-    }
-  } else {
-    // English Commercial & Brand Recognition
-    if (/coca[- ]?cola|coke/i.test(lower)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold contoured glass bottle of Coca-Cola, inscribed with the authentic crisp white Spencerian Coca-Cola script logo clearly and accurately printed on the label";
-    } else if (/pepsi/i.test(lower)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold can and bottle of Pepsi with the authentic crisp Pepsi logo cleanly rendered";
-    }
-    if (/splash|pour|liquid|droplets|ice[- ]cold|refreshing/i.test(lower)) {
-      hasSplashOrLiquid = true;
-    }
-  }
-
-  // 1.5. Artistic & Fine-Art translation for sensual, boudoir, or intimate prompts (enables creative aesthetic freedom without provider censorship)
-  const isSensualOrNude =
-    /\b(naked|nude|boobs|tits|breasts|pussy|vagina|sensual|erotic|sexy|عارية|عارية تماما|صدر|مؤخرة)\b/i.test(
-      clean,
-    );
-
-  if (isSensualOrNude) {
-    const artistic = clean
-      .replace(/\b(shave|shaved)\s+(pussy|vagina)\b/gi, "smooth bare skin")
-      .replace(/\b(pussy|vagina)\b/gi, "intimate feminine beauty")
-      .replace(
-        /\b(big\s+tits|huge\s+tits|big\s+boobs)\b/gi,
-        "voluptuous feminine curves, elegant natural silhouette",
-      )
-      .replace(/\b(tits|boobs|breasts)\b/gi, "feminine bust with elegant neckline")
-      .replace(/\b(naked|nude)\b/gi, "fine-art unclothed boudoir aesthetic with bare glowing skin")
-      .replace(/\b(sexy|hot)\b/gi, "alluring graceful aesthetic")
-      .replace(/عارية تماما|عارية/g, "بورتريه فني جمالي بلمسات راقية وجلد طبيعي مشرق");
-
-    translatedCore = `${artistic}, fine-art boudoir portrait photography, soft warm diffused morning lighting, tasteful master composition, aesthetic 35mm film grain`;
-  }
-
-  // 2. Build High-Grade Commercial Advertising Additions
-  const commercialAdditions: string[] = [];
-
-  if (isCommercialProduct) {
-    commercialAdditions.push("commercial advertising studio product photography");
-    commercialAdditions.push("glistening condensation water droplets running down cold surface");
-    commercialAdditions.push("dramatic soft rim lighting highlighting glass contours");
-    commercialAdditions.push("deep vibrant saturated studio backdrop");
-    commercialAdditions.push("clean reflective ground plane");
-  }
-
-  if (hasSplashOrLiquid || (isCommercialProduct && /مثلج|منعش|سائل|splash/i.test(clean))) {
-    commercialAdditions.push(
-      "high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex with crystal ice cubes and airborne droplets",
-    );
-    commercialAdditions.push("sparkling effervescent bubbles");
-  }
-
   const styleModifiers: Record<string, string> = {
     raw: "natural documentary 35mm photography, authentic texture, natural daylight, sharp focus, candid realism",
     cinematic:
@@ -1691,18 +1041,15 @@ function refinePromptLocally(prompt: string, style?: string): string {
 
   const extraStyle =
     styleModifiers[style || ""] ||
-    (isCommercialProduct
-      ? "commercial billboard quality, 8k resolution, razor-sharp focus, master advertising campaign, no watermarks, no blur"
-      : "professional photography, authentic natural lighting, realistic textures, sharp subject details");
+    "professional photography, authentic natural lighting, realistic textures, sharp subject details";
 
   const isPortraitRequest = /\b(portrait|headshot|face|close-up|بورتريه|صورة شخصية|وجه)\b/i.test(
     clean,
   );
   const prefix = isPortraitRequest ? "Portrait of " : "";
 
-  const finalParts = [prefix + translatedCore, ...commercialAdditions, extraStyle];
-
-  return finalParts.filter(Boolean).join(", ");
+  // [EXACT USER INTENT], [VISUAL QUALITY DETAILS], [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
+  return `${prefix}${clean}, photorealistic, highly detailed, realistic natural textures, ${extraStyle}`;
 }
 
 function refineEditPromptLocally(
