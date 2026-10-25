@@ -12,6 +12,7 @@ export interface SavedImage {
   width?: number | undefined;
   height?: number | undefined;
   local_data_url?: string | undefined;
+  image_blob?: Blob | undefined;
 }
 
 export interface SavedVideo {
@@ -29,12 +30,13 @@ export interface SavedVideo {
   local_data_url?: string | undefined;
   file_size_bytes?: number | undefined;
   source?: string | undefined;
+  video_blob?: Blob | undefined;
 }
 
 const DB_NAME = "auracraft_db";
 const STORE_NAME = "generated_images";
 const VIDEO_STORE_NAME = "generated_videos";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORAGE_BUCKET = "generated-images";
 const LOCAL_STORAGE_KEY = "auracraft_cached_images";
 const LOCAL_STORAGE_VIDEOS_KEY = "auracraft_cached_videos";
@@ -72,7 +74,7 @@ export function isNetworkOrFetchError(err: unknown): boolean {
   );
 }
 
-// Initialize IndexedDB
+// Initialize IndexedDB with multi-store resilience
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof window === "undefined" || !window.indexedDB) {
@@ -100,24 +102,63 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-// Convert image URL to Blob safely
+// Convert Data URL to real Blob
+export function dataUrlToBlob(url: string): Blob | null {
+  try {
+    if (!url || !url.startsWith("data:")) return null;
+    const parts = url.split(",");
+    const mime = parts[0]?.match(/:(.*?);/)?.[1] || "application/octet-stream";
+    const bstr = atob(parts[1] || "");
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new Blob([u8arr], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+// Convert image URL to Blob safely (supporting data:, blob:, and external URLs)
 async function fetchImageBlob(url: string): Promise<Blob | null> {
   try {
+    if (!url) return null;
     if (url.startsWith("data:")) {
-      const parts = url.split(",");
-      const mime = parts[0]?.match(/:(.*?);/)?.[1] || "image/jpeg";
-      const bstr = atob(parts[1] || "");
-      let n = bstr.length;
-      const u8arr = new Uint8Array(n);
-      while (n--) {
-        u8arr[n] = bstr.charCodeAt(n);
-      }
-      return new Blob([u8arr], { type: mime });
+      return dataUrlToBlob(url);
+    }
+    if (url.startsWith("blob:")) {
+      const response = await fetch(url);
+      if (response.ok) return await response.blob();
+      return null;
     }
 
     const response = await fetch(url, { mode: "cors" });
-    if (!response.ok) return null;
-    return await response.blob();
+    if (response.ok) return await response.blob();
+    const fallbackRes = await fetch(url);
+    if (fallbackRes.ok) return await fallbackRes.blob();
+    return null;
+  } catch {
+    try {
+      const fallbackRes = await fetch(url);
+      if (fallbackRes.ok) return await fallbackRes.blob();
+    } catch {
+      // Ignore
+    }
+    return null;
+  }
+}
+
+// Convert video URL to Blob safely
+async function fetchVideoBlob(url: string): Promise<Blob | null> {
+  try {
+    if (!url) return null;
+    if (url.startsWith("data:")) {
+      return dataUrlToBlob(url);
+    }
+    const response = await fetch(url);
+    if (response.ok) return await response.blob();
+    return null;
   } catch {
     return null;
   }
@@ -133,7 +174,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-// Fallback to localStorage for quick sync
+// Fallback to localStorage for quick sync without exceeding quota
 function saveToLocalStorage(record: SavedImage) {
   try {
     const existingRaw = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -141,8 +182,12 @@ function saveToLocalStorage(record: SavedImage) {
     // Keep max 50 lightweight entries in localStorage
     const filtered = list.filter((item) => item.id !== record.id);
     const itemToStore = { ...record };
-    // Omit heavy data URL in localStorage to avoid quota limits
+    // Omit heavy data URL and Blob in localStorage to prevent quota exhaustion
     delete itemToStore.local_data_url;
+    delete itemToStore.image_blob;
+    if (itemToStore.image_url.startsWith("data:") || itemToStore.image_url.startsWith("blob:")) {
+      itemToStore.image_url = "";
+    }
     filtered.unshift(itemToStore);
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(filtered.slice(0, 50)));
   } catch (e) {
@@ -291,18 +336,21 @@ export async function saveGeneratedImage(params: {
       width: params.width,
       height: params.height,
       local_data_url: localDataUrl,
+      image_blob: imageBlob || undefined,
     };
 
-    // 1. Save to IndexedDB (stores full image data for offline durability)
+    // 1. Save to IndexedDB (stores full image data and binary Blob for offline durability)
     try {
       const db = await openDatabase();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.put(record);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
+      if (db.objectStoreNames.contains(STORE_NAME)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          const store = tx.objectStore(STORE_NAME);
+          const req = store.put(record);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+      }
     } catch (idbErr) {
       console.warn("IndexedDB save error, using localStorage fallback:", idbErr);
     }
@@ -331,8 +379,11 @@ export async function saveGeneratedImage(params: {
   }
 }
 
-// Alias for backwards compatibility with existing imports
+// Canonical and backwards-compatible aliases for image saving
 export const autoSaveGeneratedImage = saveGeneratedImage;
+export const saveImage = saveGeneratedImage;
+export const addToGallery = saveGeneratedImage;
+export const addGalleryItem = saveGeneratedImage;
 
 /**
  * Retrieve all saved images from IndexedDB, localStorage, and Supabase.
@@ -346,19 +397,48 @@ export async function getGalleryImages(): Promise<SavedImage[]> {
     imagesMap.set(item.id, item);
   }
 
-  // 2. Load from IndexedDB (has full Data URLs)
+  // 2. Load from IndexedDB (has full Data URLs and Blobs)
   try {
     const db = await openDatabase();
-    const idbList = await new Promise<SavedImage[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => resolve((req.result as SavedImage[]) || []);
-      req.onerror = () => reject(req.error);
-    });
+    if (db.objectStoreNames.contains(STORE_NAME)) {
+      const idbList = await new Promise<SavedImage[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.getAll();
+        req.onsuccess = () => resolve((req.result as SavedImage[]) || []);
+        req.onerror = () => reject(req.error);
+      });
 
-    for (const item of idbList) {
-      imagesMap.set(item.id, item);
+      for (const item of idbList) {
+        let resolvedBlob: Blob | null = null;
+        if (item.image_blob instanceof Blob) {
+          resolvedBlob = item.image_blob;
+        } else if (
+          item.image_blob &&
+          (item.image_blob as unknown as { buffer?: unknown }).buffer instanceof ArrayBuffer
+        ) {
+          resolvedBlob = new Blob(
+            [(item.image_blob as unknown as { buffer: ArrayBuffer }).buffer],
+            { type: "image/jpeg" },
+          );
+        } else if ((item.image_blob as unknown) instanceof ArrayBuffer) {
+          resolvedBlob = new Blob([item.image_blob as unknown as ArrayBuffer], { type: "image/jpeg" });
+        }
+
+        if (resolvedBlob && typeof window !== "undefined" && window.URL) {
+          item.image_blob = resolvedBlob;
+          const freshUrl = URL.createObjectURL(resolvedBlob);
+          if (!item.local_data_url) {
+            item.local_data_url = freshUrl;
+          }
+          if (!item.image_url || item.image_url.startsWith("blob:") || item.image_url === "") {
+            item.image_url = freshUrl;
+          }
+        } else if (!item.image_url && item.local_data_url) {
+          item.image_url = item.local_data_url;
+        }
+        imagesMap.set(item.id, item);
+      }
     }
   } catch (idbErr) {
     console.warn("IndexedDB read error:", idbErr);
@@ -507,6 +587,19 @@ export async function downloadGeneratedImage(
     }
   }
 
+  // Direct Blob download if present (fastest, lossless)
+  if (image.image_blob instanceof Blob && typeof window !== "undefined" && window.URL) {
+    const href = URL.createObjectURL(image.image_blob);
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
+    return;
+  }
+
   try {
     const res = await fetch(src, { mode: "cors" });
     const blob = await res.blob();
@@ -534,8 +627,13 @@ function saveVideoToLocalStorage(record: SavedVideo) {
     const list: SavedVideo[] = existingRaw ? JSON.parse(existingRaw) : [];
     const filtered = list.filter((item) => item.id !== record.id);
     const itemToStore = { ...record };
-    // Omit heavy data URL from localStorage to protect quota
+    // Omit heavy data URL and Blob from localStorage to protect quota
     delete itemToStore.local_data_url;
+    delete itemToStore.video_blob;
+    // Omit dead ephemeral blob: and heavy data: URLs from localStorage
+    if (itemToStore.video_url.startsWith("blob:") || itemToStore.video_url.startsWith("data:")) {
+      itemToStore.video_url = "";
+    }
     filtered.unshift(itemToStore);
     localStorage.setItem(LOCAL_STORAGE_VIDEOS_KEY, JSON.stringify(filtered.slice(0, 30)));
   } catch (e) {
@@ -573,10 +671,29 @@ export async function autoSaveGeneratedVideo(params: {
   const id = params.id || `vid_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   const created_at = new Date().toISOString();
 
-  let localDataUrl: string | undefined;
-  if (params.video_blob) {
+  // Acquire the actual binary Blob if available or fetch from URL
+  let videoBlob = params.video_blob;
+  if (!videoBlob && params.video_url) {
     try {
-      localDataUrl = await blobToDataUrl(params.video_blob);
+      videoBlob = (await fetchVideoBlob(params.video_url)) || undefined;
+    } catch {
+      // Ignore
+    }
+  }
+
+  // Create or refresh working URL for current session
+  let activeUrl = params.video_url;
+  if (videoBlob && typeof window !== "undefined" && window.URL) {
+    if (!activeUrl || activeUrl.startsWith("blob:")) {
+      activeUrl = URL.createObjectURL(videoBlob);
+    }
+  }
+
+  let localDataUrl: string | undefined;
+  // If blob is small (< 5MB), generate data URL as secondary fallback
+  if (videoBlob && videoBlob.size < 5 * 1024 * 1024) {
+    try {
+      localDataUrl = await blobToDataUrl(videoBlob);
     } catch {
       // Ignore
     }
@@ -584,7 +701,7 @@ export async function autoSaveGeneratedVideo(params: {
 
   const record: SavedVideo = {
     id,
-    video_url: params.video_url,
+    video_url: activeUrl,
     source_image_url: params.source_image_url,
     prompt: params.prompt,
     created_at,
@@ -595,20 +712,23 @@ export async function autoSaveGeneratedVideo(params: {
     style: params.style,
     aspect_ratio: params.aspect_ratio,
     local_data_url: localDataUrl,
-    file_size_bytes: params.file_size_bytes || params.video_blob?.size,
+    file_size_bytes: params.file_size_bytes || videoBlob?.size,
     source: "image-to-video",
+    video_blob: videoBlob,
   };
 
-  // 1. Save to IndexedDB
+  // 1. Save to IndexedDB (stores real video binary Blob for durable playback)
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(VIDEO_STORE_NAME, "readwrite");
-      const store = tx.objectStore(VIDEO_STORE_NAME);
-      const req = store.put(record);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    if (db.objectStoreNames.contains(VIDEO_STORE_NAME)) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(VIDEO_STORE_NAME, "readwrite");
+        const store = tx.objectStore(VIDEO_STORE_NAME);
+        const req = store.put(record);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
   } catch (idbErr) {
     console.warn("IndexedDB video save error:", idbErr);
   }
@@ -628,31 +748,67 @@ export async function autoSaveGeneratedVideo(params: {
   return record;
 }
 
+// Canonical and backwards-compatible aliases for manual or automated gallery video saving
+export const saveGeneratedVideo = autoSaveGeneratedVideo;
+export const saveVideoToGallery = autoSaveGeneratedVideo;
+export const addVideoToGallery = autoSaveGeneratedVideo;
+
 /**
- * Retrieve all saved videos from IndexedDB and localStorage
+ * Retrieve all saved videos from IndexedDB and localStorage,
+ * regenerating fresh playable Object URLs for stored video Blobs.
  */
 export async function getGalleryVideos(): Promise<SavedVideo[]> {
   const videosMap = new Map<string, SavedVideo>();
 
-  // 1. From localStorage
+  // 1. From localStorage first for instant metadata
   const localList = getVideosFromLocalStorage();
   for (const item of localList) {
     videosMap.set(item.id, item);
   }
 
-  // 2. From IndexedDB
+  // 2. From IndexedDB (restoring fresh playable Object URLs from real Blobs)
   try {
     const db = await openDatabase();
-    const idbList = await new Promise<SavedVideo[]>((resolve, reject) => {
-      const tx = db.transaction(VIDEO_STORE_NAME, "readonly");
-      const store = tx.objectStore(VIDEO_STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => resolve((req.result as SavedVideo[]) || []);
-      req.onerror = () => reject(req.error);
-    });
+    if (db.objectStoreNames.contains(VIDEO_STORE_NAME)) {
+      const idbList = await new Promise<SavedVideo[]>((resolve, reject) => {
+        const tx = db.transaction(VIDEO_STORE_NAME, "readonly");
+        const store = tx.objectStore(VIDEO_STORE_NAME);
+        const req = store.getAll();
+        req.onsuccess = () => resolve((req.result as SavedVideo[]) || []);
+        req.onerror = () => reject(req.error);
+      });
 
-    for (const item of idbList) {
-      videosMap.set(item.id, item);
+      for (const item of idbList) {
+        let resolvedBlob: Blob | null = null;
+        if (item.video_blob instanceof Blob) {
+          resolvedBlob = item.video_blob;
+        } else if (
+          item.video_blob &&
+          (item.video_blob as unknown as { buffer?: unknown }).buffer instanceof ArrayBuffer
+        ) {
+          resolvedBlob = new Blob(
+            [(item.video_blob as unknown as { buffer: ArrayBuffer }).buffer],
+            { type: "video/mp4" },
+          );
+        } else if ((item.video_blob as unknown) instanceof ArrayBuffer) {
+          resolvedBlob = new Blob([item.video_blob as unknown as ArrayBuffer], { type: "video/mp4" });
+        }
+
+        if (resolvedBlob && typeof window !== "undefined" && window.URL) {
+          item.video_blob = resolvedBlob;
+          const freshSessionUrl = URL.createObjectURL(resolvedBlob);
+          item.video_url = freshSessionUrl;
+        } else if (item.local_data_url) {
+          const restoredBlob = dataUrlToBlob(item.local_data_url);
+          if (restoredBlob && typeof window !== "undefined" && window.URL) {
+            item.video_url = URL.createObjectURL(restoredBlob);
+            item.video_blob = restoredBlob;
+          } else {
+            item.video_url = item.local_data_url;
+          }
+        }
+        videosMap.set(item.id, item);
+      }
     }
   } catch (idbErr) {
     console.warn("IndexedDB video read error:", idbErr);
@@ -682,13 +838,15 @@ export async function deleteGalleryVideo(id: string): Promise<void> {
   // 2. From IndexedDB
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(VIDEO_STORE_NAME, "readwrite");
-      const store = tx.objectStore(VIDEO_STORE_NAME);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    if (db.objectStoreNames.contains(VIDEO_STORE_NAME)) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(VIDEO_STORE_NAME, "readwrite");
+        const store = tx.objectStore(VIDEO_STORE_NAME);
+        const req = store.delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    }
   } catch {
     // Ignore
   }
@@ -705,20 +863,35 @@ export async function downloadGeneratedVideo(
   video: SavedVideo,
   customName?: string,
 ): Promise<void> {
-  const src = video.local_data_url || video.video_url;
-
   let fileName = customName;
   if (!fileName) {
     try {
       const datePart = new Date(video.created_at).toISOString().split("T")[0];
       const suffix = video.id.replace(/[^a-zA-Z0-9]/g, "").slice(-4) || "001";
-      const isMp4 = src.includes("mp4") || !src.includes("webm");
+      const isMp4 =
+        !video.video_url || video.video_url.includes("mp4") || !video.video_url.includes("webm");
       const ext = isMp4 ? "mp4" : "webm";
       fileName = `cinematic-video-${datePart}-${suffix}.${ext}`;
     } catch {
       fileName = `cinematic-video-${Date.now()}.mp4`;
     }
   }
+
+  // 1. Direct blob download if available (instant, lossless, no network fetch)
+  if (video.video_blob instanceof Blob && typeof window !== "undefined" && window.URL) {
+    const href = URL.createObjectURL(video.video_blob);
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
+    return;
+  }
+
+  const src = video.local_data_url || video.video_url;
+  if (!src) return;
 
   try {
     const res = await fetch(src);
@@ -730,7 +903,7 @@ export async function downloadGeneratedVideo(
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(href), 1000);
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
   } catch (err) {
     console.warn("Direct blob download failed, falling back to window.open", err);
     window.open(src, "_blank", "noopener,noreferrer");

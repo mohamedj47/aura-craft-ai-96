@@ -5,6 +5,13 @@ import {
   getWanVideoBuffer,
   hasWanCachedVideo,
 } from "./wan-video-service";
+
+export {
+  startWanVideo,
+  getWanJob,
+  getWanVideoBuffer,
+  hasWanCachedVideo,
+};
 import { isQuotaExhaustedError, isZeroGpuUnavailableError, logVideoEvent } from "./video-quota";
 
 let aiInstance: GoogleGenAI | null = null;
@@ -25,6 +32,7 @@ function getGoogleGenAI(): GoogleGenAI | null {
 
 export interface StartVideoRequest {
   imageBase64: string;
+  imageUrl?: string | undefined;
   mimeType?: string | undefined;
   prompt: string;
   durationSeconds?: number | undefined;
@@ -165,9 +173,18 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
 }
 
 export async function startVideoGeneration(req: StartVideoRequest) {
-  // Clean base64 string
-  let cleanBase64 = req.imageBase64;
-  if (cleanBase64.includes("base64,")) {
+  let cleanBase64 = req.imageBase64?.trim() || "";
+  let resolvedImageUrl = req.imageUrl?.trim();
+
+  // If imageBase64 is actually an HTTP URL or local path, route to imageUrl instead
+  if (
+    cleanBase64.startsWith("http://") ||
+    cleanBase64.startsWith("https://") ||
+    cleanBase64.startsWith("/")
+  ) {
+    if (!resolvedImageUrl) resolvedImageUrl = cleanBase64;
+    cleanBase64 = "";
+  } else if (cleanBase64.includes("base64,")) {
     cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
   }
 
@@ -183,7 +200,8 @@ export async function startVideoGeneration(req: StartVideoRequest) {
   );
 
   const videoParams = {
-    imageBase64: cleanBase64,
+    imageBase64: cleanBase64 || undefined,
+    imageUrl: resolvedImageUrl || undefined,
     mimeType: mime,
     prompt: req.prompt,
     userPrompt: userPromptText,

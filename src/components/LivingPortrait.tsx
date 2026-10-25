@@ -10,6 +10,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
+import { saveGeneratedVideo } from "@/lib/gallery-store";
+import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
 
 type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
@@ -26,6 +28,7 @@ export default function LivingPortrait() {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [userPrompt, setUserPrompt] = useState("");
+  const [speechText, setSpeechText] = useState("");
   const [duration, setDuration] = useState<number>(5);
   const [cameraMotion, setCameraMotion] = useState<CameraMotion>("none");
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
@@ -34,6 +37,9 @@ export default function LivingPortrait() {
 
   const [generating, setGenerating] = useState(false);
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(null);
+  const [generatedVideoBlob, setGeneratedVideoBlob] = useState<Blob | null>(null);
+  const [savingToGallery, setSavingToGallery] = useState(false);
+  const [isSavedToGallery, setIsSavedToGallery] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
   const [fallbackOffer, setFallbackOffer] = useState<{
@@ -51,6 +57,9 @@ export default function LivingPortrait() {
     setIsQuotaExhausted(false);
     setFallbackOffer(null);
     setGeneratedVideoUrl(null);
+    setGeneratedVideoBlob(null);
+    setIsSavedToGallery(false);
+    setSavingToGallery(false);
 
     const reader = new FileReader();
     reader.onload = () => {
@@ -188,14 +197,25 @@ export default function LivingPortrait() {
     setStatusMessage(null);
     setIsQuotaExhausted(false);
     setFallbackOffer(null);
+    setIsSavedToGallery(false);
+    setSavingToGallery(false);
+    setGeneratedVideoBlob(null);
 
     try {
       const targetImage = imageBase64 || imageSrc || "";
-      let cleanBase64 = targetImage;
+      let cleanBase64 = "";
       let mimeType = "image/jpeg";
 
-      if (targetImage.startsWith("blob:") || targetImage.startsWith("http")) {
+      if (
+        targetImage.startsWith("blob:") ||
+        targetImage.startsWith("http://") ||
+        targetImage.startsWith("https://") ||
+        targetImage.startsWith("/")
+      ) {
         const blobRes = await fetch(targetImage);
+        if (!blobRes.ok) {
+          throw new Error(`تعذر جلب ملف الصورة (${blobRes.status})`);
+        }
         const blob = await blobRes.blob();
         mimeType = blob.type || "image/jpeg";
         cleanBase64 = await new Promise<string>((resolve, reject) => {
@@ -214,11 +234,83 @@ export default function LivingPortrait() {
         const m = header?.match(/data:(.*?);/);
         if (m && m[1]) mimeType = m[1];
         cleanBase64 = parts[1] || "";
+      } else {
+        cleanBase64 = targetImage;
       }
 
       const prompt =
         userPrompt?.trim() ||
         "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
+
+      // If speechText is provided, route via talking-portrait audio-capable gateway (per AGENTS.md)
+      if (speechText.trim()) {
+        setStatusMessage("جاري إنشاء فيديو متحدث مع نطق متزامن...");
+        const backupStart = await startBackupVideo({
+          data: {
+            image: imageSrc || imageBase64 || "",
+            prompt,
+            duration: activeDuration,
+            aspectRatio,
+            speechText: speechText.trim(),
+          },
+        });
+
+        if (!backupStart.ok || !backupStart.id) {
+          setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
+          setGenerating(false);
+          return;
+        }
+
+        let attempts = 0;
+        const maxAttempts = 60;
+        while (attempts < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 3000));
+          attempts++;
+          const st = await checkBackupVideo({ data: { id: backupStart.id } });
+          if (st.status === "completed" && st.videoUrl) {
+            let videoBlob: Blob | undefined;
+            let finalVideoUrl = st.videoUrl;
+            try {
+              const dlRes = await fetch(st.videoUrl);
+              if (dlRes.ok) {
+                videoBlob = await dlRes.blob();
+                finalVideoUrl = URL.createObjectURL(videoBlob);
+              }
+            } catch {
+              // Ignore
+            }
+            if (videoBlob) setGeneratedVideoBlob(videoBlob);
+            setGeneratedVideoUrl(finalVideoUrl);
+            setStatusMessage("تم توليد الفيديو المتحدث بنجاح!");
+            try {
+              await saveGeneratedVideo({
+                video_url: finalVideoUrl,
+                source_image_url: imageSrc || imageBase64 || "",
+                prompt: `${speechText.trim()} — ${userPrompt || "Talking Portrait"}`,
+                duration: `${activeDuration}s`,
+                camera_motion: cameraMotion,
+                motion_level: motionLevel,
+                style,
+                aspect_ratio: aspectRatio,
+                video_blob: videoBlob,
+              });
+              setIsSavedToGallery(true);
+            } catch (autoSaveErr) {
+              console.warn("[LivingPortrait] Auto-save note:", autoSaveErr);
+            }
+            setGenerating(false);
+            return;
+          }
+          if (st.status === "failed") {
+            setStatusMessage(st.error || "تعذر إكمال توليد الفيديو المتحدث.");
+            setGenerating(false);
+            return;
+          }
+        }
+        setStatusMessage("انتهت مهلة انتظار المعالجة. يرجى المحاولة مرة أخرى.");
+        setGenerating(false);
+        return;
+      }
 
       // 1. Start job asynchronously via /api/video/start
       const startRes = await fetch("/api/video/start", {
@@ -226,6 +318,8 @@ export default function LivingPortrait() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           imageBase64: cleanBase64,
+          imageUrl:
+            targetImage.startsWith("/") || targetImage.startsWith("http") ? targetImage : undefined,
           mimeType,
           prompt,
           userPrompt: userPrompt?.trim(),
@@ -310,9 +404,28 @@ export default function LivingPortrait() {
           if (dlRes.ok) {
             const videoBlob = await dlRes.blob();
             const finalVideoUrl = URL.createObjectURL(videoBlob);
+            setGeneratedVideoBlob(videoBlob);
             setGeneratedVideoUrl(finalVideoUrl);
             setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
             videoSuccess = true;
+
+            // Auto-save generated video to Gallery store so it is permanently preserved
+            try {
+              await saveGeneratedVideo({
+                video_url: finalVideoUrl,
+                source_image_url: imageSrc || imageBase64 || "",
+                prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
+                duration: `${duration}s`,
+                camera_motion: cameraMotion,
+                motion_level: motionLevel,
+                style,
+                aspect_ratio: aspectRatio,
+                video_blob: videoBlob,
+              });
+              setIsSavedToGallery(true);
+            } catch (autoSaveErr) {
+              console.warn("[LivingPortrait] Auto-save video to gallery note:", autoSaveErr);
+            }
           } else {
             setStatusMessage("تعذر تحميل ملف الفيديو الناتج");
           }
@@ -343,6 +456,34 @@ export default function LivingPortrait() {
       }
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleSaveToGallery = async () => {
+    if (!generatedVideoUrl || savingToGallery) {
+      return;
+    }
+
+    setSavingToGallery(true);
+    try {
+      await saveGeneratedVideo({
+        video_url: generatedVideoUrl,
+        source_image_url: imageSrc || imageBase64 || "",
+        prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
+        duration: `${duration}s`,
+        camera_motion: cameraMotion,
+        motion_level: motionLevel,
+        style,
+        aspect_ratio: aspectRatio,
+        video_blob: generatedVideoBlob || undefined,
+      });
+      setIsSavedToGallery(true);
+      setStatusMessage("تم حفظ الفيديو في المعرض بنجاح ✓");
+    } catch (error) {
+      console.error("[LivingPortrait] Failed to save video to Gallery:", error);
+      setStatusMessage("تعذر حفظ الفيديو في المعرض. حاول مرة أخرى.");
+    } finally {
+      setSavingToGallery(false);
     }
   };
 
@@ -439,6 +580,28 @@ export default function LivingPortrait() {
               placeholder="e.g. The woman raises her hand and waves at the camera while camera remains completely static..."
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
             />
+          </div>
+
+          {/* Speech Text (Optional) */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span>نص الكلام (اختياري)</span>
+                <span className="text-indigo-400">🔊</span>
+              </span>
+            </label>
+            <textarea
+              rows={3}
+              value={speechText}
+              onChange={(e) => setSpeechText(e.target.value.slice(0, 220))}
+              placeholder=".مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+              dir="rtl"
+            />
+            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+              <span>اتركه فارغاً للحركة والصوت المحيطي فقط</span>
+              <span className="font-mono">{speechText.length}/220</span>
+            </div>
           </div>
 
           {/* Duration */}
@@ -648,18 +811,50 @@ export default function LivingPortrait() {
             )}
           </motion.button>
 
-          {/* Download button if video is ready */}
+          {/* Action buttons if video is ready */}
           {generatedVideoUrl && (
-            <a
-              href={generatedVideoUrl}
-              download={`auracraft-wan2.2-${Date.now()}.mp4`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition"
-            >
-              <Download className="h-4 w-4" />
-              <span>Download MP4</span>
-            </a>
+            <div className="space-y-2">
+              <a
+                href={generatedVideoUrl}
+                download={`auracraft-wan2.2-${Date.now()}.mp4`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 transition shadow-sm"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download MP4</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleSaveToGallery}
+                disabled={savingToGallery || isSavedToGallery}
+                className={`flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-bold transition shadow-sm ${
+                  isSavedToGallery
+                    ? "bg-slate-800 text-emerald-400 border border-emerald-500/30 cursor-default"
+                    : savingToGallery
+                      ? "bg-slate-800 text-slate-400 border border-slate-700 cursor-wait"
+                      : "bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+                }`}
+              >
+                {savingToGallery ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : isSavedToGallery ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                    <span>Saved to Gallery ✓</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Save to Gallery</span>
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </aside>
       </div>

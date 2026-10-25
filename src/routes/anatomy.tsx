@@ -254,11 +254,11 @@ function AnatomyStudio() {
                 }
               }}
             >
-              {hasValidImage ? (
+              {hasValidImage && imagePreview ? (
                 <img
-                  src={imagePreview}
+                  src={imagePreview || undefined}
                   alt="Anatomy reference"
-                  className="w-full h-full object-contain select-none"
+                  className="w-full h-full object-cover sm:object-contain select-none"
                   onLoad={() => {
                     if (imageLoadError) setImageLoadError(null);
                   }}

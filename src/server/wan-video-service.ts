@@ -13,6 +13,7 @@
 
 import fs from "fs";
 import path from "path";
+import sharp from "sharp";
 import {
   isQuotaExhaustedError,
   isZeroGpuUnavailableError,
@@ -627,42 +628,230 @@ export async function diagnoseZeroGpuQuota(
 }
 
 /* =========================================================
- * VIDEO GENERATION
+ * VIDEO GENERATION: IMAGE VALIDATION & NORMALIZATION
  * ========================================================= */
+
+interface BinaryImageSignature {
+  format: "png" | "jpeg" | "webp" | "gif" | "bmp" | "non_image_text" | "unknown";
+  mime: string;
+}
+
+function detectBinarySignature(buf: Buffer): BinaryImageSignature {
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { format: "png", mime: "image/png" };
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { format: "jpeg", mime: "image/jpeg" };
+  }
+  if (
+    buf.length >= 12 &&
+    buf.toString("ascii", 0, 4) === "RIFF" &&
+    buf.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return { format: "webp", mime: "image/webp" };
+  }
+  if (
+    buf.length >= 6 &&
+    (buf.toString("ascii", 0, 6) === "GIF87a" || buf.toString("ascii", 0, 6) === "GIF89a")
+  ) {
+    return { format: "gif", mime: "image/gif" };
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return { format: "bmp", mime: "image/bmp" };
+  }
+
+  // Safe heuristic for non-image textual payloads (HTML, JSON, scripts)
+  const headerPreview = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
+  if (
+    headerPreview.startsWith("<!doctype") ||
+    headerPreview.startsWith("<html") ||
+    headerPreview.startsWith("<?xml") ||
+    headerPreview.startsWith("<svg") ||
+    headerPreview.startsWith("{") ||
+    headerPreview.startsWith("[")
+  ) {
+    return { format: "non_image_text", mime: "text/plain" };
+  }
+
+  return { format: "unknown", mime: "application/octet-stream" };
+}
 
 async function resolveImageBytes(
   params: WanVideoParams,
-): Promise<{ buffer: Buffer; mime: string }> {
-  if (params.imageBase64) {
-    let cleanBase64 = params.imageBase64;
-    if (cleanBase64.includes("base64,")) {
-      cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
-    }
-    const mime = params.mimeType || "image/jpeg";
-    return { buffer: Buffer.from(cleanBase64, "base64"), mime };
+): Promise<{ buffer: Buffer; mime: string; ext: string }> {
+  let buf: Buffer | null = null;
+  const rawBase64 = (params.imageBase64 || "").trim();
+  const rawUrl = (params.imageUrl || "").trim();
+
+  // 1. Detect if imageBase64 is actually an HTTP URL or local filesystem path
+  let effectiveUrl = rawUrl;
+  let effectiveBase64 = rawBase64;
+
+  if (
+    effectiveBase64.startsWith("http://") ||
+    effectiveBase64.startsWith("https://") ||
+    effectiveBase64.startsWith("/")
+  ) {
+    if (!effectiveUrl) effectiveUrl = effectiveBase64;
+    effectiveBase64 = "";
   }
 
-  if (params.imageUrl) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-    const resp = await fetch(params.imageUrl, { signal: controller.signal }).finally(() =>
-      clearTimeout(timeout),
+  // 2. Extract binary buffer based on source
+  if (effectiveUrl) {
+    if (effectiveUrl.startsWith("data:")) {
+      const parts = effectiveUrl.split("base64,");
+      const b64 = (parts[1] || "").replace(/ /g, "+");
+      buf = Buffer.from(b64, "base64");
+    } else if (effectiveUrl.startsWith("/")) {
+      // Local workspace file path (support public/assets, assets, public, and absolute paths)
+      const cleanPath = effectiveUrl.startsWith("/") ? effectiveUrl.slice(1) : effectiveUrl;
+      const candidatePaths = [
+        path.join(process.cwd(), "public", cleanPath),
+        path.join(process.cwd(), cleanPath),
+        path.join(process.cwd(), "public", effectiveUrl),
+        path.join(process.cwd(), effectiveUrl),
+        effectiveUrl,
+      ];
+
+      for (const p of candidatePaths) {
+        if (fs.existsSync(p)) {
+          try {
+            buf = fs.readFileSync(p);
+            if (buf.length > 0) break;
+          } catch {
+            // continue
+          }
+        }
+      }
+
+      if (!buf || buf.length === 0) {
+        throw new Error(`ملف الصورة المرجعية غير موجود على الخادم: ${effectiveUrl}`);
+      }
+    } else {
+      // Remote HTTP / HTTPS URL
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      const resp = await fetch(effectiveUrl, {
+        headers: { "User-Agent": "AuraCraft-Studio/1.0" },
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+
+      if (!resp.ok) {
+        throw new Error(`تعذر تنزيل الصورة المرجعية من الرابط (رمز الخطأ: ${resp.status})`);
+      }
+      const cType = resp.headers.get("content-type") || "";
+      if (cType.includes("text/html") || cType.includes("application/json")) {
+        throw new Error("رابط الصورة المرجعية أعاد صفحة ويب أو نص (HTML/JSON) وليس ملف صورة صالح.");
+      }
+      const arrayBuf = await resp.arrayBuffer();
+      buf = Buffer.from(arrayBuf);
+    }
+  } else if (effectiveBase64) {
+    let clean = effectiveBase64;
+    // Strip Data URL scheme if present (e.g., data:image/png;base64,...)
+    if (clean.includes("base64,")) {
+      clean = clean.split("base64,")[1] || clean;
+    }
+
+    // Clean URI encoding artifacts
+    if (clean.includes("%")) {
+      try {
+        clean = decodeURIComponent(clean);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Clean any whitespace, carriage returns, or transport newlines
+    clean = clean.replace(/[\r\n\t\s]/g, "");
+
+    // Repair accidental conversion of '+' into space
+    if (clean.includes(" ")) {
+      clean = clean.replace(/ /g, "+");
+    }
+
+    buf = Buffer.from(clean, "base64");
+  } else {
+    throw new Error("لم يتم تمرير بيانات الصورة. يجب توفير إما imageBase64 أو imageUrl.");
+  }
+
+  // 3. Minimum buffer length check
+  if (!buf || buf.length < 50) {
+    throw new Error("ملف الصورة المرجعية غير صالح أو فارغ ولا يمكن معالجته.");
+  }
+
+  // 4. Magic Bytes signature validation
+  const sig = detectBinarySignature(buf);
+  if (sig.format === "non_image_text") {
+    throw new Error(
+      "الملف المقدم يحتوي على نصوص أو صفحة ويب (HTML/JSON) ولا يمثل ملف صورة ثنائي صالح.",
     );
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch input image from imageUrl (${resp.status})`);
-    }
-    const arrayBuf = await resp.arrayBuffer();
-    const mime = resp.headers.get("content-type") || "image/jpeg";
-    return { buffer: Buffer.from(arrayBuf), mime };
   }
 
-  throw new Error("No image data provided. Either imageBase64 or imageUrl is required.");
+  // Safe non-sensitive diagnostic logging
+  console.log(
+    `[WanVideoService] IMAGE_PREFLIGHT: detectedFormat=${sig.format}, inputBytes=${buf.length}`,
+  );
+
+  // 5. Decode and normalize via sharp into guaranteed standard, uncorrupted RGB PNG
+  try {
+    const sharpImg = sharp(buf, { failOnError: false } as Record<string, unknown>);
+    const meta = await sharpImg.metadata();
+
+    if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {
+      throw new Error("أبعاد ملف الصورة غير صالحة للعرض والمعالجة.");
+    }
+
+    // Convert to standard 3-channel RGB PNG without alpha channel
+    const normalizedBuffer = await sharpImg
+      .rotate() // Auto-orient according to EXIF
+      .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+
+    // Verify resulting PNG magic bytes
+    if (
+      normalizedBuffer.length < 100 ||
+      normalizedBuffer[0] !== 0x89 ||
+      normalizedBuffer[1] !== 0x50 ||
+      normalizedBuffer[2] !== 0x4e ||
+      normalizedBuffer[3] !== 0x47
+    ) {
+      throw new Error("فشلت عملية إنشاء ملف PNG المعياري للصورة المرجعية.");
+    }
+
+    console.log(
+      `[WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=${normalizedBuffer.length}, dimensions=${meta.width}x${meta.height}`,
+    );
+
+    return {
+      buffer: normalizedBuffer,
+      mime: "image/png",
+      ext: "png",
+    };
+  } catch (sharpErr) {
+    const detail = (sharpErr as Error)?.message || String(sharpErr);
+    console.error("[WanVideoService] Sharp image validation error:", detail);
+    throw new Error(
+      `تعذر التعرف على ملف الصورة في نموذج Wan 2.2: الملف غير صالح أو تالف (${detail}). يرجى التأكد من رفع صورة صالحة (PNG أو JPG أو WebP).`,
+    );
+  }
 }
 
 export async function startWanVideo(params: WanVideoParams): Promise<WanVideoStartResult> {
   const attemptCount = ((params._attemptCount as number) || 0) + 1;
   try {
-    const { buffer: imageBuffer, mime } = await resolveImageBytes(params);
+    const { buffer: imageBuffer, mime, ext } = await resolveImageBytes(params);
 
     const requiredSeconds = calculateRequiredGpuSeconds(params);
     const tokenEntry = getNextToken(params.hfToken, requiredSeconds);
@@ -761,7 +950,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
 
     // 1. Upload reference image to Gradio file staging endpoint
     const form = new FormData();
-    const ext = mime.includes("png") ? "png" : "jpg";
     form.append(
       "files",
       new Blob([new Uint8Array(imageBuffer)], { type: mime }),

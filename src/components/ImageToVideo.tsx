@@ -72,13 +72,16 @@ export default function ImageToVideo() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [usedProvider, setUsedProvider] = useState<"wan" | null>(null);
-  const [hfToken, setHfToken] = useState<string>(() => {
+  const [hfToken, setHfToken] = useState<string>("");
+
+  useEffect(() => {
     try {
-      return localStorage.getItem("auracraft_hf_token") || "";
+      const stored = localStorage.getItem("auracraft_hf_token");
+      if (stored) setHfToken(stored);
     } catch {
-      return "";
+      // Ignore
     }
-  });
+  }, []);
   const [showHfTokenSettings, setShowHfTokenSettings] = useState<boolean>(false);
   const [fallbackOffer, setFallbackOffer] = useState<{
     requestedDuration: number;

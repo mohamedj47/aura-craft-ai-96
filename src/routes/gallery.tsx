@@ -216,12 +216,18 @@ function GalleryPage() {
                   className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
                 >
                   <div className="relative aspect-square overflow-hidden bg-black flex items-center justify-center">
-                    <img
-                      src={img.local_data_url || img.image_url}
-                      alt={img.prompt}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                      loading="lazy"
-                    />
+                    {(img.local_data_url || img.image_url) ? (
+                      <img
+                        src={img.local_data_url || img.image_url || undefined}
+                        alt={img.prompt}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-500">
+                        <ImageIcon className="w-8 h-8" />
+                      </div>
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition flex items-end p-3 justify-between">
                       <button
                         type="button"
@@ -288,18 +294,24 @@ function GalleryPage() {
                 className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
               >
                 <div className="relative aspect-video overflow-hidden bg-black flex items-center justify-center">
-                  <video
-                    src={vid.local_data_url || vid.video_url}
-                    className="w-full h-full object-cover"
-                    muted
-                    loop
-                    playsInline
-                    onMouseEnter={(e) => e.currentTarget.play()}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.pause();
-                      e.currentTarget.currentTime = 0;
-                    }}
-                  />
+                  {(vid.local_data_url || vid.video_url) ? (
+                    <video
+                      src={vid.local_data_url || vid.video_url || undefined}
+                      className="w-full h-full object-cover"
+                      muted
+                      loop
+                      playsInline
+                      onMouseEnter={(e) => e.currentTarget.play()}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.pause();
+                        e.currentTarget.currentTime = 0;
+                      }}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-500">
+                      <Film className="w-8 h-8" />
+                    </div>
+                  )}
                   <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur text-[10px] font-mono text-white flex items-center gap-1 border border-white/10">
                     <Clock className="w-3 h-3 text-indigo-400" />
                     <span>{vid.duration}</span>
@@ -365,11 +377,17 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[300px]">
-              <img
-                src={selectedImage.local_data_url || selectedImage.image_url}
-                alt={selectedImage.prompt}
-                className="max-h-[65vh] w-auto object-contain"
-              />
+              {(selectedImage.local_data_url || selectedImage.image_url) ? (
+                <img
+                  src={selectedImage.local_data_url || selectedImage.image_url || undefined}
+                  alt={selectedImage.prompt}
+                  className="max-h-[65vh] w-auto object-contain"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                  <ImageIcon className="w-10 h-10" />
+                </div>
+              )}
             </div>
             <div className="p-5 bg-slate-900 border-t border-slate-800 space-y-3">
               <p className="text-sm text-slate-200 font-medium leading-relaxed">
@@ -413,14 +431,20 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-              <video
-                src={selectedVideo.local_data_url || selectedVideo.video_url}
-                controls
-                autoPlay
-                loop
-                playsInline
-                className="max-h-[65vh] w-full object-contain"
-              />
+              {(selectedVideo.local_data_url || selectedVideo.video_url) ? (
+                <video
+                  src={selectedVideo.local_data_url || selectedVideo.video_url || undefined}
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  className="max-h-[65vh] w-full object-contain"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                  <Film className="w-10 h-10" />
+                </div>
+              )}
             </div>
             <div className="p-5 bg-slate-900 border-t border-slate-800 space-y-3">
               <p className="text-sm text-slate-200 font-medium leading-relaxed">
