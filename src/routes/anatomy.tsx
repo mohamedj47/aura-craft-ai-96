@@ -95,7 +95,9 @@ function AnatomyStudio() {
   const [fingerRefinement, setFingerRefinement] = useState(90);
   const [showOverlays, setShowOverlays] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
-  const [imagePreview, setImagePreview] = useState<string>(() => getSourceAnatomyImage());
+  const [imagePreview, setImagePreview] = useState<string | null>(
+    () => getSourceAnatomyImage() || null,
+  );
   const [imageLoadError, setImageLoadError] = useState<string | null>(null);
   const [appliedSuccess, setAppliedSuccess] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);

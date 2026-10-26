@@ -550,11 +550,13 @@ export default function ImageToVideo() {
               </div>
             ) : (
               <div className="relative p-3 rounded-2xl bg-slate-950 border border-slate-800 flex items-center gap-4">
-                <img
-                  src={imageSrc}
-                  alt="Selected"
-                  className="w-20 h-20 object-cover rounded-xl border border-slate-800 shrink-0"
-                />
+                {imageSrc ? (
+                  <img
+                    src={imageSrc || undefined}
+                    alt="Selected"
+                    className="w-20 h-20 object-cover rounded-xl border border-slate-800 shrink-0"
+                  />
+                ) : null}
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-bold text-white truncate">
                     {selectedFile?.name || "صورة مختارة"}
@@ -989,16 +991,18 @@ export default function ImageToVideo() {
                       aspectRatio === "9:16" ? "max-w-[260px]" : "w-full"
                     }`}
                   >
-                    <video
-                      ref={videoPlayerRef}
-                      src={generatedVideoUrl}
-                      autoPlay
-                      loop
-                      playsInline
-                      className="w-full h-auto max-h-[380px] object-contain mx-auto"
-                      onPlay={() => setIsPlaying(true)}
-                      onPause={() => setIsPlaying(false)}
-                    />
+                    {generatedVideoUrl ? (
+                      <video
+                        ref={videoPlayerRef}
+                        src={generatedVideoUrl || undefined}
+                        autoPlay
+                        loop
+                        playsInline
+                        className="w-full h-auto max-h-[380px] object-contain mx-auto"
+                        onPlay={() => setIsPlaying(true)}
+                        onPause={() => setIsPlaying(false)}
+                      />
+                    ) : null}
                     <button
                       type="button"
                       onClick={togglePlayPause}

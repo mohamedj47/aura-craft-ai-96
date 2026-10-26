@@ -514,7 +514,7 @@ export default function LivingPortrait() {
           {generatedVideoUrl ? (
             <div className="relative h-full w-full flex flex-col items-center justify-center bg-black">
               <video
-                src={generatedVideoUrl}
+                src={generatedVideoUrl || undefined}
                 controls
                 autoPlay
                 loop
