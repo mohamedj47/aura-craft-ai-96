@@ -138,6 +138,19 @@ var ArrowLeft = createLucideIcon("arrow-left", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ArrowRight = createLucideIcon("arrow-right", [["path", {
+	d: "M5 12h14",
+	key: "1ays0h"
+}], ["path", {
+	d: "m12 5 7 7-7 7",
+	key: "xquz4c"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Check = createLucideIcon("check", [["path", {
 	d: "M20 6 9 17l-5-5",
 	key: "1gmf2c"
@@ -504,6 +517,16 @@ var PenLine = createLucideIcon("pen-line", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Play = createLucideIcon("play", [["path", {
+	d: "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
+	key: "10ikf1"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Plus = createLucideIcon("plus", [["path", {
 	d: "M5 12h14",
 	key: "1ays0h"
@@ -678,6 +701,20 @@ var Sparkles = createLucideIcon("sparkles", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Square = createLucideIcon("square", [["rect", {
+	width: "18",
+	height: "18",
+	x: "3",
+	y: "3",
+	rx: "2",
+	key: "afitv7"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Terminal = createLucideIcon("terminal", [["path", {
 	d: "M12 19h8",
 	key: "baeox8"
@@ -711,6 +748,26 @@ var Trash2 = createLucideIcon("trash-2", [
 	["path", {
 		d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
 		key: "e791ji"
+	}]
+]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var TriangleAlert = createLucideIcon("triangle-alert", [
+	["path", {
+		d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+		key: "wmoenq"
+	}],
+	["path", {
+		d: "M12 9v4",
+		key: "juzpu7"
+	}],
+	["path", {
+		d: "M12 17h.01",
+		key: "p32p05"
 	}]
 ]);
 /**
@@ -827,4 +884,4 @@ var Zap = createLucideIcon("zap", [["path", {
 	key: "1xq2db"
 }]]);
 //#endregion
-export { Crop as A, Layers as C, Film as D, Globe as E, ChevronDown as F, Check as I, ArrowLeft as L, Clock as M, CircleCheck as N, Eye as O, CircleAlert as P, Activity as R, LoaderCircle as S, History as T, PenLine as _, Upload as a, Mail as b, Terminal as c, ShieldCheck as d, ScanLine as f, Plus as g, Redo2 as h, Video as i, Compass as j, Download as k, Sparkles as l, RefreshCw as m, X as n, Undo2 as o, RotateCcw as p, WandSparkles as r, Trash2 as s, Zap as t, SlidersHorizontal as u, PanelsTopLeft as v, Image as w, Lock as x, Minus as y };
+export { Film as A, ArrowRight as B, Mail as C, Image as D, Layers as E, Clock as F, Activity as H, CircleCheck as I, CircleAlert as L, Download as M, Crop as N, History as O, Compass as P, ChevronDown as R, Minus as S, LoaderCircle as T, ArrowLeft as V, Redo2 as _, Upload as a, PenLine as b, Trash2 as c, Sparkles as d, SlidersHorizontal as f, RefreshCw as g, RotateCcw as h, Video as i, Eye as j, Globe as k, Terminal as l, ScanLine as m, X as n, Undo2 as o, ShieldCheck as p, WandSparkles as r, TriangleAlert as s, Zap as t, Square as u, Plus as v, Lock as w, PanelsTopLeft as x, Play as y, Check as z };
