@@ -72,7 +72,18 @@ export default defineConfig({
   nitro: {
     preset: process.env.VERCEL ? "vercel" : undefined,
     node: true,
+    minify: true,
     inlineDynamicImports: true,
+    vercel: {
+      functions: {
+        includeFiles: "node_modules/**",
+      },
+    },
+    esbuild: {
+      options: {
+        target: "esnext",
+      },
+    },
     externals: {
       inline: ["tslib"],
     },
