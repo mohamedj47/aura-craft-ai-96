@@ -13,13 +13,23 @@
 
 import fs from "fs";
 import path from "path";
-import sharp from "sharp";
 import {
   isQuotaExhaustedError,
   isZeroGpuUnavailableError,
   logVideoEvent,
   extractQuotaDetails,
 } from "./video-quota";
+
+// Dynamic import helper for sharp to prevent server boot failure on serverless platforms
+async function loadSharpModule() {
+  try {
+    const mod = await import("sharp");
+    return (mod as any).default || mod;
+  } catch (err) {
+    console.warn("[WanVideoService] Dynamic import of sharp failed:", (err as Error)?.message || err);
+    return null;
+  }
+}
 
 export interface WanVideoParams {
   imageBase64?: string | undefined;
@@ -805,7 +815,17 @@ async function resolveImageBytes(
 
   // 5. Decode and normalize via sharp into guaranteed standard, uncorrupted RGB PNG
   try {
-    const sharpImg = sharp(buf, { failOnError: false } as Record<string, unknown>);
+    const sharpFn = await loadSharpModule();
+    if (!sharpFn) {
+      console.warn("[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.");
+      return {
+        buffer: buf,
+        mime: sig.mime,
+        ext: sig.ext,
+      };
+    }
+
+    const sharpImg = sharpFn(buf, { failOnError: false } as Record<string, unknown>);
     const meta = await sharpImg.metadata();
 
     if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {

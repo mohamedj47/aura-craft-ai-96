@@ -17,7 +17,6 @@ import path from "path";
 import * as fs$1 from "fs/promises";
 import { writeFile } from "fs/promises";
 import { finished } from "node:stream/promises";
-import sharp from "sharp";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { __awaiter, __rest } from "tslib";
 //#region \0rolldown/runtime.js
@@ -109324,6 +109323,27 @@ function logVideoEvent(event, details) {
 	}
 	if (details) console.log(`[VideoEventDetails] ${event}: ${details}`);
 }
+/**
+* Wan 2.2 14B Image-to-Video Engine Service
+*
+* Model: Wan-AI/Wan2.2-I2V-A14B-Diffusers with Lightning LoRA (distilled for 4-step fast inference)
+* Host: Public ZeroGPU Gradio Space (Open Source, Free, No API Key required)
+* Output: Authentic 720p/480p MP4 Video with true character and subject kinematics
+*
+* Token Pool + Rotation + ZeroGPU Quota Detection
+* - Configure credentials server-side only.
+* - HF_TOKEN_1, HF_TOKEN_2, ..., HF_TOKEN_100 and HF_TOKEN fallback.
+* - Non-leaking token diagnostics, cooldowns, and automatic credential rotation.
+*/
+async function loadSharpModule() {
+	try {
+		const mod = await import("sharp");
+		return mod.default || mod;
+	} catch (err) {
+		console.warn("[WanVideoService] Dynamic import of sharp failed:", err?.message || err);
+		return null;
+	}
+}
 function maskToken$1(token) {
 	if (!token) return "none";
 	if (token.length <= 8) return "***";
@@ -109701,7 +109721,16 @@ async function resolveImageBytes(params) {
 	if (sig.format === "non_image_text") throw new Error("الملف المقدم يحتوي على نصوص أو صفحة ويب (HTML/JSON) ولا يمثل ملف صورة ثنائي صالح.");
 	console.log(`[WanVideoService] IMAGE_PREFLIGHT: detectedFormat=${sig.format}, inputBytes=${buf.length}`);
 	try {
-		const sharpImg = sharp(buf, { failOnError: false });
+		const sharpFn = await loadSharpModule();
+		if (!sharpFn) {
+			console.warn("[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.");
+			return {
+				buffer: buf,
+				mime: sig.mime,
+				ext: sig.ext
+			};
+		}
+		const sharpImg = sharpFn(buf, { failOnError: false });
 		const meta = await sharpImg.metadata();
 		if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) throw new Error("أبعاد ملف الصورة غير صالحة للعرض والمعالجة.");
 		const normalizedBuffer = await sharpImg.rotate().flatten({ background: "#ffffff" }).png({ compressionLevel: 6 }).toBuffer();
