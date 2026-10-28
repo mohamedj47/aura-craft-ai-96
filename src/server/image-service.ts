@@ -94,6 +94,14 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
         };
       }
       if (
+        fluxRes.error?.includes("safety") ||
+        fluxRes.error?.includes("blocked") ||
+        fluxRes.error?.includes("NSFW")
+      ) {
+        // Content policy block - do not waste other tokens
+        break;
+      }
+      if (
         fluxRes.error?.includes("quota") ||
         fluxRes.error?.includes("429") ||
         fluxRes.error?.includes("401") ||
@@ -101,8 +109,8 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
       ) {
         markHfTokenExhausted(token);
       }
-    } catch (e) {
-      console.warn("[ImageService] FLUX.1-schnell attempt error:", (e as Error)?.message || e);
+    } catch {
+      // Continue to next rotated token
     }
   }
 
@@ -125,7 +133,6 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
   }
 
   // 4. Tertiary Tier: Pollinations AI with clean flags and server-side Base64 fetch
-  console.log("[ImageService] Falling back to Pollinations AI...");
   const seed = Math.floor(Math.random() * 1000000);
   const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     enhancedPrompt,
@@ -133,7 +140,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
 
     const res = await fetch(pollinationsUrl, {
       signal: controller.signal,
@@ -154,11 +161,8 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
         enhancedPrompt,
       };
     }
-  } catch (e) {
-    console.warn(
-      "[ImageService] Pollinations server fetch failed, using direct URL:",
-      (e as Error)?.message,
-    );
+  } catch {
+    // Normal handoff to direct CDN URL for client-side progressive streaming
   }
 
   return {
