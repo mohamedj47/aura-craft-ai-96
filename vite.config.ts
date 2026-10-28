@@ -41,9 +41,9 @@ const onwarn = (warning: unknown, defaultHandler: (warning: unknown) => void) =>
 };
 
 const onLog = (
-  level: any,
-  log: any,
-  defaultHandler: any,
+  level: string,
+  log: unknown,
+  defaultHandler: (level: string, log: unknown) => void,
 ) => {
   if (shouldIgnoreWarning(log)) {
     return;
@@ -51,7 +51,7 @@ const onLog = (
   defaultHandler(level, log);
 };
 
-const bundlerOptions: any = {
+const bundlerOptions = {
   onwarn,
   onLog,
 };
@@ -69,46 +69,13 @@ const customLogger = (() => {
 })();
 
 export default defineConfig({
-  nitro: {
-    preset: process.env.VERCEL ? "vercel" : undefined,
-    node: true,
-    minify: true,
-    inlineDynamicImports: true,
-    vercel: {
-      functions: {
-        includeFiles: "node_modules/**",
-      },
-    },
-    esbuild: {
-      options: {
-        target: "esnext",
-      },
-    },
-    externals: {
-      inline: ["tslib"],
-    },
-    rollupConfig: {
-      output: {
-        inlineDynamicImports: true,
-      },
-    },
-    rolldownConfig: {
-      output: {
-        codeSplitting: false,
-        inlineDynamicImports: true,
-      },
-    },
-  },
   tanstackStart: {
-    // Explicit client and server entries in src/
-    client: { entry: "client" },
+    // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
+    // nitro/vite builds from this
     server: { entry: "server" },
   },
   vite: {
     customLogger,
-    ssr: {
-      noExternal: ["tslib"],
-    },
     build: {
       rollupOptions: bundlerOptions,
       rolldownOptions: bundlerOptions,

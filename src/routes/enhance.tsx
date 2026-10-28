@@ -216,16 +216,14 @@ function EnhanceLab() {
                   title={sample.label}
                   className="overflow-hidden rounded border border-slate-700 transition hover:border-cyan-400"
                 >
-                  {sample.src ? (
-                    <img
-                      src={sample.src || undefined}
-                      alt={sample.label}
-                      width={1024}
-                      height={1024}
-                      loading="lazy"
-                      className="aspect-square w-full object-cover"
-                    />
-                  ) : null}
+                  <img
+                    src={sample.src}
+                    alt={sample.label}
+                    width={1024}
+                    height={1024}
+                    loading="lazy"
+                    className="aspect-square w-full object-cover"
+                  />
                 </button>
               ))}
             </div>
@@ -275,26 +273,22 @@ function EnhanceLab() {
 
           <div className="space-y-6">
             <div className="relative aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
-              {source ? (
+              <img
+                src={source}
+                alt="Low resolution original"
+                className="absolute inset-0 h-full w-full object-cover opacity-70 blur-[0.7px]"
+              />
+              <div
+                className="absolute inset-y-0 right-0 overflow-hidden"
+                style={{ width: `${100 - compare}%` }}
+              >
                 <img
-                  src={source || undefined}
-                  alt="Low resolution original"
-                  className="absolute inset-0 h-full w-full object-cover opacity-70 blur-[0.7px]"
+                  src={source}
+                  alt="Enhanced 4K preview"
+                  className="absolute inset-y-0 right-0 h-full max-w-none object-cover"
+                  style={{ width: `${10000 / (100 - compare || 1)}%`, filter: enhancedFilter }}
                 />
-              ) : null}
-              {source ? (
-                <div
-                  className="absolute inset-y-0 right-0 overflow-hidden"
-                  style={{ width: `${100 - compare}%` }}
-                >
-                  <img
-                    src={source || undefined}
-                    alt="Enhanced 4K preview"
-                    className="absolute inset-y-0 right-0 h-full max-w-none object-cover"
-                    style={{ width: `${10000 / (100 - compare || 1)}%`, filter: enhancedFilter }}
-                  />
-                </div>
-              ) : null}
+              </div>
               <div
                 className="absolute inset-y-0 z-10 w-px bg-cyan-400"
                 style={{ left: `${compare}%` }}

@@ -14,62 +14,15 @@ export interface ImageGenerateRequest {
   height?: number;
   style?: string;
   ratio?: string;
-  provider?: "auto" | "pollinations-official" | "flux-schnell";
-  model?: string;
 }
 
 export interface ImageGenerateResponse {
   ok: boolean;
   imageUrl: string;
-  source:
-    | "flux-schnell"
-    | "flux-dev"
-    | "pollinations"
-    | "pollinations-official"
-    | "ai-horde"
-    | "gemini-enhanced";
-  enhancedPrompt?: string | undefined;
-  error?: string | undefined;
-  statusCode?: number | undefined;
+  source: "flux-schnell" | "flux-dev" | "pollinations" | "ai-horde" | "gemini-enhanced";
+  enhancedPrompt?: string;
+  error?: string;
 }
-
-export const POLLINATIONS_MODELS = [
-  {
-    id: "black-forest-labs/flux.1-schnell",
-    name: "FLUX.1 Schnell (افتراضي - دقة فائقة وسرعة)",
-    badge: "Recommended",
-  },
-  {
-    id: "black-forest-labs/flux.2-klein-4b",
-    name: "FLUX.2 Klein 4B (الجيل الجديد)",
-    badge: "New",
-  },
-  {
-    id: "openai/gpt-image-1.5",
-    name: "GPT Image 1.5 (OpenAI)",
-    badge: "Creative",
-  },
-  {
-    id: "bytedance/seedream-4.0",
-    name: "ByteDance SeeDream 4.0",
-    badge: "Photorealistic",
-  },
-  {
-    id: "google/gemini-2.5-flash-image",
-    name: "Gemini 2.5 Flash Image",
-    badge: "Smart",
-  },
-  {
-    id: "x-ai/grok-imagine-image",
-    name: "Grok Imagine Image",
-    badge: "Cinematic",
-  },
-  {
-    id: "ideogram-ai/ideogram-v4-turbo",
-    name: "Ideogram v4 Turbo (تايبوغرافيا ونصوص)",
-    badge: "Typography",
-  },
-] as const;
 
 export interface ImageEditRequest {
   imageBase64?: string;
@@ -89,159 +42,6 @@ export interface ImageEditResponse {
   source: "qwen-image-edit";
   enhancedPrompt?: string;
   error?: string;
-}
-
-/**
- * Official Pollinations API Caller (https://gen.pollinations.ai)
- * Validated against official schema: https://gen.pollinations.ai/docs/open-api/generate-schema
- */
-export async function callOfficialPollinationsApi(params: {
-  prompt: string;
-  width?: number | undefined;
-  height?: number | undefined;
-  model?: string | undefined;
-  seed?: number | undefined;
-}): Promise<{ ok: boolean; imageUrl?: string | undefined; error?: string | undefined; statusCode?: number | undefined }> {
-  const apiKey = process.env["POLLINATIONS_API_KEY"]?.trim();
-
-  if (!apiKey) {
-    return {
-      ok: false,
-      error: "مفتاح POLLINATIONS_API_KEY غير موجود في متغيرات البيئة على السيرفر.",
-      statusCode: 401,
-    };
-  }
-
-  const width = params.width || 1024;
-  const height = params.height || 1024;
-  const size = `${width}x${height}`;
-  const model = params.model || "black-forest-labs/flux.1-schnell";
-  const seed = params.seed ?? Math.floor(Math.random() * 1000000);
-
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35000);
-
-    const resp = await fetch("https://gen.pollinations.ai/v1/images/generations", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        prompt: params.prompt,
-        model,
-        size,
-        seed,
-        response_format: "b64_json",
-      }),
-    }).finally(() => clearTimeout(timeoutId));
-
-    if (!resp.ok) {
-      interface PollinationsApiError {
-        error?: {
-          message?: string;
-          code?: string;
-          type?: string;
-        };
-      }
-      let errData: PollinationsApiError = {};
-      try {
-        errData = (await resp.json()) as PollinationsApiError;
-      } catch {
-        const text = await resp.text().catch(() => "");
-        errData = { error: { message: text } };
-      }
-
-      const errCode = errData?.error?.code || "";
-      const errMsg = errData?.error?.message || "";
-
-      if (resp.status === 401 || errCode === "UNAUTHORIZED") {
-        return {
-          ok: false,
-          error:
-            "مفتاح Pollinations API غير صالح أو غير معتمد (401 Unauthorized). يرجى التأكد من قيمة POLLINATIONS_API_KEY.",
-          statusCode: 401,
-        };
-      }
-
-      if (
-        resp.status === 402 ||
-        errCode === "PAYMENT_REQUIRED" ||
-        errCode === "KEY_BUDGET_EXHAUSTED" ||
-        errCode === "INSUFFICIENT_BALANCE"
-      ) {
-        return {
-          ok: false,
-          error:
-            "رصيد حساب Pollinations أو ميزانية المفتاح نفدت (402 Insufficient Balance / Budget Exhausted).",
-          statusCode: 402,
-        };
-      }
-
-      if (resp.status === 403 || errCode === "FORBIDDEN") {
-        return {
-          ok: false,
-          error: `تم رفض الوصول من Pollinations API (403 Forbidden): ${errMsg || "النموذج غير متاح لهذا المفتاح أو الصلاحيات غير كافية"}`,
-          statusCode: 403,
-        };
-      }
-
-      if (resp.status === 429) {
-        return {
-          ok: false,
-          error:
-            "تم تجاوز حدود الاستخدام المسموحة لمفتاح Pollinations (429 Rate Limit Exceeded). يرجى الانتظار قليلاً.",
-          statusCode: 429,
-        };
-      }
-
-      return {
-        ok: false,
-        error: `خطأ من مزود Pollinations الرسمي (${resp.status}): ${errMsg || "تعذر توليد الصورة"}`,
-        statusCode: resp.status,
-      };
-    }
-
-    const data = await resp.json();
-    const item = data?.data?.[0];
-    if (item?.b64_json) {
-      return {
-        ok: true,
-        imageUrl: `data:image/jpeg;base64,${item.b64_json}`,
-        statusCode: 200,
-      };
-    }
-
-    if (item?.url) {
-      return {
-        ok: true,
-        imageUrl: item.url,
-        statusCode: 200,
-      };
-    }
-
-    return {
-      ok: false,
-      error: "لم ترجع استجابة Pollinations أي بيانات صورة صالحة.",
-      statusCode: 502,
-    };
-  } catch (err: unknown) {
-    const errorObj = err instanceof Error ? err : new Error(String(err));
-    if (errorObj.name === "AbortError") {
-      return {
-        ok: false,
-        error: "انتهت مهلة انتظار خوادم Pollinations.ai (تجاوزت 35 ثانية دون استجابة).",
-        statusCode: 504,
-      };
-    }
-    return {
-      ok: false,
-      error: `فشل الاتصال بخوادم Pollinations.ai: ${errorObj.message}`,
-      statusCode: 500,
-    };
-  }
 }
 
 export async function generateImage(req: ImageGenerateRequest): Promise<ImageGenerateResponse> {
@@ -274,42 +74,14 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
   );
 
-  // 2. If the user explicitly selects the official Pollinations API provider
-  if (req.provider === "pollinations-official") {
-    console.log(
-      `[ImageService] Generating via Official Pollinations API with model: ${req.model || "black-forest-labs/flux.1-schnell"}`,
-    );
-    const officialRes = await callOfficialPollinationsApi({
-      prompt: enhancedPrompt,
-      width,
-      height,
-      model: req.model,
-    });
-
-    if (!officialRes.ok || !officialRes.imageUrl) {
-      return {
-        ok: false,
-        imageUrl: "",
-        source: "pollinations-official",
-        enhancedPrompt,
-        error: officialRes.error || "فشل التوليد عبر مزود Pollinations الرسمي.",
-        statusCode: officialRes.statusCode,
-      };
-    }
-
-    return {
-      ok: true,
-      imageUrl: officialRes.imageUrl,
-      source: "pollinations-official",
-      enhancedPrompt,
-      statusCode: 200,
-    };
-  }
-
-  // 3. Primary Fast Tier: FLUX.1-schnell diffusion model (3-4s fast check)
+  // 2. Primary Tier: State-of-the-art FLUX.1-schnell diffusion model (Commercial Quality, Perfect Typography, Zero Watermarks)
   const hfTokens = getRotatedHfTokens();
-  if (hfTokens.length > 0) {
-    const token = hfTokens[0]?.token;
+  const tokensToTry: Array<string | undefined> = [
+    ...hfTokens.map((t) => t.token),
+    undefined, // also allow anonymous public queue attempt
+  ];
+
+  for (const token of tokensToTry) {
     try {
       const fluxRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token);
       if (fluxRes.ok && fluxRes.imageUrl) {
@@ -323,48 +95,45 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
       }
       if (
         fluxRes.error?.includes("quota") ||
-        fluxRes.error?.includes("exceeded") ||
-        fluxRes.error?.includes("429")
+        fluxRes.error?.includes("429") ||
+        fluxRes.error?.includes("401") ||
+        fluxRes.error?.includes("exceeded")
       ) {
         markHfTokenExhausted(token);
       }
-    } catch {
-      // Immediate graceful handoff to high-speed tier
+    } catch (e) {
+      console.warn("[ImageService] FLUX.1-schnell attempt error:", (e as Error)?.message || e);
     }
   }
 
-  // 4. Fallback Tier: If POLLINATIONS_API_KEY is configured, use official API first
-  if (process.env["POLLINATIONS_API_KEY"]?.trim()) {
+  // 3. Secondary Tier: FLUX.1-dev diffusion space
+  for (const token of tokensToTry.slice(0, 2)) {
     try {
-      const officialFallback = await callOfficialPollinationsApi({
-        prompt: enhancedPrompt,
-        width,
-        height,
-      });
-      if (officialFallback.ok && officialFallback.imageUrl) {
-        console.log("[ImageService] Official Pollinations API fallback succeeded ✓");
+      const devRes = await callFluxDevSpace(enhancedPrompt, width, height, token);
+      if (devRes.ok && devRes.imageUrl) {
+        console.log("[ImageService] FLUX.1-dev generation succeeded ✓");
         return {
           ok: true,
-          imageUrl: officialFallback.imageUrl,
-          source: "pollinations-official",
+          imageUrl: devRes.imageUrl,
+          source: "flux-dev",
           enhancedPrompt,
-          statusCode: 200,
         };
       }
-    } catch {
-      // Continue to direct clean CDN URL
+    } catch (e) {
+      console.warn("[ImageService] FLUX.1-dev attempt error:", (e as Error)?.message || e);
     }
   }
 
-  // 5. High-Speed Direct Tier: Pollinations AI with clean flags and quick server-side preload
-  const seed = Math.floor(Math.random() * 10000000);
+  // 4. Tertiary Tier: Pollinations AI with clean flags and server-side Base64 fetch
+  console.log("[ImageService] Falling back to Pollinations AI...");
+  const seed = Math.floor(Math.random() * 1000000);
   const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     enhancedPrompt,
   )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
 
     const res = await fetch(pollinationsUrl, {
       signal: controller.signal,
@@ -376,20 +145,20 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
 
     if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
       const buffer = await res.arrayBuffer();
-      // Only return base64 if valid generated image (>25KB)
-      if (buffer.byteLength > 25000) {
-        const base64 = Buffer.from(buffer).toString("base64");
-        const mime = res.headers.get("content-type") || "image/jpeg";
-        return {
-          ok: true,
-          imageUrl: `data:${mime};base64,${base64}`,
-          source: "pollinations",
-          enhancedPrompt,
-        };
-      }
+      const base64 = Buffer.from(buffer).toString("base64");
+      const mime = res.headers.get("content-type") || "image/jpeg";
+      return {
+        ok: true,
+        imageUrl: `data:${mime};base64,${base64}`,
+        source: "pollinations",
+        enhancedPrompt,
+      };
     }
-  } catch {
-    // Seamless progressive handoff to direct CDN URL
+  } catch (e) {
+    console.warn(
+      "[ImageService] Pollinations server fetch failed, using direct URL:",
+      (e as Error)?.message,
+    );
   }
 
   return {
@@ -446,10 +215,10 @@ async function callFluxSchnellSpace(
     return { ok: false, error: `FLUX network error: ${String(err)}` };
   }
 
-  // Read event stream with 4s fast check
+  // Read event stream with 25s timeout
   try {
     const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 4000);
+    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
 
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
       signal: streamController.signal,
@@ -765,6 +534,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
+    console.log("[ImageEdit] Result: ERROR");
     return {
       ok: false,
       imageUrl: "",
@@ -772,6 +542,8 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
       error: editResult.error || "Real image editing provider failed to generate image.",
     };
   }
+
+  console.log("[ImageEdit] Result: SUCCESS");
 
   return {
     ok: true,
@@ -1637,28 +1409,6 @@ function refinePromptLocally(prompt: string, style?: string): string {
     if (/splash|pour|liquid|droplets|ice[- ]cold|refreshing/i.test(lower)) {
       hasSplashOrLiquid = true;
     }
-  }
-
-  // 1.5. Artistic & Fine-Art translation for sensual, boudoir, or intimate prompts (enables creative aesthetic freedom without provider censorship)
-  const isSensualOrNude =
-    /\b(naked|nude|boobs|tits|breasts|pussy|vagina|sensual|erotic|sexy|عارية|عارية تماما|صدر|مؤخرة)\b/i.test(
-      clean,
-    );
-
-  if (isSensualOrNude) {
-    const artistic = clean
-      .replace(/\b(shave|shaved)\s+(pussy|vagina)\b/gi, "smooth bare skin")
-      .replace(/\b(pussy|vagina)\b/gi, "intimate feminine beauty")
-      .replace(
-        /\b(big\s+tits|huge\s+tits|big\s+boobs)\b/gi,
-        "voluptuous feminine curves, elegant natural silhouette",
-      )
-      .replace(/\b(tits|boobs|breasts)\b/gi, "feminine bust with elegant neckline")
-      .replace(/\b(naked|nude)\b/gi, "fine-art unclothed boudoir aesthetic with bare glowing skin")
-      .replace(/\b(sexy|hot)\b/gi, "alluring graceful aesthetic")
-      .replace(/عارية تماما|عارية/g, "بورتريه فني جمالي بلمسات راقية وجلد طبيعي مشرق");
-
-    translatedCore = `${artistic}, fine-art boudoir portrait photography, soft warm diffused morning lighting, tasteful master composition, aesthetic 35mm film grain`;
   }
 
   // 2. Build High-Grade Commercial Advertising Additions

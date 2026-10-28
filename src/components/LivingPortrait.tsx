@@ -203,19 +203,11 @@ export default function LivingPortrait() {
 
     try {
       const targetImage = imageBase64 || imageSrc || "";
-      let cleanBase64 = "";
+      let cleanBase64 = targetImage;
       let mimeType = "image/jpeg";
 
-      if (
-        targetImage.startsWith("blob:") ||
-        targetImage.startsWith("http://") ||
-        targetImage.startsWith("https://") ||
-        targetImage.startsWith("/")
-      ) {
+      if (targetImage.startsWith("blob:") || targetImage.startsWith("http")) {
         const blobRes = await fetch(targetImage);
-        if (!blobRes.ok) {
-          throw new Error(`تعذر جلب ملف الصورة (${blobRes.status})`);
-        }
         const blob = await blobRes.blob();
         mimeType = blob.type || "image/jpeg";
         cleanBase64 = await new Promise<string>((resolve, reject) => {
@@ -234,8 +226,6 @@ export default function LivingPortrait() {
         const m = header?.match(/data:(.*?);/);
         if (m && m[1]) mimeType = m[1];
         cleanBase64 = parts[1] || "";
-      } else {
-        cleanBase64 = targetImage;
       }
 
       const prompt =
@@ -318,8 +308,6 @@ export default function LivingPortrait() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           imageBase64: cleanBase64,
-          imageUrl:
-            targetImage.startsWith("/") || targetImage.startsWith("http") ? targetImage : undefined,
           mimeType,
           prompt,
           userPrompt: userPrompt?.trim(),
@@ -514,7 +502,7 @@ export default function LivingPortrait() {
           {generatedVideoUrl ? (
             <div className="relative h-full w-full flex flex-col items-center justify-center bg-black">
               <video
-                src={generatedVideoUrl || undefined}
+                src={generatedVideoUrl}
                 controls
                 autoPlay
                 loop

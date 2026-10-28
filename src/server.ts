@@ -50,7 +50,7 @@ import {
   streamVideoFromUri,
   analyzeImageForVideo,
 } from "./server/video-service";
-import { generateImage, editImage, POLLINATIONS_MODELS } from "./server/image-service";
+import { generateImage, editImage } from "./server/image-service";
 import { diagnoseZeroGpuQuota, CACHE_DIR } from "./server/wan-video-service";
 import {
   handleUploadRequest,
@@ -122,7 +122,7 @@ export default {
           const body = await request.json();
           const result = await generateImage(body);
           return new Response(JSON.stringify(result), {
-            status: result.ok ? 200 : result.statusCode || 400,
+            status: 200,
             headers: { "Content-Type": "application/json" },
           });
         } catch (e) {
@@ -134,21 +134,6 @@ export default {
             },
           );
         }
-      }
-
-      // Pollinations Configuration Status & Models Endpoint (Read-only metadata, never exposes API key)
-      if (url.pathname === "/api/pollinations/status" && request.method === "GET") {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            hasApiKey: Boolean(process.env["POLLINATIONS_API_KEY"]?.trim()),
-            models: POLLINATIONS_MODELS,
-          }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          },
-        );
       }
 
       // Real AI Image-to-Image Editing Endpoint

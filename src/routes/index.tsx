@@ -445,7 +445,7 @@ function Index() {
 
   // Image Editing states
   const [editingCreation, setEditingCreation] = useState<Creation | null>(null);
-  const [activeEditSourceUrl, setActiveEditSourceUrl] = useState<string | null>(null);
+  const [activeEditSourceUrl, setActiveEditSourceUrl] = useState<string>("");
   const [editPrompt, setEditPrompt] = useState<string>("");
   const [editLoading, setEditLoading] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -824,7 +824,7 @@ function Index() {
           finalPrompt,
         )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
         const fallbackImg = new Image();
-        fallbackImg.onload = () => {
+        fallbackImg.onload = async () => {
           const creationId = Date.now();
           const countryLabel =
             activeCountry.code !== "none"
@@ -847,6 +847,21 @@ function Index() {
             ...prev,
           ]);
           setLoading(false);
+
+          try {
+            await autoSaveGeneratedImage({
+              id: `img_${creationId}`,
+              image_url: fallbackUrl,
+              prompt: text,
+              ratio,
+              country: countryLabel,
+              width,
+              height,
+              source: "auracraft-studio",
+            });
+          } catch (saveErr) {
+            console.warn("[AuraCraft Gallery] Auto-save fallback note:", saveErr);
+          }
         };
         fallbackImg.onerror = () => {
           setError("Generation failed. Please try again.");
@@ -875,6 +890,20 @@ function Index() {
         ...prev,
       ]);
       setLoading(false);
+
+      try {
+        await autoSaveGeneratedImage({
+          id: `img_${creationId}`,
+          image_url: fallbackUrl,
+          prompt: text,
+          ratio,
+          width,
+          height,
+          source: "auracraft-studio",
+        });
+      } catch (saveErr) {
+        console.warn("[AuraCraft Gallery] Auto-save catch fallback note:", saveErr);
+      }
     }
   };
 
@@ -925,7 +954,7 @@ function Index() {
           </Link>
           <Link
             to="/enhance"
-            className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
+            className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 shadow-md transition flex items-center gap-2"
           >
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
@@ -1203,18 +1232,12 @@ function Index() {
                   className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg flex flex-col"
                 >
                   <div className="relative overflow-hidden w-full flex-1">
-                    {c.url ? (
-                      <img
-                        src={c.url || undefined}
-                        alt={c.prompt}
-                        loading="lazy"
-                        className="w-full h-full object-cover transition duration-300 group-hover:scale-105 min-h-[220px]"
-                      />
-                    ) : (
-                      <div className="w-full h-full min-h-[220px] flex items-center justify-center bg-slate-950 text-slate-500">
-                        <Sparkles className="w-6 h-6 text-slate-600 animate-pulse" />
-                      </div>
-                    )}
+                    <img
+                      src={c.url}
+                      alt={c.prompt}
+                      loading="lazy"
+                      className="w-full h-full object-cover transition duration-300 group-hover:scale-105 min-h-[220px]"
+                    />
                     {/* Top metadata tags */}
                     <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1373,17 +1396,11 @@ function Index() {
                     </div>
 
                     <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-64 flex items-center justify-center p-1">
-                      {(activeEditSourceUrl || editingCreation.url) ? (
-                        <img
-                          src={activeEditSourceUrl || editingCreation.url || undefined}
-                          alt="الصورة قيد التعديل"
-                          className="max-h-60 w-auto object-contain rounded-lg"
-                        />
-                      ) : (
-                        <div className="flex items-center justify-center h-48 w-full text-slate-500 text-xs">
-                          لا توجد صورة محددة
-                        </div>
-                      )}
+                      <img
+                        src={activeEditSourceUrl || editingCreation.url}
+                        alt="الصورة قيد التعديل"
+                        className="max-h-60 w-auto object-contain rounded-lg"
+                      />
                     </div>
                   </div>
 

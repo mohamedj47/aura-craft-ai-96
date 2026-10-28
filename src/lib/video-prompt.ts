@@ -65,7 +65,7 @@ export interface VideoSettings {
   style: CinematicStyle;
   aspectRatio: AspectRatio;
   isAuto: boolean;
-  userPrompt?: string;
+  userPrompt?: string | undefined;
 }
 
 export type VideoPromptOptions = VideoSettings;

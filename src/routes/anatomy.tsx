@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useRef, type ChangeEvent } from "react";
+import { useState, useEffect, useRef, type ChangeEvent } from "react";
 import {
   ArrowLeft,
   Compass,
@@ -89,21 +89,28 @@ const DEFAULT_CHECKS: AnatomyCheck[] = [
 ];
 
 function AnatomyStudio() {
+  const [mounted, setMounted] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [symmetryFactor, setSymmetryFactor] = useState(85);
   const [muscleDefinition, setMuscleDefinition] = useState(60);
   const [fingerRefinement, setFingerRefinement] = useState(90);
   const [showOverlays, setShowOverlays] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
-  const [imagePreview, setImagePreview] = useState<string | null>(
-    () => getSourceAnatomyImage() || null,
-  );
+  const [imagePreview, setImagePreview] = useState<string>("");
   const [imageLoadError, setImageLoadError] = useState<string | null>(null);
   const [appliedSuccess, setAppliedSuccess] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setMounted(true);
+    const initialSrc = getSourceAnatomyImage();
+    if (initialSrc) {
+      setImagePreview(initialSrc);
+    }
+  }, []);
+
   const hasValidImage = Boolean(
-    imagePreview && isValidImageSource(imagePreview) && !imageLoadError,
+    mounted && imagePreview && isValidImageSource(imagePreview) && !imageLoadError,
   );
 
   const handleImageUpload = (e: ChangeEvent<HTMLInputElement>) => {
@@ -184,7 +191,7 @@ function AnatomyStudio() {
           </Link>
           <Link
             to="/enhance"
-            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition shadow-sm"
+            className="px-3.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-500 transition shadow-sm"
           >
             4K Enhance
           </Link>
@@ -256,11 +263,11 @@ function AnatomyStudio() {
                 }
               }}
             >
-              {hasValidImage && imagePreview ? (
+              {hasValidImage ? (
                 <img
-                  src={imagePreview || undefined}
+                  src={imagePreview}
                   alt="Anatomy reference"
-                  className="w-full h-full object-cover sm:object-contain select-none"
+                  className="w-full h-full object-contain select-none"
                   onLoad={() => {
                     if (imageLoadError) setImageLoadError(null);
                   }}

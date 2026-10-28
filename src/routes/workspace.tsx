@@ -170,30 +170,26 @@ function ImageWorkspace() {
                 height: "min(62vh, 650px)",
               }}
             >
-              {image ? (
+              <img
+                src={image}
+                alt="الصورة الأصلية قبل التعديل"
+                width={1200}
+                height={1500}
+                className="h-full w-full object-cover"
+              />
+              <div
+                className="absolute inset-y-0 left-0 overflow-hidden"
+                style={{ width: `${compare}%` }}
+              >
                 <img
-                  src={image || undefined}
-                  alt="الصورة الأصلية قبل التعديل"
+                  src={image}
+                  alt="معاينة الصورة بعد التعديل"
                   width={1200}
                   height={1500}
-                  className="h-full w-full object-cover"
+                  className="h-full max-w-none object-cover"
+                  style={{ width: "100%", minWidth: "100%", filter }}
                 />
-              ) : null}
-              {image ? (
-                <div
-                  className="absolute inset-y-0 left-0 overflow-hidden"
-                  style={{ width: `${compare}%` }}
-                >
-                  <img
-                    src={image || undefined}
-                    alt="معاينة الصورة بعد التعديل"
-                    width={1200}
-                    height={1500}
-                    className="h-full max-w-none object-cover"
-                    style={{ width: "100%", minWidth: "100%", filter }}
-                  />
-                </div>
-              ) : null}
+              </div>
               <div
                 className="absolute inset-y-0 w-px bg-foreground shadow-[0_0_0_1px_var(--background)]"
                 style={{ left: `${compare}%` }}
