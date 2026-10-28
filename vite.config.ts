@@ -71,13 +71,20 @@ const customLogger = (() => {
 export default defineConfig({
   nitro: {
     preset: process.env.VERCEL ? "vercel" : undefined,
+    node: true,
     inlineDynamicImports: true,
     externals: {
       inline: ["tslib"],
     },
+    rollupConfig: {
+      output: {
+        inlineDynamicImports: true,
+      },
+    },
     rolldownConfig: {
       output: {
         codeSplitting: false,
+        inlineDynamicImports: true,
       },
     },
   },
@@ -88,6 +95,9 @@ export default defineConfig({
   },
   vite: {
     customLogger,
+    ssr: {
+      noExternal: ["tslib"],
+    },
     build: {
       rollupOptions: bundlerOptions,
       rolldownOptions: bundlerOptions,
