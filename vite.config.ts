@@ -69,7 +69,15 @@ const customLogger = (() => {
 })();
 
 export default defineConfig({
-  nitro: process.env.VERCEL ? { preset: "vercel" } : undefined,
+  nitro: {
+    preset: process.env.VERCEL ? "vercel" : undefined,
+    inlineDynamicImports: true,
+    rolldownConfig: {
+      output: {
+        codeSplitting: false,
+      },
+    },
+  },
   tanstackStart: {
     // Explicit client and server entries in src/
     client: { entry: "client" },
