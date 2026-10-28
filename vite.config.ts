@@ -72,6 +72,9 @@ export default defineConfig({
   nitro: {
     preset: process.env.VERCEL ? "vercel" : undefined,
     inlineDynamicImports: true,
+    externals: {
+      inline: ["tslib"],
+    },
     rolldownConfig: {
       output: {
         codeSplitting: false,
