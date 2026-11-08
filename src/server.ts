@@ -63,6 +63,7 @@ import {
   refundCredits,
   getUserCredits,
 } from "./server/credit-manager";
+import { architectPrompt } from "./server/prompt-architect";
 import path from "path";
 import fs from "fs";
 
@@ -114,6 +115,26 @@ export default {
             headers: { "Content-Type": "application/json" },
           },
         );
+      }
+
+      // Creative Prompt Architect Endpoint
+      if (url.pathname === "/api/prompt/architect" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await architectPrompt(body);
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "Prompt architecture failed: " + String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
       }
 
       // Image Generation Endpoint

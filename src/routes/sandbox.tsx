@@ -188,8 +188,8 @@ function SandboxPage() {
           voice: avatar.id === "omar" ? "male" : "female",
         },
       });
-      if (!start.ok) {
-        log(start.error, false);
+      if (!start.ok || !start.id) {
+        log(start.error || "فشل بدء التوليد", false);
         return;
       }
       log("Video job submitted — generating (may take 1–3 min)...");
@@ -204,12 +204,12 @@ function SandboxPage() {
         }
         if (st.status === "completed") {
           setProgress(100);
-          setVideoUrl(st.videoUrl);
+          setVideoUrl(st.videoUrl || null);
           log("Video ready ✓");
           return;
         }
         if (st.status === "failed") {
-          log(st.error, false);
+          log(st.error || "فشل التوليد", false);
           return;
         }
       }

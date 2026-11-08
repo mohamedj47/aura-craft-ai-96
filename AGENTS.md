@@ -10,5 +10,3 @@
 > the editor, so keep the branch in a working state.
 
 <!-- LOVABLE:END -->
-
-- Talking-portrait requests bypass Wan and use the audio-capable video gateway because Wan does not guarantee an audio track.

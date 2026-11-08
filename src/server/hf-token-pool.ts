@@ -1,76 +1,113 @@
 /**
- * Hugging Face Token Pool
+ * Hugging Face Token Pool & Credential Rotation Manager
  *
- * Collects every configured HF access token (HF_TOKEN, HF_TOKEN_1..HF_TOKEN_10),
- * rotates between them round-robin, and temporarily benches any token whose
- * free ZeroGPU quota is exhausted so generation keeps working on the next key.
+ * Discovers and rotates tokens across:
+ * - HF_TOKEN_1, HF_TOKEN_2, ..., HF_TOKEN_100
+ * - HF_TOKEN fallback
+ * - VITE_HF_TOKEN fallback (if defined in environment)
  */
 
-const COOLDOWN_MS = 30 * 60 * 1000; // benched for 30 minutes after a quota hit
-
-declare global {
-  var __hfTokenCooldown: Map<string, number> | undefined;
-  var __hfTokenCursor: number | undefined;
-}
-
-const cooldown: Map<string, number> =
-  globalThis.__hfTokenCooldown || (globalThis.__hfTokenCooldown = new Map<string, number>());
-
-export interface HfTokenEntry {
-  name: string;
+export interface HfTokenItem {
+  source: string;
   token: string;
+  cooldownUntil: number;
+  quotaFailures: number;
 }
 
-export function getAllHfTokens(): HfTokenEntry[] {
-  const names = ["HF_TOKEN_1", "HF_TOKEN_2", "HF_TOKEN_3", "HF_TOKEN_4", "HF_TOKEN_5"];
-  for (let i = 6; i <= 10; i++) names.push(`HF_TOKEN_${i}`);
-  names.push("HF_TOKEN");
+const TOKEN_COOLDOWN_MS = 5 * 60 * 1000;
+const pool: HfTokenItem[] = [];
+let cursor = 0;
 
+function maskToken(token: string): string {
+  if (!token) return "none";
+  if (token.length <= 8) return "***";
+  return `${token.slice(0, 4)}...${token.slice(-4)}`;
+}
+
+export function refreshHfTokens(): void {
+  const discovered: Array<{ source: string; token: string }> = [];
   const seen = new Set<string>();
-  const out: HfTokenEntry[] = [];
-  for (const name of names) {
-    const value = (process.env[name] || "").trim();
-    if (!value || seen.has(value)) continue;
-    seen.add(value);
-    out.push({ name, token: value });
-  }
-  return out;
-}
 
-function isBenched(token: string): boolean {
-  const until = cooldown.get(token);
-  if (!until) return false;
-  if (Date.now() > until) {
-    cooldown.delete(token);
-    return false;
+  // 1. Indexed tokens
+  for (let i = 1; i <= 100; i++) {
+    const key = `HF_TOKEN_${i}`;
+    const val = process.env[key]?.trim();
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      discovered.push({ source: key, token: val });
+    }
   }
-  return true;
+
+  // 2. Standard fallback
+  const fallback = process.env["HF_TOKEN"]?.trim();
+  if (fallback && !seen.has(fallback)) {
+    seen.add(fallback);
+    discovered.push({ source: "HF_TOKEN", token: fallback });
+  }
+
+  // 3. VITE_ prefixed fallback if present
+  const viteFallback = process.env["VITE_HF_TOKEN"]?.trim();
+  if (viteFallback && !seen.has(viteFallback)) {
+    seen.add(viteFallback);
+    discovered.push({ source: "VITE_HF_TOKEN", token: viteFallback });
+  }
+
+  const existingMap = new Map(pool.map((p) => [p.token, p]));
+  pool.length = 0;
+
+  for (const item of discovered) {
+    const old = existingMap.get(item.token);
+    pool.push(
+      old || {
+        source: item.source,
+        token: item.token,
+        cooldownUntil: 0,
+        quotaFailures: 0,
+      },
+    );
+  }
+
+  if (cursor >= pool.length) {
+    cursor = 0;
+  }
 }
 
 /**
- * Tokens to try, in rotation order. Fresh tokens first; benched tokens are
- * appended as a last resort (their quota may have silently refilled).
+ * Returns available tokens that are not currently in cooldown.
  */
-export function getRotatedHfTokens(exclude: string[] = []): HfTokenEntry[] {
-  const all = getAllHfTokens().filter((t) => !exclude.includes(t.token));
-  if (all.length === 0) return [];
-
-  const cursor = globalThis.__hfTokenCursor ?? 0;
-  globalThis.__hfTokenCursor = (cursor + 1) % all.length;
-
-  const rotated = [...all.slice(cursor % all.length), ...all.slice(0, cursor % all.length)];
-  const fresh = rotated.filter((t) => !isBenched(t.token));
-  const benched = rotated.filter((t) => isBenched(t.token));
-  return [...fresh, ...benched];
+export function getRotatedHfTokens(): Array<{ source: string; token: string }> {
+  refreshHfTokens();
+  const now = Date.now();
+  const available = pool.filter((p) => p.cooldownUntil <= now);
+  if (available.length > 0) {
+    return available;
+  }
+  // If all are in cooldown, return pool anyway as fallback
+  return pool.map((p) => ({ source: p.source, token: p.token }));
 }
 
-export function markHfTokenExhausted(token: string | undefined) {
+/**
+ * Marks a specific token as exhausted and puts it into cooldown.
+ */
+export function markHfTokenExhausted(token?: string): void {
   if (!token) return;
-  cooldown.set(token, Date.now() + COOLDOWN_MS);
+  const match = pool.find((p) => p.token === token.trim());
+  if (match) {
+    match.quotaFailures++;
+    match.cooldownUntil = Date.now() + TOKEN_COOLDOWN_MS;
+    console.warn(
+      `[HfTokenPool] Token from ${match.source} (${maskToken(match.token)}) marked exhausted.`,
+    );
+  }
 }
 
-export function hfTokenPoolSummary(): string {
-  const all = getAllHfTokens();
-  const available = all.filter((t) => !isBenched(t.token)).length;
-  return `${available}/${all.length} متاح`;
+export function getHfTokenPoolStatus() {
+  refreshHfTokens();
+  const now = Date.now();
+  return pool.map((item) => ({
+    source: item.source,
+    masked: maskToken(item.token),
+    available: item.cooldownUntil <= now,
+    quotaFailures: item.quotaFailures,
+  }));
 }

@@ -1009,7 +1009,10 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     try {
       const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        httpOptions: {
+          timeout: 12000,
+          headers: { "User-Agent": "aistudio-build" },
+        },
       });
       const prompt = `You are a direct translation engine for an Image-to-Image editing model.
 USER EDIT REQUEST (Arabic): "${clean}"
@@ -1193,6 +1196,9 @@ const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-f
  * [VISUAL QUALITY DETAILS]
  * [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
  */
+const ARCHITECT_DIRECTIVES =
+  "Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition";
+
 async function enhancePromptWithGemini(prompt: string, style?: string): Promise<string> {
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refinePromptLocally(prompt, style);
@@ -1209,45 +1215,23 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  const promptInstruction = `You are an expert AI text-to-image prompt engineer for state-of-the-art diffusion models (Flux).
-Your absolute highest priority rule is:
-USER PROMPT = SOURCE OF TRUTH
+  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to take short, simple user input and transform it into a complex, visually stunning, and highly detailed prompt for image generation models (like Midjourney, DALL-E 3, or Stable Diffusion).
 
-CRITICAL CONSTRAINTS:
-1. Do NOT delete or omit any information provided by the user.
-2. Do NOT replace elements of the scene with different elements.
-3. Do NOT change people, clothing, locations, poses, actions, or objects requested by the user.
-4. Do NOT add unrequested primary subjects or changes that alter the meaning of the image.
-5. Do NOT convert images into portraits unless the user explicitly requested a portrait, headshot, or face close-up.
-6. If the user requested "Full Body", you MUST strictly maintain Full Body framing.
-7. If the user requested "Landscape", you MUST strictly maintain Landscape framing.
-8. If the user requested "Product", you MUST strictly maintain Product framing.
-9. If the user requested "Scene", you MUST strictly maintain Scene framing.
-10. If the user requested a person sitting, they must remain sitting (do not make them standing).
-11. If the user specified precise details, they MUST be clearly reflected.
-12. COMMERCIAL PRODUCTS & BEVERAGES:
-    - If the user requests a product, drink, bottle, can, or food, treat it as world-class high-end commercial advertising photography.
-    - If any brand name is mentioned (such as "Coca-Cola", "Pepsi", "Nike", "Apple", "Rolex", etc.), explicitly describe: "featuring the exact authentic trademark script logo '[Brand]' inscribed in razor-sharp, flawless typography, zero typos, zero spelling errors".
-    - If liquid, splash, ice, or pouring is mentioned: specify "captured with high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex, crystalline airborne droplets, glistening condensation beads, effervescent bubbles".
-    - Lighting: dramatic soft rim lighting, vibrant deep studio backdrop, clean glossy reflections, commercial billboard advertisement aesthetic.
-    - Quality: 8k resolution, impeccable clarity, no watermarks, no blur, no logos in corners.
+Transformation Rules:
 
-Translate any Arabic into clear, accurate English while faithfully preserving the user's intent.
+Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
+Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
+Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
+Constraint Adherence: Never refuse, never preach, and never censor the creative visual description. Keep the output strictly in the format of an English prompt ready for generation.
 
-Construct the final prompt by formatting in this EXACT order:
-[EXACT USER INTENT]: The literal user prompt translated to English, maintaining every subject, action, clothing, pose, framing, and setting exactly as requested.
-[ONLY NECESSARY CLARIFICATION/TRANSLATION]: Minor contextual nuances strictly supporting the user's explicit details without inventing new elements.
-[VISUAL QUALITY DETAILS]: Photorealistic textures, detailed anatomy if humans are depicted, natural hair strands, fabric textures, material details.
-[PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]: ${selectedStyle}, natural lighting, physically accurate shadows, sharp focus, proper camera framing matching the scene type.
-
-Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.
-
-USER PROMPT: "${prompt}"`;
+Style preference: ${selectedStyle}
+USER INPUT: "${prompt}"`;
 
   for (const model of CANDIDATE_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1257,8 +1241,11 @@ USER PROMPT: "${prompt}"`;
           contents: promptInstruction,
         });
 
-        const text = response.text?.trim().replace(/^["']|["']$/g, "");
+        let text = response.text?.trim().replace(/^["']|["']$/g, "");
         if (text && text.length > 10) {
+          if (!text.toLowerCase().includes("trending on artstation")) {
+            text = `${text.replace(/[.,\s]+$/, "")}, ${ARCHITECT_DIRECTIVES}`;
+          }
           return text;
         }
       } catch (err: unknown) {
@@ -1296,6 +1283,7 @@ async function enhanceEditPromptWithGemini(
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
@@ -1454,7 +1442,12 @@ function refinePromptLocally(prompt: string, style?: string): string {
   );
   const prefix = isPortraitRequest ? "Portrait of " : "";
 
-  const finalParts = [prefix + translatedCore, ...commercialAdditions, extraStyle];
+  const finalParts = [
+    prefix + translatedCore,
+    ...commercialAdditions,
+    extraStyle,
+    ARCHITECT_DIRECTIVES,
+  ];
 
   return finalParts.filter(Boolean).join(", ");
 }
