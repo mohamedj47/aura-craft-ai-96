@@ -137,6 +137,45 @@ export default {
         }
       }
 
+      // Fine-Art Anatomical Prompt Engineer Endpoint (/api/generate-prompt)
+      if (url.pathname === "/api/generate-prompt" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as {
+            userPrompt?: string;
+            prompt?: string;
+            input?: string;
+          };
+          const promptText = (body.userPrompt || body.prompt || body.input || "").trim();
+          if (!promptText) {
+            return new Response(
+              JSON.stringify({ success: false, error: "userPrompt is required" }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          const result = await architectPrompt({ input: promptText });
+          return new Response(
+            JSON.stringify({
+              success: result.ok,
+              finalPrompt: result.architectedPrompt,
+              breakdown: result.breakdown,
+              modelVariants: result.modelVariants,
+            }),
+            {
+              status: result.ok ? 200 : 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: (e as Error)?.message || String(e),
+            }),
+            { status: 500, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+
       // Image Generation Endpoint
       if (url.pathname === "/api/image/generate" && request.method === "POST") {
         try {

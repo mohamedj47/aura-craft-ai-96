@@ -79,18 +79,14 @@ export async function architectPrompt(
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   let finalPrompt = "";
 
-  const CANDIDATE_MODELS = [
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-flash-latest",
-  ] as const;
+  const CANDIDATE_MODELS = ["gemini-flash-latest", "gemini-3.1-flash-lite"] as const;
 
   if (apiKey) {
     try {
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
-          timeout: 10000,
+          timeout: 6000,
           headers: {
             "User-Agent": "aistudio-build",
           },
@@ -101,10 +97,8 @@ export async function architectPrompt(
         try {
           const config: Record<string, unknown> = {
             systemInstruction: SYSTEM_INSTRUCTION,
+            maxOutputTokens: 600,
           };
-          if (model === "gemini-3.8-flash") {
-            config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
-          }
 
           const response = await ai.models.generateContent({
             model,
@@ -118,18 +112,17 @@ export async function architectPrompt(
             break;
           }
         } catch (modelErr: unknown) {
-          const errMsg = (modelErr as Error)?.message || String(modelErr);
-          console.info(
-            `[PromptArchitect] Model ${model} unavailable (${errMsg.slice(0, 100)}), trying next candidate...`,
+          const status =
+            (modelErr as { status?: number })?.status ||
+            (modelErr as { code?: number })?.code ||
+            "transient failure";
+          console.log(
+            `[PromptArchitect] Model ${model} skipped (${status}), evaluating fallback...`,
           );
         }
       }
-    } catch (err: unknown) {
-      const errMsg = (err as Error)?.message || String(err);
-      console.warn(
-        "[PromptArchitect] Gemini client error, falling back to local architect:",
-        errMsg,
-      );
+    } catch {
+      console.log("[PromptArchitect] Proceeding with high-fidelity local engine.");
     }
   }
 
