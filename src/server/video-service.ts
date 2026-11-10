@@ -6,7 +6,12 @@ import {
   hasWanCachedVideo,
 } from "./wan-video-service";
 
-export { startWanVideo, getWanJob, getWanVideoBuffer, hasWanCachedVideo };
+export {
+  startWanVideo,
+  getWanJob,
+  getWanVideoBuffer,
+  hasWanCachedVideo,
+};
 import { isQuotaExhaustedError, isZeroGpuUnavailableError, logVideoEvent } from "./video-quota";
 
 let aiInstance: GoogleGenAI | null = null;
@@ -19,10 +24,7 @@ function getGoogleGenAI(): GoogleGenAI | null {
   if (!aiInstance) {
     aiInstance = new GoogleGenAI({
       apiKey,
-      httpOptions: {
-        timeout: 12000,
-        headers: { "User-Agent": "aistudio-build" },
-      },
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
     });
   }
   return aiInstance;

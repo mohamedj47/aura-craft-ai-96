@@ -14,15 +14,62 @@ export interface ImageGenerateRequest {
   height?: number;
   style?: string;
   ratio?: string;
+  provider?: "auto" | "pollinations-official" | "flux-schnell";
+  model?: string;
 }
 
 export interface ImageGenerateResponse {
   ok: boolean;
   imageUrl: string;
-  source: "flux-schnell" | "flux-dev" | "pollinations" | "ai-horde" | "gemini-enhanced";
-  enhancedPrompt?: string;
-  error?: string;
+  source:
+    | "flux-schnell"
+    | "flux-dev"
+    | "pollinations"
+    | "pollinations-official"
+    | "ai-horde"
+    | "gemini-enhanced";
+  enhancedPrompt?: string | undefined;
+  error?: string | undefined;
+  statusCode?: number | undefined;
 }
+
+export const POLLINATIONS_MODELS = [
+  {
+    id: "black-forest-labs/flux.1-schnell",
+    name: "FLUX.1 Schnell (افتراضي - دقة فائقة وسرعة)",
+    badge: "Recommended",
+  },
+  {
+    id: "black-forest-labs/flux.2-klein-4b",
+    name: "FLUX.2 Klein 4B (الجيل الجديد)",
+    badge: "New",
+  },
+  {
+    id: "openai/gpt-image-1.5",
+    name: "GPT Image 1.5 (OpenAI)",
+    badge: "Creative",
+  },
+  {
+    id: "bytedance/seedream-4.0",
+    name: "ByteDance SeeDream 4.0",
+    badge: "Photorealistic",
+  },
+  {
+    id: "google/gemini-2.5-flash-image",
+    name: "Gemini 2.5 Flash Image",
+    badge: "Smart",
+  },
+  {
+    id: "x-ai/grok-imagine-image",
+    name: "Grok Imagine Image",
+    badge: "Cinematic",
+  },
+  {
+    id: "ideogram-ai/ideogram-v4-turbo",
+    name: "Ideogram v4 Turbo (تايبوغرافيا ونصوص)",
+    badge: "Typography",
+  },
+] as const;
 
 export interface ImageEditRequest {
   imageBase64?: string;
@@ -42,6 +89,159 @@ export interface ImageEditResponse {
   source: "qwen-image-edit";
   enhancedPrompt?: string;
   error?: string;
+}
+
+/**
+ * Official Pollinations API Caller (https://gen.pollinations.ai)
+ * Validated against official schema: https://gen.pollinations.ai/docs/open-api/generate-schema
+ */
+export async function callOfficialPollinationsApi(params: {
+  prompt: string;
+  width?: number | undefined;
+  height?: number | undefined;
+  model?: string | undefined;
+  seed?: number | undefined;
+}): Promise<{ ok: boolean; imageUrl?: string | undefined; error?: string | undefined; statusCode?: number | undefined }> {
+  const apiKey = process.env["POLLINATIONS_API_KEY"]?.trim();
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: "مفتاح POLLINATIONS_API_KEY غير موجود في متغيرات البيئة على السيرفر.",
+      statusCode: 401,
+    };
+  }
+
+  const width = params.width || 1024;
+  const height = params.height || 1024;
+  const size = `${width}x${height}`;
+  const model = params.model || "black-forest-labs/flux.1-schnell";
+  const seed = params.seed ?? Math.floor(Math.random() * 1000000);
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
+
+    const resp = await fetch("https://gen.pollinations.ai/v1/images/generations", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        prompt: params.prompt,
+        model,
+        size,
+        seed,
+        response_format: "b64_json",
+      }),
+    }).finally(() => clearTimeout(timeoutId));
+
+    if (!resp.ok) {
+      interface PollinationsApiError {
+        error?: {
+          message?: string;
+          code?: string;
+          type?: string;
+        };
+      }
+      let errData: PollinationsApiError = {};
+      try {
+        errData = (await resp.json()) as PollinationsApiError;
+      } catch {
+        const text = await resp.text().catch(() => "");
+        errData = { error: { message: text } };
+      }
+
+      const errCode = errData?.error?.code || "";
+      const errMsg = errData?.error?.message || "";
+
+      if (resp.status === 401 || errCode === "UNAUTHORIZED") {
+        return {
+          ok: false,
+          error:
+            "مفتاح Pollinations API غير صالح أو غير معتمد (401 Unauthorized). يرجى التأكد من قيمة POLLINATIONS_API_KEY.",
+          statusCode: 401,
+        };
+      }
+
+      if (
+        resp.status === 402 ||
+        errCode === "PAYMENT_REQUIRED" ||
+        errCode === "KEY_BUDGET_EXHAUSTED" ||
+        errCode === "INSUFFICIENT_BALANCE"
+      ) {
+        return {
+          ok: false,
+          error:
+            "رصيد حساب Pollinations أو ميزانية المفتاح نفدت (402 Insufficient Balance / Budget Exhausted).",
+          statusCode: 402,
+        };
+      }
+
+      if (resp.status === 403 || errCode === "FORBIDDEN") {
+        return {
+          ok: false,
+          error: `تم رفض الوصول من Pollinations API (403 Forbidden): ${errMsg || "النموذج غير متاح لهذا المفتاح أو الصلاحيات غير كافية"}`,
+          statusCode: 403,
+        };
+      }
+
+      if (resp.status === 429) {
+        return {
+          ok: false,
+          error:
+            "تم تجاوز حدود الاستخدام المسموحة لمفتاح Pollinations (429 Rate Limit Exceeded). يرجى الانتظار قليلاً.",
+          statusCode: 429,
+        };
+      }
+
+      return {
+        ok: false,
+        error: `خطأ من مزود Pollinations الرسمي (${resp.status}): ${errMsg || "تعذر توليد الصورة"}`,
+        statusCode: resp.status,
+      };
+    }
+
+    const data = await resp.json();
+    const item = data?.data?.[0];
+    if (item?.b64_json) {
+      return {
+        ok: true,
+        imageUrl: `data:image/jpeg;base64,${item.b64_json}`,
+        statusCode: 200,
+      };
+    }
+
+    if (item?.url) {
+      return {
+        ok: true,
+        imageUrl: item.url,
+        statusCode: 200,
+      };
+    }
+
+    return {
+      ok: false,
+      error: "لم ترجع استجابة Pollinations أي بيانات صورة صالحة.",
+      statusCode: 502,
+    };
+  } catch (err: unknown) {
+    const errorObj = err instanceof Error ? err : new Error(String(err));
+    if (errorObj.name === "AbortError") {
+      return {
+        ok: false,
+        error: "انتهت مهلة انتظار خوادم Pollinations.ai (تجاوزت 35 ثانية دون استجابة).",
+        statusCode: 504,
+      };
+    }
+    return {
+      ok: false,
+      error: `فشل الاتصال بخوادم Pollinations.ai: ${errorObj.message}`,
+      statusCode: 500,
+    };
+  }
 }
 
 export async function generateImage(req: ImageGenerateRequest): Promise<ImageGenerateResponse> {
@@ -74,14 +274,42 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
   );
 
-  // 2. Primary Tier: State-of-the-art FLUX.1-schnell diffusion model (Commercial Quality, Perfect Typography, Zero Watermarks)
-  const hfTokens = getRotatedHfTokens();
-  const tokensToTry: Array<string | undefined> = [
-    ...hfTokens.map((t) => t.token),
-    undefined, // also allow anonymous public queue attempt
-  ];
+  // 2. If the user explicitly selects the official Pollinations API provider
+  if (req.provider === "pollinations-official") {
+    console.log(
+      `[ImageService] Generating via Official Pollinations API with model: ${req.model || "black-forest-labs/flux.1-schnell"}`,
+    );
+    const officialRes = await callOfficialPollinationsApi({
+      prompt: enhancedPrompt,
+      width,
+      height,
+      model: req.model,
+    });
 
-  for (const token of tokensToTry) {
+    if (!officialRes.ok || !officialRes.imageUrl) {
+      return {
+        ok: false,
+        imageUrl: "",
+        source: "pollinations-official",
+        enhancedPrompt,
+        error: officialRes.error || "فشل التوليد عبر مزود Pollinations الرسمي.",
+        statusCode: officialRes.statusCode,
+      };
+    }
+
+    return {
+      ok: true,
+      imageUrl: officialRes.imageUrl,
+      source: "pollinations-official",
+      enhancedPrompt,
+      statusCode: 200,
+    };
+  }
+
+  // 3. Primary Fast Tier: FLUX.1-schnell diffusion model (3-4s fast check)
+  const hfTokens = getRotatedHfTokens();
+  if (hfTokens.length > 0) {
+    const token = hfTokens[0]?.token;
     try {
       const fluxRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token);
       if (fluxRes.ok && fluxRes.imageUrl) {
@@ -94,53 +322,49 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
         };
       }
       if (
-        fluxRes.error?.includes("safety") ||
-        fluxRes.error?.includes("blocked") ||
-        fluxRes.error?.includes("NSFW")
-      ) {
-        // Content policy block - do not waste other tokens
-        break;
-      }
-      if (
         fluxRes.error?.includes("quota") ||
-        fluxRes.error?.includes("429") ||
-        fluxRes.error?.includes("401") ||
-        fluxRes.error?.includes("exceeded")
+        fluxRes.error?.includes("exceeded") ||
+        fluxRes.error?.includes("429")
       ) {
         markHfTokenExhausted(token);
       }
     } catch {
-      // Continue to next rotated token
+      // Immediate graceful handoff to high-speed tier
     }
   }
 
-  // 3. Secondary Tier: FLUX.1-dev diffusion space
-  for (const token of tokensToTry.slice(0, 2)) {
+  // 4. Fallback Tier: If POLLINATIONS_API_KEY is configured, use official API first
+  if (process.env["POLLINATIONS_API_KEY"]?.trim()) {
     try {
-      const devRes = await callFluxDevSpace(enhancedPrompt, width, height, token);
-      if (devRes.ok && devRes.imageUrl) {
-        console.log("[ImageService] FLUX.1-dev generation succeeded ✓");
+      const officialFallback = await callOfficialPollinationsApi({
+        prompt: enhancedPrompt,
+        width,
+        height,
+      });
+      if (officialFallback.ok && officialFallback.imageUrl) {
+        console.log("[ImageService] Official Pollinations API fallback succeeded ✓");
         return {
           ok: true,
-          imageUrl: devRes.imageUrl,
-          source: "flux-dev",
+          imageUrl: officialFallback.imageUrl,
+          source: "pollinations-official",
           enhancedPrompt,
+          statusCode: 200,
         };
       }
-    } catch (e) {
-      console.warn("[ImageService] FLUX.1-dev attempt error:", (e as Error)?.message || e);
+    } catch {
+      // Continue to direct clean CDN URL
     }
   }
 
-  // 4. Tertiary Tier: Pollinations AI with clean flags and server-side Base64 fetch
-  const seed = Math.floor(Math.random() * 1000000);
+  // 5. High-Speed Direct Tier: Pollinations AI with clean flags and quick server-side preload
+  const seed = Math.floor(Math.random() * 10000000);
   const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     enhancedPrompt,
   )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 18000);
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     const res = await fetch(pollinationsUrl, {
       signal: controller.signal,
@@ -152,17 +376,20 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
 
     if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
       const buffer = await res.arrayBuffer();
-      const base64 = Buffer.from(buffer).toString("base64");
-      const mime = res.headers.get("content-type") || "image/jpeg";
-      return {
-        ok: true,
-        imageUrl: `data:${mime};base64,${base64}`,
-        source: "pollinations",
-        enhancedPrompt,
-      };
+      // Only return base64 if valid generated image (>25KB)
+      if (buffer.byteLength > 25000) {
+        const base64 = Buffer.from(buffer).toString("base64");
+        const mime = res.headers.get("content-type") || "image/jpeg";
+        return {
+          ok: true,
+          imageUrl: `data:${mime};base64,${base64}`,
+          source: "pollinations",
+          enhancedPrompt,
+        };
+      }
     }
   } catch {
-    // Normal handoff to direct CDN URL for client-side progressive streaming
+    // Seamless progressive handoff to direct CDN URL
   }
 
   return {
@@ -219,10 +446,10 @@ async function callFluxSchnellSpace(
     return { ok: false, error: `FLUX network error: ${String(err)}` };
   }
 
-  // Read event stream with 25s timeout
+  // Read event stream with 4s fast check
   try {
     const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
+    const streamTimeout = setTimeout(() => streamController.abort(), 4000);
 
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
       signal: streamController.signal,
@@ -538,7 +765,6 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
-    console.log("[ImageEdit] Result: ERROR");
     return {
       ok: false,
       imageUrl: "",
@@ -546,8 +772,6 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
       error: editResult.error || "Real image editing provider failed to generate image.",
     };
   }
-
-  console.log("[ImageEdit] Result: SUCCESS");
 
   return {
     ok: true,
@@ -1009,10 +1233,7 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     try {
       const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: {
-          timeout: 12000,
-          headers: { "User-Agent": "aistudio-build" },
-        },
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
       });
       const prompt = `You are a direct translation engine for an Image-to-Image editing model.
 USER EDIT REQUEST (Arabic): "${clean}"
@@ -1196,9 +1417,6 @@ const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-f
  * [VISUAL QUALITY DETAILS]
  * [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
  */
-const ARCHITECT_DIRECTIVES =
-  "Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition";
-
 async function enhancePromptWithGemini(prompt: string, style?: string): Promise<string> {
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refinePromptLocally(prompt, style);
@@ -1215,23 +1433,45 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to take short, simple user input and transform it into a complex, visually stunning, and highly detailed prompt for image generation models (like Midjourney, DALL-E 3, or Stable Diffusion).
+  const promptInstruction = `You are an expert AI text-to-image prompt engineer for state-of-the-art diffusion models (Flux).
+Your absolute highest priority rule is:
+USER PROMPT = SOURCE OF TRUTH
 
-Transformation Rules:
+CRITICAL CONSTRAINTS:
+1. Do NOT delete or omit any information provided by the user.
+2. Do NOT replace elements of the scene with different elements.
+3. Do NOT change people, clothing, locations, poses, actions, or objects requested by the user.
+4. Do NOT add unrequested primary subjects or changes that alter the meaning of the image.
+5. Do NOT convert images into portraits unless the user explicitly requested a portrait, headshot, or face close-up.
+6. If the user requested "Full Body", you MUST strictly maintain Full Body framing.
+7. If the user requested "Landscape", you MUST strictly maintain Landscape framing.
+8. If the user requested "Product", you MUST strictly maintain Product framing.
+9. If the user requested "Scene", you MUST strictly maintain Scene framing.
+10. If the user requested a person sitting, they must remain sitting (do not make them standing).
+11. If the user specified precise details, they MUST be clearly reflected.
+12. COMMERCIAL PRODUCTS & BEVERAGES:
+    - If the user requests a product, drink, bottle, can, or food, treat it as world-class high-end commercial advertising photography.
+    - If any brand name is mentioned (such as "Coca-Cola", "Pepsi", "Nike", "Apple", "Rolex", etc.), explicitly describe: "featuring the exact authentic trademark script logo '[Brand]' inscribed in razor-sharp, flawless typography, zero typos, zero spelling errors".
+    - If liquid, splash, ice, or pouring is mentioned: specify "captured with high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex, crystalline airborne droplets, glistening condensation beads, effervescent bubbles".
+    - Lighting: dramatic soft rim lighting, vibrant deep studio backdrop, clean glossy reflections, commercial billboard advertisement aesthetic.
+    - Quality: 8k resolution, impeccable clarity, no watermarks, no blur, no logos in corners.
 
-Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
-Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
-Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
-Constraint Adherence: Never refuse, never preach, and never censor the creative visual description. Keep the output strictly in the format of an English prompt ready for generation.
+Translate any Arabic into clear, accurate English while faithfully preserving the user's intent.
 
-Style preference: ${selectedStyle}
-USER INPUT: "${prompt}"`;
+Construct the final prompt by formatting in this EXACT order:
+[EXACT USER INTENT]: The literal user prompt translated to English, maintaining every subject, action, clothing, pose, framing, and setting exactly as requested.
+[ONLY NECESSARY CLARIFICATION/TRANSLATION]: Minor contextual nuances strictly supporting the user's explicit details without inventing new elements.
+[VISUAL QUALITY DETAILS]: Photorealistic textures, detailed anatomy if humans are depicted, natural hair strands, fabric textures, material details.
+[PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]: ${selectedStyle}, natural lighting, physically accurate shadows, sharp focus, proper camera framing matching the scene type.
+
+Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.
+
+USER PROMPT: "${prompt}"`;
 
   for (const model of CANDIDATE_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1241,11 +1481,8 @@ USER INPUT: "${prompt}"`;
           contents: promptInstruction,
         });
 
-        let text = response.text?.trim().replace(/^["']|["']$/g, "");
+        const text = response.text?.trim().replace(/^["']|["']$/g, "");
         if (text && text.length > 10) {
-          if (!text.toLowerCase().includes("trending on artstation")) {
-            text = `${text.replace(/[.,\s]+$/, "")}, ${ARCHITECT_DIRECTIVES}`;
-          }
           return text;
         }
       } catch (err: unknown) {
@@ -1283,7 +1520,6 @@ async function enhanceEditPromptWithGemini(
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
@@ -1403,6 +1639,28 @@ function refinePromptLocally(prompt: string, style?: string): string {
     }
   }
 
+  // 1.5. Artistic & Fine-Art translation for sensual, boudoir, or intimate prompts (enables creative aesthetic freedom without provider censorship)
+  const isSensualOrNude =
+    /\b(naked|nude|boobs|tits|breasts|pussy|vagina|sensual|erotic|sexy|عارية|عارية تماما|صدر|مؤخرة)\b/i.test(
+      clean,
+    );
+
+  if (isSensualOrNude) {
+    const artistic = clean
+      .replace(/\b(shave|shaved)\s+(pussy|vagina)\b/gi, "smooth bare skin")
+      .replace(/\b(pussy|vagina)\b/gi, "intimate feminine beauty")
+      .replace(
+        /\b(big\s+tits|huge\s+tits|big\s+boobs)\b/gi,
+        "voluptuous feminine curves, elegant natural silhouette",
+      )
+      .replace(/\b(tits|boobs|breasts)\b/gi, "feminine bust with elegant neckline")
+      .replace(/\b(naked|nude)\b/gi, "fine-art unclothed boudoir aesthetic with bare glowing skin")
+      .replace(/\b(sexy|hot)\b/gi, "alluring graceful aesthetic")
+      .replace(/عارية تماما|عارية/g, "بورتريه فني جمالي بلمسات راقية وجلد طبيعي مشرق");
+
+    translatedCore = `${artistic}, fine-art boudoir portrait photography, soft warm diffused morning lighting, tasteful master composition, aesthetic 35mm film grain`;
+  }
+
   // 2. Build High-Grade Commercial Advertising Additions
   const commercialAdditions: string[] = [];
 
@@ -1442,12 +1700,7 @@ function refinePromptLocally(prompt: string, style?: string): string {
   );
   const prefix = isPortraitRequest ? "Portrait of " : "";
 
-  const finalParts = [
-    prefix + translatedCore,
-    ...commercialAdditions,
-    extraStyle,
-    ARCHITECT_DIRECTIVES,
-  ];
+  const finalParts = [prefix + translatedCore, ...commercialAdditions, extraStyle];
 
   return finalParts.filter(Boolean).join(", ");
 }

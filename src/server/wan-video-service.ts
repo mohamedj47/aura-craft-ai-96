@@ -24,12 +24,9 @@ import {
 async function loadSharpModule() {
   try {
     const mod = await import("sharp");
-    return (mod as unknown as { default?: unknown }).default || mod;
+    return (mod as any).default || mod;
   } catch (err) {
-    console.warn(
-      "[WanVideoService] Dynamic import of sharp failed:",
-      (err as Error)?.message || err,
-    );
+    console.warn("[WanVideoService] Dynamic import of sharp failed:", (err as Error)?.message || err);
     return null;
   }
 }
@@ -735,28 +732,15 @@ async function resolveImageBytes(
         path.join(process.cwd(), effectiveUrl),
         effectiveUrl,
       ];
-      console.log(
-        `[WanVideoService] Debug: effectiveUrl=${effectiveUrl}, cleanPath=${cleanPath}, cwd=${process.cwd()}, candidatePaths=${JSON.stringify(candidatePaths)}`,
-      );
 
       for (const p of candidatePaths) {
         if (fs.existsSync(p)) {
-          console.log(`[WanVideoService] Found path: ${p}`);
           try {
-            const fileContent = fs.readFileSync(p);
-            // If the file is a text file that contains base64, convert it
-            const contentStr = fileContent.toString().trim();
-            if (/^[A-Za-z0-9+/=]+$/.test(contentStr) && contentStr.length > 100) {
-              buf = Buffer.from(contentStr.split(",").pop()!.replace(/ /g, "+"), "base64");
-            } else {
-              buf = fileContent;
-            }
+            buf = fs.readFileSync(p);
             if (buf.length > 0) break;
           } catch {
             // continue
           }
-        } else {
-          console.log(`[WanVideoService] Path not found: ${p}`);
         }
       }
 
@@ -833,9 +817,7 @@ async function resolveImageBytes(
   try {
     const sharpFn = await loadSharpModule();
     if (!sharpFn) {
-      console.warn(
-        "[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.",
-      );
+      console.warn("[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.");
       return {
         buffer: buf,
         mime: sig.mime,
