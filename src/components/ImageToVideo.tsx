@@ -127,8 +127,8 @@ export default function ImageToVideo() {
   // Handle file selection
   const handleFile = (file?: File) => {
     if (!file) return;
-    if (!file.type.match(/^image\/(jpeg|jpg|png|webp)/i)) {
-      setErrorMessage("الصيغ المدعومة هي: JPG, JPEG, PNG, WEBP فقط");
+    if (file.type && !file.type.startsWith("image/")) {
+      setErrorMessage("يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP)");
       return;
     }
     setErrorMessage(null);
@@ -188,13 +188,48 @@ export default function ImageToVideo() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  // Convert image file to base64
+  // Convert image file to base64 (auto-normalizes BMP/AVIF/GIF/unknown MIME via canvas into clean JPEG)
   const fileToBase64 = (file: File): Promise<string> => {
+    if (/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
     return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0);
+            URL.revokeObjectURL(objUrl);
+            resolve(canvas.toDataURL("image/jpeg", 0.92));
+            return;
+          }
+        } catch {
+          // fallback below
+        }
+        URL.revokeObjectURL(objUrl);
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      };
+      img.src = objUrl;
     });
   };
 

@@ -24,9 +24,12 @@ import {
 async function loadSharpModule() {
   try {
     const mod = await import("sharp");
-    return (mod as any).default || mod;
+    return (mod as unknown as { default?: unknown }).default || mod;
   } catch (err) {
-    console.warn("[WanVideoService] Dynamic import of sharp failed:", (err as Error)?.message || err);
+    console.warn(
+      "[WanVideoService] Dynamic import of sharp failed:",
+      (err as Error)?.message || err,
+    );
     return null;
   }
 }
@@ -696,6 +699,72 @@ function detectBinarySignature(buf: Buffer): BinaryImageSignature {
   return { format: "unknown", mime: "application/octet-stream" };
 }
 
+function isRawBase64Image(val: string): boolean {
+  const s = val.trim();
+  if (!s || s.startsWith("data:") || s.startsWith("http://") || s.startsWith("https://")) {
+    return false;
+  }
+  if (
+    s.startsWith("/9j/") ||
+    s.startsWith("iVBORw") ||
+    s.startsWith("R0lGOD") ||
+    s.startsWith("UklGR")
+  ) {
+    return true;
+  }
+  // Base64 / base64url payloads never contain file extension dots
+  if (s.length > 256 && /^[A-Za-z0-9+/_=\-\r\n\s]+$/.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+function decodeBase64ToBuffer(raw: string): Buffer {
+  let clean = raw.trim();
+  if (clean.includes("base64,")) {
+    clean = clean.split("base64,").pop() || clean;
+  }
+  if (clean.includes("%")) {
+    try {
+      clean = decodeURIComponent(clean);
+    } catch {
+      // ignore
+    }
+  }
+  // Strip line breaks/tabs first, then restore mangled spaces -> '+' and base64url '-'/'_' -> '+'/'/'
+  clean = clean
+    .replace(/[\r\n\t]/g, "")
+    .replace(/ /g, "+")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  let buf = Buffer.from(clean, "base64");
+
+  // Unwrap accidental double-encoded base64 or embedded data URL text
+  if (buf.length > 64) {
+    const head = buf.subarray(0, 48).toString("utf8").trim();
+    if (
+      head.startsWith("data:image/") ||
+      head.startsWith("/9j/") ||
+      head.startsWith("iVBORw") ||
+      head.startsWith("UklGR")
+    ) {
+      const innerStr = buf.toString("utf8").trim();
+      const innerClean = innerStr.includes("base64,")
+        ? innerStr.split("base64,").pop() || innerStr
+        : innerStr;
+      const sanitized = innerClean
+        .replace(/[\r\n\t\s]/g, "")
+        .replace(/-/g, "+")
+        .replace(/_/g, "/");
+      const innerBuf = Buffer.from(sanitized, "base64");
+      if (innerBuf.length > 50) {
+        buf = innerBuf;
+      }
+    }
+  }
+  return buf;
+}
+
 async function resolveImageBytes(
   params: WanVideoParams,
 ): Promise<{ buffer: Buffer; mime: string; ext: string }> {
@@ -703,14 +772,21 @@ async function resolveImageBytes(
   const rawBase64 = (params.imageBase64 || "").trim();
   const rawUrl = (params.imageUrl || "").trim();
 
-  // 1. Detect if imageBase64 is actually an HTTP URL or local filesystem path
+  // 1. Detect if imageBase64 is actually an HTTP URL or local filesystem path (never raw JPEG/PNG base64!)
   let effectiveUrl = rawUrl;
   let effectiveBase64 = rawBase64;
 
+  if (effectiveUrl && isRawBase64Image(effectiveUrl)) {
+    if (!effectiveBase64) effectiveBase64 = effectiveUrl;
+    effectiveUrl = "";
+  }
+
   if (
-    effectiveBase64.startsWith("http://") ||
-    effectiveBase64.startsWith("https://") ||
-    effectiveBase64.startsWith("/")
+    effectiveBase64 &&
+    !isRawBase64Image(effectiveBase64) &&
+    (effectiveBase64.startsWith("http://") ||
+      effectiveBase64.startsWith("https://") ||
+      effectiveBase64.startsWith("/"))
   ) {
     if (!effectiveUrl) effectiveUrl = effectiveBase64;
     effectiveBase64 = "";
@@ -719,9 +795,7 @@ async function resolveImageBytes(
   // 2. Extract binary buffer based on source
   if (effectiveUrl) {
     if (effectiveUrl.startsWith("data:")) {
-      const parts = effectiveUrl.split("base64,");
-      const b64 = (parts[1] || "").replace(/ /g, "+");
-      buf = Buffer.from(b64, "base64");
+      buf = decodeBase64ToBuffer(effectiveUrl);
     } else if (effectiveUrl.startsWith("/")) {
       // Local workspace file path (support public/assets, assets, public, and absolute paths)
       const cleanPath = effectiveUrl.startsWith("/") ? effectiveUrl.slice(1) : effectiveUrl;
@@ -732,15 +806,28 @@ async function resolveImageBytes(
         path.join(process.cwd(), effectiveUrl),
         effectiveUrl,
       ];
+      console.log(
+        `[WanVideoService] Debug: effectiveUrl=${effectiveUrl}, cleanPath=${cleanPath}, cwd=${process.cwd()}, candidatePaths=${JSON.stringify(candidatePaths)}`,
+      );
 
       for (const p of candidatePaths) {
         if (fs.existsSync(p)) {
+          console.log(`[WanVideoService] Found path: ${p}`);
           try {
-            buf = fs.readFileSync(p);
+            const fileContent = fs.readFileSync(p);
+            // If the file is a text file that contains base64, convert it
+            const contentStr = fileContent.toString().trim();
+            if (/^[A-Za-z0-9+/=]+$/.test(contentStr) && contentStr.length > 100) {
+              buf = decodeBase64ToBuffer(contentStr);
+            } else {
+              buf = fileContent;
+            }
             if (buf.length > 0) break;
           } catch {
             // continue
           }
+        } else {
+          console.log(`[WanVideoService] Path not found: ${p}`);
         }
       }
 
@@ -767,30 +854,7 @@ async function resolveImageBytes(
       buf = Buffer.from(arrayBuf);
     }
   } else if (effectiveBase64) {
-    let clean = effectiveBase64;
-    // Strip Data URL scheme if present (e.g., data:image/png;base64,...)
-    if (clean.includes("base64,")) {
-      clean = clean.split("base64,")[1] || clean;
-    }
-
-    // Clean URI encoding artifacts
-    if (clean.includes("%")) {
-      try {
-        clean = decodeURIComponent(clean);
-      } catch {
-        // ignore
-      }
-    }
-
-    // Clean any whitespace, carriage returns, or transport newlines
-    clean = clean.replace(/[\r\n\t\s]/g, "");
-
-    // Repair accidental conversion of '+' into space
-    if (clean.includes(" ")) {
-      clean = clean.replace(/ /g, "+");
-    }
-
-    buf = Buffer.from(clean, "base64");
+    buf = decodeBase64ToBuffer(effectiveBase64);
   } else {
     throw new Error("لم يتم تمرير بيانات الصورة. يجب توفير إما imageBase64 أو imageUrl.");
   }
@@ -817,7 +881,9 @@ async function resolveImageBytes(
   try {
     const sharpFn = await loadSharpModule();
     if (!sharpFn) {
-      console.warn("[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.");
+      console.warn(
+        "[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.",
+      );
       return {
         buffer: buf,
         mime: sig.mime,
@@ -825,7 +891,7 @@ async function resolveImageBytes(
       };
     }
 
-    const sharpImg = sharpFn(buf, { failOnError: false } as Record<string, unknown>);
+    const sharpImg = sharpFn(buf, { failOn: "none" } as Record<string, unknown>);
     const meta = await sharpImg.metadata();
 
     if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {

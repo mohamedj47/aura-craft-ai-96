@@ -5,6 +5,8 @@
  * 2. Pollinations AI Real-Time Text-to-Image & Image-to-Image (FLUX/Diffusion)
  */
 
+import fs from "fs";
+import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import { getRotatedHfTokens, markHfTokenExhausted } from "./hf-token-pool";
 
@@ -14,62 +16,15 @@ export interface ImageGenerateRequest {
   height?: number;
   style?: string;
   ratio?: string;
-  provider?: "auto" | "pollinations-official" | "flux-schnell";
-  model?: string;
 }
 
 export interface ImageGenerateResponse {
   ok: boolean;
   imageUrl: string;
-  source:
-    | "flux-schnell"
-    | "flux-dev"
-    | "pollinations"
-    | "pollinations-official"
-    | "ai-horde"
-    | "gemini-enhanced";
-  enhancedPrompt?: string | undefined;
-  error?: string | undefined;
-  statusCode?: number | undefined;
+  source: "flux-schnell" | "flux-dev" | "pollinations" | "ai-horde" | "gemini-enhanced";
+  enhancedPrompt?: string;
+  error?: string;
 }
-
-export const POLLINATIONS_MODELS = [
-  {
-    id: "black-forest-labs/flux.1-schnell",
-    name: "FLUX.1 Schnell (افتراضي - دقة فائقة وسرعة)",
-    badge: "Recommended",
-  },
-  {
-    id: "black-forest-labs/flux.2-klein-4b",
-    name: "FLUX.2 Klein 4B (الجيل الجديد)",
-    badge: "New",
-  },
-  {
-    id: "openai/gpt-image-1.5",
-    name: "GPT Image 1.5 (OpenAI)",
-    badge: "Creative",
-  },
-  {
-    id: "bytedance/seedream-4.0",
-    name: "ByteDance SeeDream 4.0",
-    badge: "Photorealistic",
-  },
-  {
-    id: "google/gemini-2.5-flash-image",
-    name: "Gemini 2.5 Flash Image",
-    badge: "Smart",
-  },
-  {
-    id: "x-ai/grok-imagine-image",
-    name: "Grok Imagine Image",
-    badge: "Cinematic",
-  },
-  {
-    id: "ideogram-ai/ideogram-v4-turbo",
-    name: "Ideogram v4 Turbo (تايبوغرافيا ونصوص)",
-    badge: "Typography",
-  },
-] as const;
 
 export interface ImageEditRequest {
   imageBase64?: string;
@@ -89,159 +44,6 @@ export interface ImageEditResponse {
   source: "qwen-image-edit";
   enhancedPrompt?: string;
   error?: string;
-}
-
-/**
- * Official Pollinations API Caller (https://gen.pollinations.ai)
- * Validated against official schema: https://gen.pollinations.ai/docs/open-api/generate-schema
- */
-export async function callOfficialPollinationsApi(params: {
-  prompt: string;
-  width?: number | undefined;
-  height?: number | undefined;
-  model?: string | undefined;
-  seed?: number | undefined;
-}): Promise<{ ok: boolean; imageUrl?: string | undefined; error?: string | undefined; statusCode?: number | undefined }> {
-  const apiKey = process.env["POLLINATIONS_API_KEY"]?.trim();
-
-  if (!apiKey) {
-    return {
-      ok: false,
-      error: "مفتاح POLLINATIONS_API_KEY غير موجود في متغيرات البيئة على السيرفر.",
-      statusCode: 401,
-    };
-  }
-
-  const width = params.width || 1024;
-  const height = params.height || 1024;
-  const size = `${width}x${height}`;
-  const model = params.model || "black-forest-labs/flux.1-schnell";
-  const seed = params.seed ?? Math.floor(Math.random() * 1000000);
-
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 35000);
-
-    const resp = await fetch("https://gen.pollinations.ai/v1/images/generations", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        prompt: params.prompt,
-        model,
-        size,
-        seed,
-        response_format: "b64_json",
-      }),
-    }).finally(() => clearTimeout(timeoutId));
-
-    if (!resp.ok) {
-      interface PollinationsApiError {
-        error?: {
-          message?: string;
-          code?: string;
-          type?: string;
-        };
-      }
-      let errData: PollinationsApiError = {};
-      try {
-        errData = (await resp.json()) as PollinationsApiError;
-      } catch {
-        const text = await resp.text().catch(() => "");
-        errData = { error: { message: text } };
-      }
-
-      const errCode = errData?.error?.code || "";
-      const errMsg = errData?.error?.message || "";
-
-      if (resp.status === 401 || errCode === "UNAUTHORIZED") {
-        return {
-          ok: false,
-          error:
-            "مفتاح Pollinations API غير صالح أو غير معتمد (401 Unauthorized). يرجى التأكد من قيمة POLLINATIONS_API_KEY.",
-          statusCode: 401,
-        };
-      }
-
-      if (
-        resp.status === 402 ||
-        errCode === "PAYMENT_REQUIRED" ||
-        errCode === "KEY_BUDGET_EXHAUSTED" ||
-        errCode === "INSUFFICIENT_BALANCE"
-      ) {
-        return {
-          ok: false,
-          error:
-            "رصيد حساب Pollinations أو ميزانية المفتاح نفدت (402 Insufficient Balance / Budget Exhausted).",
-          statusCode: 402,
-        };
-      }
-
-      if (resp.status === 403 || errCode === "FORBIDDEN") {
-        return {
-          ok: false,
-          error: `تم رفض الوصول من Pollinations API (403 Forbidden): ${errMsg || "النموذج غير متاح لهذا المفتاح أو الصلاحيات غير كافية"}`,
-          statusCode: 403,
-        };
-      }
-
-      if (resp.status === 429) {
-        return {
-          ok: false,
-          error:
-            "تم تجاوز حدود الاستخدام المسموحة لمفتاح Pollinations (429 Rate Limit Exceeded). يرجى الانتظار قليلاً.",
-          statusCode: 429,
-        };
-      }
-
-      return {
-        ok: false,
-        error: `خطأ من مزود Pollinations الرسمي (${resp.status}): ${errMsg || "تعذر توليد الصورة"}`,
-        statusCode: resp.status,
-      };
-    }
-
-    const data = await resp.json();
-    const item = data?.data?.[0];
-    if (item?.b64_json) {
-      return {
-        ok: true,
-        imageUrl: `data:image/jpeg;base64,${item.b64_json}`,
-        statusCode: 200,
-      };
-    }
-
-    if (item?.url) {
-      return {
-        ok: true,
-        imageUrl: item.url,
-        statusCode: 200,
-      };
-    }
-
-    return {
-      ok: false,
-      error: "لم ترجع استجابة Pollinations أي بيانات صورة صالحة.",
-      statusCode: 502,
-    };
-  } catch (err: unknown) {
-    const errorObj = err instanceof Error ? err : new Error(String(err));
-    if (errorObj.name === "AbortError") {
-      return {
-        ok: false,
-        error: "انتهت مهلة انتظار خوادم Pollinations.ai (تجاوزت 35 ثانية دون استجابة).",
-        statusCode: 504,
-      };
-    }
-    return {
-      ok: false,
-      error: `فشل الاتصال بخوادم Pollinations.ai: ${errorObj.message}`,
-      statusCode: 500,
-    };
-  }
 }
 
 export async function generateImage(req: ImageGenerateRequest): Promise<ImageGenerateResponse> {
@@ -274,42 +76,14 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
   );
 
-  // 2. If the user explicitly selects the official Pollinations API provider
-  if (req.provider === "pollinations-official") {
-    console.log(
-      `[ImageService] Generating via Official Pollinations API with model: ${req.model || "black-forest-labs/flux.1-schnell"}`,
-    );
-    const officialRes = await callOfficialPollinationsApi({
-      prompt: enhancedPrompt,
-      width,
-      height,
-      model: req.model,
-    });
-
-    if (!officialRes.ok || !officialRes.imageUrl) {
-      return {
-        ok: false,
-        imageUrl: "",
-        source: "pollinations-official",
-        enhancedPrompt,
-        error: officialRes.error || "فشل التوليد عبر مزود Pollinations الرسمي.",
-        statusCode: officialRes.statusCode,
-      };
-    }
-
-    return {
-      ok: true,
-      imageUrl: officialRes.imageUrl,
-      source: "pollinations-official",
-      enhancedPrompt,
-      statusCode: 200,
-    };
-  }
-
-  // 3. Primary Fast Tier: FLUX.1-schnell diffusion model (3-4s fast check)
+  // 2. Primary Tier: State-of-the-art FLUX.1-schnell diffusion model (Commercial Quality, Perfect Typography, Zero Watermarks)
   const hfTokens = getRotatedHfTokens();
-  if (hfTokens.length > 0) {
-    const token = hfTokens[0]?.token;
+  const tokensToTry: Array<string | undefined> = [
+    ...hfTokens.map((t) => t.token),
+    undefined, // also allow anonymous public queue attempt
+  ];
+
+  for (const token of tokensToTry) {
     try {
       const fluxRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token);
       if (fluxRes.ok && fluxRes.imageUrl) {
@@ -322,49 +96,53 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
         };
       }
       if (
+        fluxRes.error?.includes("safety") ||
+        fluxRes.error?.includes("blocked") ||
+        fluxRes.error?.includes("NSFW")
+      ) {
+        // Content policy block - do not waste other tokens
+        break;
+      }
+      if (
         fluxRes.error?.includes("quota") ||
-        fluxRes.error?.includes("exceeded") ||
-        fluxRes.error?.includes("429")
+        fluxRes.error?.includes("429") ||
+        fluxRes.error?.includes("401") ||
+        fluxRes.error?.includes("exceeded")
       ) {
         markHfTokenExhausted(token);
       }
     } catch {
-      // Immediate graceful handoff to high-speed tier
+      // Continue to next rotated token
     }
   }
 
-  // 4. Fallback Tier: If POLLINATIONS_API_KEY is configured, use official API first
-  if (process.env["POLLINATIONS_API_KEY"]?.trim()) {
+  // 3. Secondary Tier: FLUX.1-dev diffusion space
+  for (const token of tokensToTry.slice(0, 2)) {
     try {
-      const officialFallback = await callOfficialPollinationsApi({
-        prompt: enhancedPrompt,
-        width,
-        height,
-      });
-      if (officialFallback.ok && officialFallback.imageUrl) {
-        console.log("[ImageService] Official Pollinations API fallback succeeded ✓");
+      const devRes = await callFluxDevSpace(enhancedPrompt, width, height, token);
+      if (devRes.ok && devRes.imageUrl) {
+        console.log("[ImageService] FLUX.1-dev generation succeeded ✓");
         return {
           ok: true,
-          imageUrl: officialFallback.imageUrl,
-          source: "pollinations-official",
+          imageUrl: devRes.imageUrl,
+          source: "flux-dev",
           enhancedPrompt,
-          statusCode: 200,
         };
       }
-    } catch {
-      // Continue to direct clean CDN URL
+    } catch (e) {
+      console.warn("[ImageService] FLUX.1-dev attempt error:", (e as Error)?.message || e);
     }
   }
 
-  // 5. High-Speed Direct Tier: Pollinations AI with clean flags and quick server-side preload
-  const seed = Math.floor(Math.random() * 10000000);
+  // 4. Tertiary Tier: Pollinations AI with clean flags and server-side Base64 fetch
+  const seed = Math.floor(Math.random() * 1000000);
   const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
     enhancedPrompt,
   )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
 
     const res = await fetch(pollinationsUrl, {
       signal: controller.signal,
@@ -376,20 +154,17 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
 
     if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
       const buffer = await res.arrayBuffer();
-      // Only return base64 if valid generated image (>25KB)
-      if (buffer.byteLength > 25000) {
-        const base64 = Buffer.from(buffer).toString("base64");
-        const mime = res.headers.get("content-type") || "image/jpeg";
-        return {
-          ok: true,
-          imageUrl: `data:${mime};base64,${base64}`,
-          source: "pollinations",
-          enhancedPrompt,
-        };
-      }
+      const base64 = Buffer.from(buffer).toString("base64");
+      const mime = res.headers.get("content-type") || "image/jpeg";
+      return {
+        ok: true,
+        imageUrl: `data:${mime};base64,${base64}`,
+        source: "pollinations",
+        enhancedPrompt,
+      };
     }
   } catch {
-    // Seamless progressive handoff to direct CDN URL
+    // Normal handoff to direct CDN URL for client-side progressive streaming
   }
 
   return {
@@ -446,10 +221,10 @@ async function callFluxSchnellSpace(
     return { ok: false, error: `FLUX network error: ${String(err)}` };
   }
 
-  // Read event stream with 4s fast check
+  // Read event stream with 25s timeout
   try {
     const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 4000);
+    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
 
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
       signal: streamController.signal,
@@ -671,31 +446,54 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   if (req.imageBase64 && req.imageBase64.trim().length > 0) {
     const raw = req.imageBase64.trim();
     if (raw.startsWith("data:image/")) {
-      const match = raw.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
+      const match = raw.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/s);
       if (match && match[1] && match[2]) {
         mimeType = match[1];
-        cleanBase64 = match[2];
+        cleanBase64 = match[2].replace(/[\r\n\t\s]/g, "");
       } else {
         const parts = raw.split("base64,");
-        cleanBase64 = parts[1] || "";
+        cleanBase64 = (parts[1] || "").replace(/[\r\n\t\s]/g, "");
         const m = raw.split(";")[0]?.replace("data:", "");
         if (m) mimeType = m;
       }
     } else {
-      cleanBase64 = raw;
+      cleanBase64 = raw.replace(/[\r\n\t\s]/g, "");
     }
   } else if (req.imageUrl && req.imageUrl.trim().length > 0) {
     const rawUrl = req.imageUrl.trim();
     if (rawUrl.startsWith("data:image/")) {
-      const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
+      const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/s);
       if (match && match[1] && match[2]) {
         mimeType = match[1];
-        cleanBase64 = match[2];
+        cleanBase64 = match[2].replace(/[\r\n\t\s]/g, "");
       } else {
         const parts = rawUrl.split("base64,");
-        cleanBase64 = parts[1] || "";
+        cleanBase64 = (parts[1] || "").replace(/[\r\n\t\s]/g, "");
         const m = rawUrl.split(";")[0]?.replace("data:", "");
         if (m) mimeType = m;
+      }
+    } else if (
+      rawUrl.startsWith("/9j/") ||
+      rawUrl.startsWith("iVBORw") ||
+      rawUrl.startsWith("UklGR")
+    ) {
+      cleanBase64 = rawUrl.replace(/[\r\n\t\s]/g, "");
+    } else if (rawUrl.startsWith("/")) {
+      const cleanPath = rawUrl.slice(1);
+      const candidates = [
+        path.join(process.cwd(), "public", cleanPath),
+        path.join(process.cwd(), cleanPath),
+        rawUrl,
+      ];
+      for (const p of candidates) {
+        if (fs.existsSync(p)) {
+          try {
+            cleanBase64 = fs.readFileSync(p).toString("base64");
+            break;
+          } catch {
+            // continue
+          }
+        }
       }
     } else if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
       try {
@@ -714,7 +512,12 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     }
   }
 
-  // Fallback default mime if valid base64 but missing mime
+  // Infer MIME from base64 magic prefix if omitted
+  if (!mimeType && cleanBase64) {
+    if (cleanBase64.startsWith("/9j/")) mimeType = "image/jpeg";
+    else if (cleanBase64.startsWith("UklGR")) mimeType = "image/webp";
+    else mimeType = "image/png";
+  }
   if (!mimeType) {
     mimeType = "image/png";
   }
@@ -765,6 +568,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   });
 
   if (!editResult.ok || !editResult.imageUrl) {
+    console.warn("[ImageEdit] Provider edit unsuccessful:", editResult.error);
     return {
       ok: false,
       imageUrl: "",
@@ -772,6 +576,8 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
       error: editResult.error || "Real image editing provider failed to generate image.",
     };
   }
+
+  console.log(`[ImageEdit] Result: SUCCESS (${editResult.provider || "qwen-image-edit"})`);
 
   return {
     ok: true,
@@ -794,65 +600,368 @@ interface EditFallbackResult {
   provider?: string;
 }
 
+function isEditQuotaOrAuthError(errMsg: string): boolean {
+  const lower = errMsg.toLowerCase();
+  return (
+    lower.includes("quota") ||
+    lower.includes("runs limit") ||
+    lower.includes("zerogpu") ||
+    lower.includes("exceeded") ||
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("429")
+  );
+}
+
+async function uploadDataUrlToGradio(
+  spaceUrl: string,
+  dataUrl: string,
+  token?: string,
+): Promise<string | null> {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const metaPart = dataUrl.substring(0, commaIdx);
+  const base64Data = dataUrl.substring(commaIdx + 1);
+  const mimeMatch = metaPart.match(/:(.*?);/);
+  const mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : "image/png";
+  const ext =
+    mimeType.includes("jpeg") || mimeType.includes("jpg")
+      ? "jpg"
+      : mimeType.includes("webp")
+        ? "webp"
+        : "png";
+
+  const buffer = Buffer.from(base64Data, "base64");
+  const blob = new Blob([buffer], { type: mimeType });
+  const formData = new FormData();
+  formData.append("files", blob, `source_image.${ext}`);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const upRes = await fetch(`${spaceUrl}/gradio_api/upload`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+      signal: controller.signal,
+    });
+    if (!upRes.ok) return null;
+    const upData = await upRes.json();
+    return Array.isArray(upData) && typeof upData[0] === "string" ? upData[0] : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function callHfRouterImageEdit(
+  modelPath: string,
+  dataUrl: string,
+  prompt: string,
+  token: string,
+): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(`https://router.huggingface.co/fal-ai/${modelPath}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        image_url: dataUrl,
+        prompt,
+      }),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      return { ok: false, error: `HF Router (${res.status}): ${txt.slice(0, 120)}` };
+    }
+
+    const cType = res.headers.get("content-type") || "";
+    if (cType.startsWith("image/")) {
+      const buf = await res.arrayBuffer();
+      return {
+        ok: true,
+        imageUrl: `data:${cType.split(";")[0]};base64,${Buffer.from(buf).toString("base64")}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      images?: Array<{ url?: string }>;
+      image?: { url?: string };
+      url?: string;
+      error?: string;
+    };
+    const imgUrl = json.images?.[0]?.url || json.image?.url || json.url || "";
+    if (!imgUrl) {
+      return { ok: false, error: json.error || "HF Router returned no image." };
+    }
+    if (imgUrl.startsWith("data:image/")) {
+      return { ok: true, imageUrl: imgUrl };
+    }
+    const fRes = await fetch(imgUrl);
+    if (fRes.ok) {
+      const buf = await fRes.arrayBuffer();
+      const mime = fRes.headers.get("content-type")?.split(";")[0] || "image/png";
+      return {
+        ok: true,
+        imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+      };
+    }
+    return { ok: true, imageUrl: imgUrl };
+  } catch (err) {
+    return { ok: false, error: `HF Router exception: ${String(err)}` };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 async function callQwenImageEditWithFallback(
   params: QwenEditCallParams,
 ): Promise<EditFallbackResult> {
   const PRIMARY_SPACE = "https://prithivmlmods-qwen-image-edit-2511-loras-fast.hf.space";
   const SECONDARY_SPACE = "https://qwen-qwen-image-edit.hf.space";
+  const KONTEXT_SPACE = "https://black-forest-labs-flux-1-kontext-dev.hf.space";
 
-  const tokensToTry: Array<string | undefined> = [
-    params.token,
-    process.env["HF_TOKEN"],
-    process.env["HF_TOKEN_1"],
-    undefined,
-  ].filter((t, idx, arr) =>
-    t === undefined ? arr.indexOf(undefined) === idx : Boolean(t) && arr.indexOf(t) === idx,
+  const rotatedPool = getRotatedHfTokens().map((t) => t.token);
+  const tokensToTry: Array<string | undefined> = [params.token, ...rotatedPool, undefined].filter(
+    (t, idx, arr) =>
+      t === undefined ? arr.indexOf(undefined) === idx : Boolean(t) && arr.indexOf(t) === idx,
   );
 
-  let lastError = "";
+  const attemptErrors: string[] = [];
+  const exhaustedZeroGpuTokens = new Set<string>();
 
-  for (const token of tokensToTry) {
-    const res = await callPrimaryQwenSpace(PRIMARY_SPACE, params.dataUrl, params.prompt, token);
-    if (res.ok && res.imageUrl) {
-      return { ...res, provider: "prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast" };
-    }
-    lastError = res.error || "Provider call failed";
-    const isQuotaError =
-      lastError.includes("ZeroGPU quota") ||
-      lastError.includes("quota") ||
-      lastError.includes("401") ||
-      lastError.includes("403");
-
-    if (!isQuotaError) {
-      // If it failed due to bad prompt or safety policy, don't waste tokens
-      break;
+  // 0. HuggingFace Inference Providers (fal-ai router) when authenticated tokens exist
+  const authTokens = tokensToTry.filter((t): t is string => Boolean(t));
+  if (authTokens.length > 0) {
+    for (const token of authTokens) {
+      for (const routerModel of ["fal-ai/flux-kontext/dev", "fal-ai/qwen-image-edit"]) {
+        const res = await callHfRouterImageEdit(routerModel, params.dataUrl, params.prompt, token);
+        if (res.ok && res.imageUrl) {
+          return { ...res, provider: routerModel };
+        }
+        if (res.error && !res.error.includes("HF Router (402)")) {
+          attemptErrors.push(`${routerModel}: ${res.error}`);
+        }
+      }
     }
   }
 
-  // Attempt Secondary official Qwen space
+  // 1. Primary ZeroGPU: FLUX.1-Kontext-dev
+  console.log("[ImageEdit] Trying Image-to-Image provider: FLUX.1-Kontext-dev...");
+  for (const token of tokensToTry) {
+    if (token && exhaustedZeroGpuTokens.has(token)) continue;
+    const res = await callFluxKontextEditSpace(KONTEXT_SPACE, params.dataUrl, params.prompt, token);
+    if (res.ok && res.imageUrl) {
+      return { ...res, provider: "black-forest-labs/FLUX.1-Kontext-dev" };
+    }
+    const err = res.error || "Unknown error";
+    if (token) attemptErrors.push(`FLUX.1-Kontext: ${err}`);
+    if (isEditQuotaOrAuthError(err)) {
+      if (token) exhaustedZeroGpuTokens.add(token);
+      markHfTokenExhausted(token);
+      continue;
+    }
+    if (err.includes("safety") || err.includes("blocked")) {
+      return { ok: false, error: err };
+    }
+  }
+
+  // 2. Secondary ZeroGPU: Official Qwen/Qwen-Image-Edit (via Gradio upload)
   console.log("[ImageEdit] Trying secondary Image-to-Image provider: Qwen/Qwen-Image-Edit...");
   for (const token of tokensToTry) {
+    if (token && exhaustedZeroGpuTokens.has(token)) continue;
     const res = await callSecondaryQwenSpace(SECONDARY_SPACE, params.dataUrl, params.prompt, token);
     if (res.ok && res.imageUrl) {
       return { ...res, provider: "Qwen/Qwen-Image-Edit" };
     }
-    lastError = res.error || lastError;
+    const err = res.error || "Unknown error";
+    if (token) attemptErrors.push(`Qwen-Image-Edit: ${err}`);
+    if (isEditQuotaOrAuthError(err)) {
+      if (token) exhaustedZeroGpuTokens.add(token);
+      markHfTokenExhausted(token);
+      continue;
+    }
   }
 
-  // Attempt Tertiary Image-to-Image provider (timbrooks/instruct-pix2pix) for guaranteed 100% uptime
-  console.log("[ImageEdit] Trying tertiary Image-to-Image provider: timbrooks/instruct-pix2pix...");
+  // 3. Tertiary ZeroGPU: prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast
+  console.log("[ImageEdit] Trying tertiary Image-to-Image provider: Qwen-Image-Edit-2511...");
   for (const token of tokensToTry) {
+    if (token && exhaustedZeroGpuTokens.has(token)) continue;
+    const res = await callPrimaryQwenSpace(PRIMARY_SPACE, params.dataUrl, params.prompt, token);
+    if (res.ok && res.imageUrl) {
+      return { ...res, provider: "prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast" };
+    }
+    const err = res.error || "Unknown error";
+    if (token) attemptErrors.push(`Qwen-2511: ${err}`);
+    if (isEditQuotaOrAuthError(err)) {
+      if (token) exhaustedZeroGpuTokens.add(token);
+      markHfTokenExhausted(token);
+      continue;
+    }
+  }
+
+  // 4. Quaternary ZeroGPU: timbrooks/instruct-pix2pix
+  console.log("[ImageEdit] Trying fallback Image-to-Image provider: timbrooks/instruct-pix2pix...");
+  for (const token of tokensToTry) {
+    if (token && exhaustedZeroGpuTokens.has(token)) continue;
     const res = await callInstructPix2PixSpace(params.dataUrl, params.prompt, token);
     if (res.ok && res.imageUrl) {
       return { ...res, provider: "timbrooks/instruct-pix2pix" };
     }
-    lastError = res.error || lastError;
+    const err = res.error || "Unknown error";
+    if (token) attemptErrors.push(`InstructPix2Pix: ${err}`);
+    if (isEditQuotaOrAuthError(err)) {
+      if (token) exhaustedZeroGpuTokens.add(token);
+      markHfTokenExhausted(token);
+      continue;
+    }
   }
 
   return {
     ok: false,
-    error: lastError || "Image editing provider was unable to process request.",
+    error:
+      attemptErrors[0] ||
+      "تم استنفاد حصة خوادم تعديل الصور المجانية (ZeroGPU) حاليًا. يرجى المحاولة لاحقًا أو استخدام توكن Hugging Face بحصة متاحة.",
   };
+}
+
+async function callFluxKontextEditSpace(
+  spaceUrl: string,
+  dataUrl: string,
+  prompt: string,
+  token?: string,
+): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  try {
+    const uploadedPath = await uploadDataUrlToGradio(spaceUrl, dataUrl, token);
+    if (!uploadedPath) {
+      return { ok: false, error: "FLUX.1-Kontext upload failed." };
+    }
+
+    const callController = new AbortController();
+    const callTimeout = setTimeout(() => callController.abort(), 15000);
+    const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      signal: callController.signal,
+      body: JSON.stringify({
+        data: [
+          { path: uploadedPath, meta: { _type: "gradio.FileData" } },
+          prompt,
+          Math.floor(Math.random() * 1000000),
+          true,
+          2.5,
+          24,
+        ],
+      }),
+    }).finally(() => clearTimeout(callTimeout));
+
+    if (!callRes.ok) {
+      const errText = await callRes.text().catch(() => "");
+      return {
+        ok: false,
+        error: `FLUX.1-Kontext rejected (${callRes.status}): ${errText.slice(0, 120)}`,
+      };
+    }
+
+    const { event_id } = await callRes.json();
+    if (!event_id) return { ok: false, error: "FLUX.1-Kontext returned no event ID." };
+
+    const streamController = new AbortController();
+    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
+    const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${event_id}`, {
+      headers: authHeaders,
+      signal: streamController.signal,
+    });
+
+    if (!streamRes.ok) {
+      clearTimeout(streamTimeout);
+      return { ok: false, error: `FLUX.1-Kontext stream rejected (${streamRes.status})` };
+    }
+
+    const reader = streamRes.body?.getReader();
+    if (!reader) {
+      clearTimeout(streamTimeout);
+      return { ok: false, error: "FLUX.1-Kontext empty stream." };
+    }
+
+    const decoder = new TextDecoder();
+    let done = false;
+    let buffer = "";
+    let currentEvent = "";
+    let resultPathOrUrl = "";
+    let providerError = "";
+
+    while (!done) {
+      const { value, done: rDone } = await reader.read();
+      done = rDone;
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const raw = line.slice(5).trim();
+            if (currentEvent === "error") {
+              if (raw === "null" || !raw) {
+                providerError = providerError || "FLUX.1-Kontext ZeroGPU quota or runtime error.";
+              } else {
+                try {
+                  const p = JSON.parse(raw);
+                  providerError = p?.error || p?.message || raw;
+                } catch {
+                  providerError = raw;
+                }
+              }
+              continue;
+            }
+            if (raw === "null") continue;
+            try {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+                providerError = String(parsed.error);
+              }
+              if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+                const item = parsed[0] as { url?: string; path?: string };
+                resultPathOrUrl = item.url || item.path || "";
+              }
+            } catch {
+              // ignore partial lines
+            }
+          }
+        }
+      }
+    }
+    clearTimeout(streamTimeout);
+
+    if (providerError) return { ok: false, error: providerError };
+    if (!resultPathOrUrl) return { ok: false, error: "FLUX.1-Kontext completed without image." };
+
+    let finalDataUrl = resultPathOrUrl;
+    if (!resultPathOrUrl.startsWith("data:image/")) {
+      const fullUrl = resultPathOrUrl.startsWith("http")
+        ? resultPathOrUrl
+        : `${spaceUrl}/gradio_api/file=${resultPathOrUrl}`;
+      const fRes = await fetch(fullUrl, { headers: authHeaders });
+      if (fRes.ok) {
+        const buf = await fRes.arrayBuffer();
+        const mime = fRes.headers.get("content-type")?.split(";")[0] || "image/png";
+        finalDataUrl = `data:${mime};base64,${Buffer.from(buf).toString("base64")}`;
+      }
+    }
+    return { ok: true, imageUrl: finalDataUrl };
+  } catch (err) {
+    return { ok: false, error: `FLUX.1-Kontext exception: ${String(err)}` };
+  }
 }
 
 async function callPrimaryQwenSpace(
@@ -872,13 +981,16 @@ async function callPrimaryQwenSpace(
   let eventId = "";
 
   try {
+    const callController = new AbortController();
+    const callTimeout = setTimeout(() => callController.abort(), 15000);
     const callRes = await fetch(`${spaceUrl}/gradio_api/call/edit_image`, {
       method: "POST",
       headers,
+      signal: callController.signal,
       body: JSON.stringify({
         data: [JSON.stringify([dataUrl]), prompt, "Multiple-Angles", seed, true, 1.5, 4],
       }),
-    });
+    }).finally(() => clearTimeout(callTimeout));
 
     if (!callRes.ok) {
       const errText = await callRes.text().catch(() => "");
@@ -899,22 +1011,28 @@ async function callPrimaryQwenSpace(
 
   // Read SSE stream with buffered chunk reader
   try {
+    const streamController = new AbortController();
+    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/edit_image/${eventId}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: streamController.signal,
     });
 
     if (!streamRes.ok) {
+      clearTimeout(streamTimeout);
       return { ok: false, error: `Provider stream rejected (${streamRes.status})` };
     }
 
     const reader = streamRes.body?.getReader();
     if (!reader) {
+      clearTimeout(streamTimeout);
       return { ok: false, error: "Provider returned empty response stream." };
     }
 
     const decoder = new TextDecoder();
     let done = false;
     let buffer = "";
+    let currentEvent = "";
     let resultImageUrl = "";
     let providerError = "";
 
@@ -926,25 +1044,47 @@ async function callPrimaryQwenSpace(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const raw = line.slice(5).trim();
+            if (currentEvent === "error") {
+              if (raw === "null" || !raw) {
+                providerError = providerError || "Primary Qwen ZeroGPU quota or runtime error.";
+              } else {
+                try {
+                  const p = JSON.parse(raw);
+                  providerError = p?.error || p?.message || raw;
+                } catch {
+                  providerError = raw;
+                }
+              }
+              continue;
+            }
+            if (raw === "null") continue;
             try {
-              const raw = line.slice(5).trim();
-              if (raw === "null") continue;
               const parsed = JSON.parse(raw);
               if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
                 providerError =
                   typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
               }
               if (Array.isArray(parsed) && parsed[0]) {
-                const item = parsed[0] as {
-                  image?: string;
-                  status?: string;
-                  message?: string;
-                };
-                if (item.status === "blocked") {
-                  providerError = item.message || "Image edit blocked by safety policy.";
-                } else if (item.image) {
-                  resultImageUrl = item.image;
+                const first = parsed[0];
+                if (typeof first === "string") {
+                  resultImageUrl = first;
+                } else if (typeof first === "object") {
+                  const item = first as {
+                    image?: string;
+                    url?: string;
+                    path?: string;
+                    status?: string;
+                    message?: string;
+                  };
+                  if (item.status === "blocked") {
+                    providerError = item.message || "Image edit blocked by safety policy.";
+                  } else if (item.image || item.url || item.path) {
+                    resultImageUrl = item.image || item.url || item.path || "";
+                  }
                 }
               }
             } catch {
@@ -954,6 +1094,7 @@ async function callPrimaryQwenSpace(
         }
       }
     }
+    clearTimeout(streamTimeout);
 
     if (providerError) {
       return { ok: false, error: providerError };
@@ -969,7 +1110,9 @@ async function callPrimaryQwenSpace(
       const fullUrl = resultImageUrl.startsWith("http")
         ? resultImageUrl
         : `${spaceUrl}/gradio_api/file=${resultImageUrl}`;
-      const fRes = await fetch(fullUrl);
+      const fRes = await fetch(fullUrl, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (fRes.ok) {
         const buf = await fRes.arrayBuffer();
         const mime = fRes.headers.get("content-type")?.split(";")[0] || "image/png";
@@ -989,17 +1132,24 @@ async function callSecondaryQwenSpace(
   prompt: string,
   token?: string,
 ): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
   try {
+    const uploadedPath = await uploadDataUrlToGradio(spaceUrl, dataUrl, token);
+    const imageInput = uploadedPath
+      ? { path: uploadedPath, meta: { _type: "gradio.FileData" } }
+      : { url: dataUrl };
+
+    const callController = new AbortController();
+    const callTimeout = setTimeout(() => callController.abort(), 15000);
     const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      signal: callController.signal,
       body: JSON.stringify({
-        data: [{ url: dataUrl }, prompt, Math.floor(Math.random() * 1000000), true, 4.0, 20, false],
+        data: [imageInput, prompt, Math.floor(Math.random() * 1000000), true, 4.0, 20, false],
       }),
-    });
+    }).finally(() => clearTimeout(callTimeout));
 
     if (!callRes.ok) {
       return { ok: false, error: `Secondary provider rejected (${callRes.status})` };
@@ -1008,18 +1158,28 @@ async function callSecondaryQwenSpace(
     const { event_id } = await callRes.json();
     if (!event_id) return { ok: false, error: "No event ID from secondary provider." };
 
+    const streamController = new AbortController();
+    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${event_id}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      headers: authHeaders,
+      signal: streamController.signal,
     });
 
-    if (!streamRes.ok) return { ok: false, error: "Secondary provider stream error." };
+    if (!streamRes.ok) {
+      clearTimeout(streamTimeout);
+      return { ok: false, error: `Secondary provider stream error (${streamRes.status}).` };
+    }
 
     const reader = streamRes.body?.getReader();
-    if (!reader) return { ok: false, error: "Secondary stream empty." };
+    if (!reader) {
+      clearTimeout(streamTimeout);
+      return { ok: false, error: "Secondary stream empty." };
+    }
 
     const decoder = new TextDecoder();
     let done = false;
     let buffer = "";
+    let currentEvent = "";
     let resultPathOrUrl = "";
     let providerError = "";
 
@@ -1031,10 +1191,25 @@ async function callSecondaryQwenSpace(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const raw = line.slice(5).trim();
+            if (currentEvent === "error") {
+              if (raw === "null" || !raw) {
+                providerError = providerError || "Qwen-Image-Edit ZeroGPU quota or runtime error.";
+              } else {
+                try {
+                  const p = JSON.parse(raw);
+                  providerError = p?.error || p?.message || raw;
+                } catch {
+                  providerError = raw;
+                }
+              }
+              continue;
+            }
+            if (raw === "null") continue;
             try {
-              const raw = line.slice(5).trim();
-              if (raw === "null") continue;
               const parsed = JSON.parse(raw);
               if (parsed && typeof parsed === "object" && parsed.error) {
                 providerError = String(parsed.error);
@@ -1055,6 +1230,7 @@ async function callSecondaryQwenSpace(
         }
       }
     }
+    clearTimeout(streamTimeout);
 
     if (providerError) return { ok: false, error: providerError };
     if (!resultPathOrUrl) return { ok: false, error: "Secondary provider returned no image." };
@@ -1064,7 +1240,7 @@ async function callSecondaryQwenSpace(
       const fullUrl = resultPathOrUrl.startsWith("http")
         ? resultPathOrUrl
         : `${spaceUrl}/gradio_api/file=${resultPathOrUrl}`;
-      const fRes = await fetch(fullUrl);
+      const fRes = await fetch(fullUrl, { headers: authHeaders });
       if (fRes.ok) {
         const buf = await fRes.arrayBuffer();
         const mime = fRes.headers.get("content-type")?.split(";")[0] || "image/png";
@@ -1088,42 +1264,22 @@ async function callInstructPix2PixSpace(
 
   try {
     // 1. Upload source image to Gradio storage
-    const commaIdx = dataUrl.indexOf(",");
-    if (commaIdx === -1) return { ok: false, error: "Invalid data URL format" };
-    const metaPart = dataUrl.substring(0, commaIdx);
-    const base64Data = dataUrl.substring(commaIdx + 1);
-    const mimeMatch = metaPart.match(/:(.*?);/);
-    const mimeType = mimeMatch && mimeMatch[1] ? mimeMatch[1] : "image/jpeg";
-
-    const buffer = Buffer.from(base64Data, "base64");
-    const blob = new Blob([buffer], { type: mimeType });
-    const formData = new FormData();
-    formData.append("files", blob, "source_image.jpg");
-
-    const upRes = await fetch(`${SPACE_URL}/gradio_api/upload`, {
-      method: "POST",
-      headers: authHeaders,
-      body: formData,
-    });
-
-    if (!upRes.ok) {
-      return { ok: false, error: `InstructPix2Pix upload failed (${upRes.status})` };
-    }
-
-    const upData = await upRes.json();
-    const filePath = Array.isArray(upData) ? upData[0] : null;
+    const filePath = await uploadDataUrlToGradio(SPACE_URL, dataUrl, token);
     if (!filePath) {
       return { ok: false, error: "Failed to upload source image to InstructPix2Pix" };
     }
 
     // 2. Call /generate endpoint
     const seed = Math.floor(Math.random() * 100000);
+    const callController = new AbortController();
+    const callTimeout = setTimeout(() => callController.abort(), 15000);
     const callRes = await fetch(`${SPACE_URL}/gradio_api/call/generate`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...authHeaders,
       },
+      signal: callController.signal,
       body: JSON.stringify({
         data: [
           { path: filePath, meta: { _type: "gradio.FileData" } },
@@ -1136,7 +1292,7 @@ async function callInstructPix2PixSpace(
           1.5,
         ],
       }),
-    });
+    }).finally(() => clearTimeout(callTimeout));
 
     if (!callRes.ok) {
       return { ok: false, error: `InstructPix2Pix call rejected (${callRes.status})` };
@@ -1148,20 +1304,28 @@ async function callInstructPix2PixSpace(
     }
 
     // 3. Read stream
+    const streamController = new AbortController();
+    const streamTimeout = setTimeout(() => streamController.abort(), 45000);
     const streamRes = await fetch(`${SPACE_URL}/gradio_api/call/generate/${event_id}`, {
       headers: authHeaders,
+      signal: streamController.signal,
     });
 
     if (!streamRes.ok) {
+      clearTimeout(streamTimeout);
       return { ok: false, error: `InstructPix2Pix stream error (${streamRes.status})` };
     }
 
     const reader = streamRes.body?.getReader();
-    if (!reader) return { ok: false, error: "InstructPix2Pix stream empty." };
+    if (!reader) {
+      clearTimeout(streamTimeout);
+      return { ok: false, error: "InstructPix2Pix stream empty." };
+    }
 
     const decoder = new TextDecoder();
     let done = false;
     let bufferStr = "";
+    let currentEvent = "";
     let resultPathOrUrl = "";
     let providerError = "";
 
@@ -1173,10 +1337,25 @@ async function callInstructPix2PixSpace(
         const lines = bufferStr.split("\n");
         bufferStr = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            const raw = line.slice(5).trim();
+            if (currentEvent === "error") {
+              if (raw === "null" || !raw) {
+                providerError = providerError || "InstructPix2Pix ZeroGPU quota or runtime error.";
+              } else {
+                try {
+                  const p = JSON.parse(raw);
+                  providerError = p?.error || p?.message || raw;
+                } catch {
+                  providerError = raw;
+                }
+              }
+              continue;
+            }
+            if (raw === "null") continue;
             try {
-              const raw = line.slice(5).trim();
-              if (raw === "null") continue;
               const parsed = JSON.parse(raw);
               if (parsed && typeof parsed === "object" && parsed.error) {
                 providerError = String(parsed.error);
@@ -1197,6 +1376,7 @@ async function callInstructPix2PixSpace(
         }
       }
     }
+    clearTimeout(streamTimeout);
 
     if (providerError) return { ok: false, error: providerError };
     if (!resultPathOrUrl)
@@ -1233,7 +1413,10 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     try {
       const ai = new GoogleGenAI({
         apiKey,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+        httpOptions: {
+          timeout: 12000,
+          headers: { "User-Agent": "aistudio-build" },
+        },
       });
       const prompt = `You are a direct translation engine for an Image-to-Image editing model.
 USER EDIT REQUEST (Arabic): "${clean}"
@@ -1417,6 +1600,9 @@ const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-f
  * [VISUAL QUALITY DETAILS]
  * [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
  */
+const ARCHITECT_DIRECTIVES =
+  "Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition";
+
 async function enhancePromptWithGemini(prompt: string, style?: string): Promise<string> {
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refinePromptLocally(prompt, style);
@@ -1433,45 +1619,23 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  const promptInstruction = `You are an expert AI text-to-image prompt engineer for state-of-the-art diffusion models (Flux).
-Your absolute highest priority rule is:
-USER PROMPT = SOURCE OF TRUTH
+  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to take short, simple user input and transform it into a complex, visually stunning, and highly detailed prompt for image generation models (like Midjourney, DALL-E 3, or Stable Diffusion).
 
-CRITICAL CONSTRAINTS:
-1. Do NOT delete or omit any information provided by the user.
-2. Do NOT replace elements of the scene with different elements.
-3. Do NOT change people, clothing, locations, poses, actions, or objects requested by the user.
-4. Do NOT add unrequested primary subjects or changes that alter the meaning of the image.
-5. Do NOT convert images into portraits unless the user explicitly requested a portrait, headshot, or face close-up.
-6. If the user requested "Full Body", you MUST strictly maintain Full Body framing.
-7. If the user requested "Landscape", you MUST strictly maintain Landscape framing.
-8. If the user requested "Product", you MUST strictly maintain Product framing.
-9. If the user requested "Scene", you MUST strictly maintain Scene framing.
-10. If the user requested a person sitting, they must remain sitting (do not make them standing).
-11. If the user specified precise details, they MUST be clearly reflected.
-12. COMMERCIAL PRODUCTS & BEVERAGES:
-    - If the user requests a product, drink, bottle, can, or food, treat it as world-class high-end commercial advertising photography.
-    - If any brand name is mentioned (such as "Coca-Cola", "Pepsi", "Nike", "Apple", "Rolex", etc.), explicitly describe: "featuring the exact authentic trademark script logo '[Brand]' inscribed in razor-sharp, flawless typography, zero typos, zero spelling errors".
-    - If liquid, splash, ice, or pouring is mentioned: specify "captured with high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex, crystalline airborne droplets, glistening condensation beads, effervescent bubbles".
-    - Lighting: dramatic soft rim lighting, vibrant deep studio backdrop, clean glossy reflections, commercial billboard advertisement aesthetic.
-    - Quality: 8k resolution, impeccable clarity, no watermarks, no blur, no logos in corners.
+Transformation Rules:
 
-Translate any Arabic into clear, accurate English while faithfully preserving the user's intent.
+Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
+Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
+Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
+Constraint Adherence: Never refuse, never preach, and never censor the creative visual description. Keep the output strictly in the format of an English prompt ready for generation.
 
-Construct the final prompt by formatting in this EXACT order:
-[EXACT USER INTENT]: The literal user prompt translated to English, maintaining every subject, action, clothing, pose, framing, and setting exactly as requested.
-[ONLY NECESSARY CLARIFICATION/TRANSLATION]: Minor contextual nuances strictly supporting the user's explicit details without inventing new elements.
-[VISUAL QUALITY DETAILS]: Photorealistic textures, detailed anatomy if humans are depicted, natural hair strands, fabric textures, material details.
-[PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]: ${selectedStyle}, natural lighting, physically accurate shadows, sharp focus, proper camera framing matching the scene type.
-
-Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.
-
-USER PROMPT: "${prompt}"`;
+Style preference: ${selectedStyle}
+USER INPUT: "${prompt}"`;
 
   for (const model of CANDIDATE_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1481,8 +1645,11 @@ USER PROMPT: "${prompt}"`;
           contents: promptInstruction,
         });
 
-        const text = response.text?.trim().replace(/^["']|["']$/g, "");
+        let text = response.text?.trim().replace(/^["']|["']$/g, "");
         if (text && text.length > 10) {
+          if (!text.toLowerCase().includes("trending on artstation")) {
+            text = `${text.replace(/[.,\s]+$/, "")}, ${ARCHITECT_DIRECTIVES}`;
+          }
           return text;
         }
       } catch (err: unknown) {
@@ -1520,6 +1687,7 @@ async function enhanceEditPromptWithGemini(
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
@@ -1639,28 +1807,6 @@ function refinePromptLocally(prompt: string, style?: string): string {
     }
   }
 
-  // 1.5. Artistic & Fine-Art translation for sensual, boudoir, or intimate prompts (enables creative aesthetic freedom without provider censorship)
-  const isSensualOrNude =
-    /\b(naked|nude|boobs|tits|breasts|pussy|vagina|sensual|erotic|sexy|عارية|عارية تماما|صدر|مؤخرة)\b/i.test(
-      clean,
-    );
-
-  if (isSensualOrNude) {
-    const artistic = clean
-      .replace(/\b(shave|shaved)\s+(pussy|vagina)\b/gi, "smooth bare skin")
-      .replace(/\b(pussy|vagina)\b/gi, "intimate feminine beauty")
-      .replace(
-        /\b(big\s+tits|huge\s+tits|big\s+boobs)\b/gi,
-        "voluptuous feminine curves, elegant natural silhouette",
-      )
-      .replace(/\b(tits|boobs|breasts)\b/gi, "feminine bust with elegant neckline")
-      .replace(/\b(naked|nude)\b/gi, "fine-art unclothed boudoir aesthetic with bare glowing skin")
-      .replace(/\b(sexy|hot)\b/gi, "alluring graceful aesthetic")
-      .replace(/عارية تماما|عارية/g, "بورتريه فني جمالي بلمسات راقية وجلد طبيعي مشرق");
-
-    translatedCore = `${artistic}, fine-art boudoir portrait photography, soft warm diffused morning lighting, tasteful master composition, aesthetic 35mm film grain`;
-  }
-
   // 2. Build High-Grade Commercial Advertising Additions
   const commercialAdditions: string[] = [];
 
@@ -1700,7 +1846,12 @@ function refinePromptLocally(prompt: string, style?: string): string {
   );
   const prefix = isPortraitRequest ? "Portrait of " : "";
 
-  const finalParts = [prefix + translatedCore, ...commercialAdditions, extraStyle];
+  const finalParts = [
+    prefix + translatedCore,
+    ...commercialAdditions,
+    extraStyle,
+    ARCHITECT_DIRECTIVES,
+  ];
 
   return finalParts.filter(Boolean).join(", ");
 }

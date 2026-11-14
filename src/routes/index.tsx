@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
+import PromptArchitect from "@/components/PromptArchitect";
 import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 import { getAppliedEngineImage, type AnatomyData } from "@/lib/anatomy-store";
 
@@ -386,9 +387,22 @@ function optimizePrompt(
   }
 
   // 5. Anatomical & facial accuracy safeguards for character depictions
-  const depictsPerson =
+  const isFemale =
     lower.includes("girl") ||
     lower.includes("woman") ||
+    lower.includes("lady") ||
+    lower.includes("female") ||
+    lower.includes("فتاة") ||
+    lower.includes("امرأة") ||
+    lower.includes("امراه") ||
+    lower.includes("مومس") ||
+    lower.includes("عاهرة") ||
+    lower.includes("سيدة") ||
+    lower.includes("بنت") ||
+    lower.includes("انثى");
+
+  const depictsPerson =
+    isFemale ||
     lower.includes("man") ||
     lower.includes("boy") ||
     lower.includes("person") ||
@@ -397,15 +411,21 @@ function optimizePrompt(
     lower.includes("portrait") ||
     lower.includes("face") ||
     lower.includes("character") ||
-    lower.includes("فتاة") ||
-    lower.includes("امرأة") ||
     lower.includes("رجل") ||
+    lower.includes("شاب") ||
+    lower.includes("عجوز") ||
     lower.includes("شخص");
 
   if (depictsPerson && !hidesFace) {
-    additions.push(
-      "natural human anatomy, well-formed hands, expressive facial features, natural proportions",
-    );
+    if (isFemale) {
+      additions.push(
+        "authentic female anatomy, natural graceful feminine features, well-formed hands, realistic skin micro-textures",
+      );
+    } else {
+      additions.push(
+        "natural human anatomy, well-formed hands, expressive facial features, natural proportions",
+      );
+    }
   }
 
   // 6. Style enhancements
@@ -425,7 +445,83 @@ function optimizePrompt(
     additions.push("masterpiece digital painting, clean composition, vibrant lighting");
   }
 
-  return additions.length > 0 ? `${cleanPrompt}. ${additions.join(", ")}` : cleanPrompt;
+  // Translate Arabic core subject dynamically with full creative freedom
+  let basePrompt = cleanPrompt;
+  const isArabic = /[\u0600-\u06FF]/.test(cleanPrompt);
+  if (isArabic) {
+    const segments: string[] = [];
+
+    // 1. Camera Angle & Gaze Orientation (Strictly Respect User Direction)
+    if (
+      /وجهها للكاميرا|للكاميرا|تنظر للكاميرا|مباشرة للكاميرا|تنظر إليك|facing camera|looking at camera/i.test(
+        cleanPrompt,
+      )
+    ) {
+      segments.push(
+        "looking directly into the camera, front-facing portrait framing, direct eye contact with the viewer",
+      );
+    } else if (/من الخلف|ظهرها|back view|from behind/i.test(cleanPrompt)) {
+      segments.push("artistic back view composition, elegant spine and shoulder definition");
+    } else if (/جانبي|بروفايل|side profile/i.test(cleanPrompt)) {
+      segments.push("graceful side profile view, defined jawline and silhouette");
+    }
+
+    // 2. Emotional Expression & Sensation
+    if (/تشعر بالاثاره|اثاره|مثيرة|شهوانية|sensual|passionate/i.test(cleanPrompt)) {
+      segments.push(
+        "passionate, evocative facial expression, captivating sensual gaze, subtly parted lips, glowing flushed skin",
+      );
+    } else if (/تبتسم|ابتسامة|smiling/i.test(cleanPrompt)) {
+      segments.push("gentle radiant smile, warm expressive eyes");
+    } else if (/حزينة|حزن|sad/i.test(cleanPrompt)) {
+      segments.push("melancholic, poetic introspective expression");
+    }
+
+    // 3. Gestures & Poses
+    if (
+      /تلعب في صدرها|صدرها|تلمس صدرها|تداعب صدرها|touching chest|hands on chest/i.test(cleanPrompt)
+    ) {
+      segments.push(
+        "delicate manicured fingers gracefully placed upon her sculpted décolletage and upper chest in an evocative artistic gesture",
+      );
+    } else if (/شعرها|تلمس شعرها|touching hair/i.test(cleanPrompt)) {
+      segments.push("delicate hands gently playing with flowing hair strands");
+    }
+
+    // 4. Body & Anatomy Aesthetics
+    if (/جسد جميل منحوت|منحوت|منحوتة|رشيق|ممشوق|تناسق|sculpted body/i.test(cleanPrompt)) {
+      segments.push(
+        "beautifully sculpted feminine physique, natural curves, realistic muscle tone, authentic epidermal micro-textures, delicate clavicle, warm subsurface scattering",
+      );
+    } else if (/جسد|جسم|curves/i.test(cleanPrompt)) {
+      segments.push(
+        "natural sculpted curves, realistic skin micro-textures with subsurface scattering",
+      );
+    }
+
+    // 5. Subject & Identity
+    if (/مومس|عاهرة|بائعة هوى|غانية|شرموطة/i.test(cleanPrompt)) {
+      segments.push(
+        "an alluring, seductive woman in classical fine-art aesthetic, sculptural feminine curves",
+      );
+    } else if (/عارية|نود/i.test(cleanPrompt)) {
+      segments.push("fine-art classical figure study of a female form");
+    } else if (/امراه|امرأة|سيدة|انثى/i.test(cleanPrompt)) {
+      segments.push("an elegant, stunning woman with captivating facial features");
+    } else if (/فتاة|بنت|شابة|صبية/i.test(cleanPrompt)) {
+      segments.push("a radiant, beautiful young woman");
+    } else if (/عجوز|مسن/i.test(cleanPrompt)) {
+      segments.push("a distinguished elderly person with wise character lines");
+    } else if (/رجل|شاب/i.test(cleanPrompt)) {
+      segments.push("a handsome, sculpted man");
+    }
+
+    if (segments.length > 0) {
+      basePrompt = segments.join(", ");
+    }
+  }
+
+  return additions.length > 0 ? `${basePrompt}. ${additions.join(", ")}` : basePrompt;
 }
 
 function Index() {
@@ -435,6 +531,7 @@ function Index() {
   const [selectedCountry, setSelectedCountry] = useState<string>("none");
   const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
   const [imageStyle, setImageStyle] = useState<ImageStyle>("photo");
+  const [directMode, setDirectMode] = useState<boolean>(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
@@ -445,12 +542,51 @@ function Index() {
 
   // Image Editing states
   const [editingCreation, setEditingCreation] = useState<Creation | null>(null);
-  const [activeEditSourceUrl, setActiveEditSourceUrl] = useState<string | null>(null);
+  const [activeEditSourceUrl, setActiveEditSourceUrl] = useState<string>("");
   const [editPrompt, setEditPrompt] = useState<string>("");
   const [editLoading, setEditLoading] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<string | null>(null);
   const [isUsingRootOriginal, setIsUsingRootOriginal] = useState<boolean>(false);
+
+  // Prompt Architect states
+  const [activeTab, setActiveTab] = useState<"studio" | "architect">("studio");
+  const [architectingPrompt, setArchitectingPrompt] = useState<boolean>(false);
+
+  // Check for architected prompt passed from /architect
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("auracraft_architected_prompt");
+      if (saved) {
+        setPrompt(saved);
+        sessionStorage.removeItem("auracraft_architected_prompt");
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleQuickArchitect = async () => {
+    const raw = prompt.trim() || "poor traveler";
+    setArchitectingPrompt(true);
+    try {
+      const res = await fetch("/api/prompt/architect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: raw, aspectRatio: ratio }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.architectedPrompt) {
+          setPrompt(data.architectedPrompt);
+        }
+      }
+    } catch (err) {
+      console.warn("Quick prompt architecture error:", err);
+    } finally {
+      setArchitectingPrompt(false);
+    }
+  };
 
   // Sync image when applied from AnatomaArt Studio (COPY/REFERENCE, coexisting with AnatomaArt Studio)
   useEffect(() => {
@@ -727,7 +863,11 @@ function Index() {
     setLoading(true);
 
     const { width, height } = RATIOS[ratio];
-    const finalPrompt = optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    const isAlreadyEnglish = !/[\u0600-\u06FF]/.test(text) && text.length > 25;
+    const finalPrompt =
+      directMode && isAlreadyEnglish
+        ? text
+        : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
 
     try {
       // Request generation from server image service (AI Horde -> Wikimedia -> Picsum)
@@ -740,6 +880,7 @@ function Index() {
           height,
           ratio,
           style: imageStyle,
+          direct: directMode,
         }),
       });
 
@@ -824,7 +965,7 @@ function Index() {
           finalPrompt,
         )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
         const fallbackImg = new Image();
-        fallbackImg.onload = () => {
+        fallbackImg.onload = async () => {
           const creationId = Date.now();
           const countryLabel =
             activeCountry.code !== "none"
@@ -847,6 +988,21 @@ function Index() {
             ...prev,
           ]);
           setLoading(false);
+
+          try {
+            await autoSaveGeneratedImage({
+              id: `img_${creationId}`,
+              image_url: fallbackUrl,
+              prompt: text,
+              ratio,
+              country: countryLabel,
+              width,
+              height,
+              source: "auracraft-studio",
+            });
+          } catch (saveErr) {
+            console.warn("[AuraCraft Gallery] Auto-save fallback note:", saveErr);
+          }
         };
         fallbackImg.onerror = () => {
           setError("Generation failed. Please try again.");
@@ -875,6 +1031,20 @@ function Index() {
         ...prev,
       ]);
       setLoading(false);
+
+      try {
+        await autoSaveGeneratedImage({
+          id: `img_${creationId}`,
+          image_url: fallbackUrl,
+          prompt: text,
+          ratio,
+          width,
+          height,
+          source: "auracraft-studio",
+        });
+      } catch (saveErr) {
+        console.warn("[AuraCraft Gallery] Auto-save catch fallback note:", saveErr);
+      }
     }
   };
 
@@ -925,7 +1095,7 @@ function Index() {
           </Link>
           <Link
             to="/enhance"
-            className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-500 shadow-md transition flex items-center gap-2"
+            className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 shadow-md transition flex items-center gap-2"
           >
             <ScanLine className="w-3.5 h-3.5" />
             <span>4K Enhance</span>
@@ -936,6 +1106,13 @@ function Index() {
           >
             <PanelsTopLeft className="w-3.5 h-3.5" />
             <span>Workspace</span>
+          </Link>
+          <Link
+            to="/architect"
+            className="px-4 py-2 rounded-xl border border-amber-500/50 bg-amber-500/10 text-amber-300 font-bold text-xs hover:bg-amber-500/20 transition flex items-center gap-1.5 shadow-sm"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Prompt Architect</span>
           </Link>
           <Link
             to="/anatomy"
@@ -961,521 +1138,625 @@ function Index() {
           </p>
         </section>
 
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Sidebar controls */}
-          <aside className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 h-fit">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-indigo-400" />
-              <span>Image Generation</span>
-            </h3>
-
-            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
-              <span className="text-xs text-slate-400">Balance</span>
-              <span className="text-xs font-mono font-bold text-indigo-300">
-                {tokens} ⚡ tokens
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Prompt</label>
-              <textarea
-                rows={4}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="A neon cyberpunk city in the rain, cinematic lighting..."
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Aspect Ratio</label>
-              <div className="grid grid-cols-3 gap-2">
-                {(Object.keys(RATIOS) as Ratio[]).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRatio(r)}
-                    className={
-                      r === ratio
-                        ? "py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs transition"
-                        : "py-2 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs hover:bg-slate-700 transition"
-                    }
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>الدولة / الطابع الإقليمي (Country)</span>
-                </span>
-                {selectedCountry !== "none" && (
-                  <span className="text-[10px] text-emerald-400 font-mono">طابع مخصص نشط</span>
-                )}
-              </label>
-              <select
-                value={selectedCountry}
-                onChange={(e) => setSelectedCountry(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {CHARACTER_COUNTRIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.flag} {c.nameAr} — {c.nameEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Character Regional & Cultural Preview Metadata */}
-            {activeCountry && activeCountry.code !== "none" && (
-              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-2xl">{activeCountry.flag}</span>
-                    <div>
-                      <h4 className="font-bold text-white text-xs">
-                        {activeCountry.nameAr} ({activeCountry.nameEn})
-                      </h4>
-                      <span className="text-[10px] text-indigo-300">مواصفات وتراث الشخصية</span>
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
-                    Linked
-                  </span>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
-                    الطراز الإقليمي (Regional Styling):
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {activeCountry.regionalStyling}
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
-                    الجماليات التقليدية (Traditional Aesthetics):
-                  </span>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {activeCountry.traditionalAesthetics}
-                  </p>
-                </div>
-
-                <div>
-                  <span className="text-[10px] font-semibold text-slate-400 block mb-1">
-                    العناصر الثقافية المقترنة (Cultural Elements):
-                  </span>
-                  <div className="flex flex-wrap gap-1">
-                    {activeCountry.culturalElements.map((el, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-0.5 rounded-md text-[10px] bg-slate-900 text-slate-200 border border-slate-700/60"
-                      >
-                        {el}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                الملامح / الخلفية الثقافية
-              </label>
-              <select
-                value={culturalBackground}
-                onChange={(e) => setCulturalBackground(e.target.value as CulturalBackground)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {CULTURAL_BACKGROUNDS.map((background) => (
-                  <option key={background.value} value={background.value}>
-                    {background.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">نمط ودقة الصورة (Style)</label>
-              <select
-                value={imageStyle}
-                onChange={(e) => setImageStyle(e.target.value as ImageStyle)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {IMAGE_STYLES.map((st) => (
-                  <option key={st.value} value={st.value}>
-                    {st.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {error && <p className="text-xs text-rose-400">{error}</p>}
-
+        {/* Studio Mode Switcher */}
+        <div className="flex items-center justify-center">
+          <div className="p-1 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-1 shadow-sm">
             <button
               type="button"
-              onClick={handleGenerate}
-              disabled={loading}
-              className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition flex items-center justify-center gap-2 disabled:opacity-60"
+              onClick={() => setActiveTab("studio")}
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+                activeTab === "studio"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
             >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Generating...</span>
-                </>
-              ) : (
-                <span>Generate — 5 ⚡</span>
-              )}
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Image Studio Feed</span>
             </button>
-          </aside>
+            <button
+              type="button"
+              onClick={() => setActiveTab("architect")}
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+                activeTab === "architect"
+                  ? "bg-amber-500 text-slate-950 shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>Creative Prompt Architect</span>
+            </button>
+          </div>
+        </div>
 
-          {/* Generation feed */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Your Creations</h3>
-              <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-950/40 hover:bg-indigo-900/40 text-indigo-300 hover:text-white text-xs font-medium transition cursor-pointer shadow-sm">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>رفع صورة للتعديل</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={handleUploadImageToEdit}
-                  />
-                </label>
-                <Link
-                  to="/gallery"
-                  className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition"
-                >
-                  <span>فتح معرض الصور</span>
-                  <span dir="ltr">→</span>
-                </Link>
+        {activeTab === "architect" ? (
+          <PromptArchitect
+            embedded
+            initialPrompt={prompt}
+            onApplyToStudio={(newPrompt) => {
+              setPrompt(newPrompt);
+              setActiveTab("studio");
+            }}
+          />
+        ) : (
+          <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            {/* Sidebar controls */}
+            <aside className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 h-fit">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-indigo-400" />
+                <span>Image Generation</span>
+              </h3>
+
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
+                <span className="text-xs text-slate-400">Balance</span>
+                <span className="text-xs font-mono font-bold text-indigo-300">
+                  {tokens} ⚡ tokens
+                </span>
               </div>
-            </div>
 
-            {saveStatus && (
-              <div
-                className={`p-3 rounded-xl border text-xs flex items-center justify-between transition ${
-                  saveStatus.state === "saving"
-                    ? "bg-amber-950/60 border-amber-500/40 text-amber-200"
-                    : saveStatus.state === "error"
-                      ? "bg-rose-950/60 border-rose-500/40 text-rose-200"
-                      : "bg-indigo-950/60 border-indigo-500/40 text-indigo-200"
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`flex h-2 w-2 rounded-full ${
-                      saveStatus.state === "saving"
-                        ? "bg-amber-400 animate-ping"
-                        : saveStatus.state === "error"
-                          ? "bg-rose-400"
-                          : "bg-emerald-400"
-                    }`}
-                  />
-                  <span>{saveStatus.message}</span>
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold text-slate-300">Prompt</label>
+                  <button
+                    type="button"
+                    onClick={handleQuickArchitect}
+                    disabled={architectingPrompt}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/40 hover:bg-amber-500/20 transition disabled:opacity-50"
+                    title="Transform simple phrase into a masterpiece prompt"
+                  >
+                    {architectingPrompt ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Architecting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3 h-3 text-amber-400" />
+                        <span>Architect Prompt</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <Link
-                  to="/gallery"
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition text-[11px]"
-                >
-                  معرض الصور
-                </Link>
-              </div>
-            )}
+                <textarea
+                  rows={4}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Enter a simple prompt (e.g., 'poor traveler' or 'beautiful woman')..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              {loading && (
-                <div className="rounded-2xl bg-slate-900 border border-slate-800 aspect-square flex items-center justify-center animate-pulse">
-                  <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+                {/* Quick transformation chips */}
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    { label: "Poor Traveler", text: "poor traveler" },
+                    { label: "Beautiful Woman", text: "beautiful woman" },
+                    { label: "Ancient Warrior", text: "ancient warrior in temple" },
+                    { label: "Cyberpunk Cat", text: "cyberpunk cat in neon alley" },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={async () => {
+                        setPrompt(chip.text);
+                        setArchitectingPrompt(true);
+                        try {
+                          const res = await fetch("/api/prompt/architect", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ input: chip.text, aspectRatio: ratio }),
+                          });
+                          if (res.ok) {
+                            const data = await res.json();
+                            if (data.architectedPrompt) setPrompt(data.architectedPrompt);
+                          }
+                        } catch {
+                          // ignore
+                        } finally {
+                          setArchitectingPrompt(false);
+                        }
+                      }}
+                      className="text-[10px] px-2 py-0.5 rounded bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-amber-300 transition"
+                    >
+                      + {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Direct Unrestricted Fidelity Mode Toggle */}
+                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-800/80">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={directMode}
+                      onChange={(e) => setDirectMode(e.target.checked)}
+                      className="rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-0 w-3.5 h-3.5"
+                    />
+                    <span className="text-[11px] font-semibold text-emerald-400">
+                      التزام تام بالبرومبت وحرية إبداعية تشريحية (دون قيود)
+                    </span>
+                  </label>
+                  <span className="text-[10px] text-slate-500 font-mono">100% Direct</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Aspect Ratio</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(RATIOS) as Ratio[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRatio(r)}
+                      className={
+                        r === ratio
+                          ? "py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs transition"
+                          : "py-2 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs hover:bg-slate-700 transition"
+                      }
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1 flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>الدولة / الطابع الإقليمي (Country)</span>
+                  </span>
+                  {selectedCountry !== "none" && (
+                    <span className="text-[10px] text-emerald-400 font-mono">طابع مخصص نشط</span>
+                  )}
+                </label>
+                <select
+                  value={selectedCountry}
+                  onChange={(e) => setSelectedCountry(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  {CHARACTER_COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.nameAr} — {c.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Character Regional & Cultural Preview Metadata */}
+              {activeCountry && activeCountry.code !== "none" && (
+                <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-2xl">{activeCountry.flag}</span>
+                      <div>
+                        <h4 className="font-bold text-white text-xs">
+                          {activeCountry.nameAr} ({activeCountry.nameEn})
+                        </h4>
+                        <span className="text-[10px] text-indigo-300">مواصفات وتراث الشخصية</span>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono">
+                      Linked
+                    </span>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
+                      الطراز الإقليمي (Regional Styling):
+                    </span>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {activeCountry.regionalStyling}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-400 block mb-0.5">
+                      الجماليات التقليدية (Traditional Aesthetics):
+                    </span>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {activeCountry.traditionalAesthetics}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-semibold text-slate-400 block mb-1">
+                      العناصر الثقافية المقترنة (Cultural Elements):
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {activeCountry.culturalElements.map((el, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded-md text-[10px] bg-slate-900 text-slate-200 border border-slate-700/60"
+                        >
+                          {el}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
-              {creations.map((c) => (
-                <div
-                  key={c.id}
-                  className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg flex flex-col"
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  الملامح / الخلفية الثقافية
+                </label>
+                <select
+                  value={culturalBackground}
+                  onChange={(e) => setCulturalBackground(e.target.value as CulturalBackground)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 >
-                  <div className="relative overflow-hidden w-full flex-1">
-                    {c.url ? (
+                  {CULTURAL_BACKGROUNDS.map((background) => (
+                    <option key={background.value} value={background.value}>
+                      {background.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">نمط ودقة الصورة (Style)</label>
+                <select
+                  value={imageStyle}
+                  onChange={(e) => setImageStyle(e.target.value as ImageStyle)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  {IMAGE_STYLES.map((st) => (
+                    <option key={st.value} value={st.value}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {error && <p className="text-xs text-rose-400">{error}</p>}
+
+              <button
+                type="button"
+                onClick={handleGenerate}
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Generating...</span>
+                  </>
+                ) : (
+                  <span>Generate — 5 ⚡</span>
+                )}
+              </button>
+            </aside>
+
+            {/* Generation feed */}
+            <div className="lg:col-span-2 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">Your Creations</h3>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-500/30 bg-indigo-950/40 hover:bg-indigo-900/40 text-indigo-300 hover:text-white text-xs font-medium transition cursor-pointer shadow-sm">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>رفع صورة للتعديل</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={handleUploadImageToEdit}
+                    />
+                  </label>
+                  <Link
+                    to="/gallery"
+                    className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition"
+                  >
+                    <span>فتح معرض الصور</span>
+                    <span dir="ltr">→</span>
+                  </Link>
+                </div>
+              </div>
+
+              {saveStatus && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center justify-between transition ${
+                    saveStatus.state === "saving"
+                      ? "bg-amber-950/60 border-amber-500/40 text-amber-200"
+                      : saveStatus.state === "error"
+                        ? "bg-rose-950/60 border-rose-500/40 text-rose-200"
+                        : "bg-indigo-950/60 border-indigo-500/40 text-indigo-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`flex h-2 w-2 rounded-full ${
+                        saveStatus.state === "saving"
+                          ? "bg-amber-400 animate-ping"
+                          : saveStatus.state === "error"
+                            ? "bg-rose-400"
+                            : "bg-emerald-400"
+                      }`}
+                    />
+                    <span>{saveStatus.message}</span>
+                  </div>
+                  <Link
+                    to="/gallery"
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition text-[11px]"
+                  >
+                    معرض الصور
+                  </Link>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                {loading && (
+                  <div className="rounded-2xl bg-slate-900 border border-slate-800 aspect-square flex items-center justify-center animate-pulse">
+                    <Loader2 className="w-6 h-6 text-indigo-400 animate-spin" />
+                  </div>
+                )}
+                {creations.map((c) => (
+                  <div
+                    key={c.id}
+                    className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg flex flex-col"
+                  >
+                    <div className="relative overflow-hidden w-full flex-1">
                       <img
-                        src={c.url || undefined}
+                        src={c.url}
                         alt={c.prompt}
                         loading="lazy"
                         className="w-full h-full object-cover transition duration-300 group-hover:scale-105 min-h-[220px]"
                       />
-                    ) : (
-                      <div className="w-full h-full min-h-[220px] flex items-center justify-center bg-slate-950 text-slate-500">
-                        <Sparkles className="w-6 h-6 text-slate-600 animate-pulse" />
-                      </div>
-                    )}
-                    {/* Top metadata tags */}
-                    <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {c.editVersion && c.editVersion > 0 ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-950/90 text-violet-300 border border-violet-500/50 backdrop-blur-md shadow-sm">
-                            تعديل #{c.editVersion}
-                          </span>
-                        ) : null}
-                        {c.country ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-950/80 text-emerald-300 border border-emerald-500/30 backdrop-blur-md shadow-sm">
-                            {c.country}
-                          </span>
-                        ) : null}
-                      </div>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950/80 text-slate-300 border border-slate-700/60 backdrop-blur-md">
-                        {c.ratio}
-                      </span>
-                    </div>
-
-                    {/* Hover Overlay with Quick Actions */}
-                    <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/85 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
-                      <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(c)}
-                          title="✏️ تعديل الصورة"
-                          className="p-2 rounded-lg bg-indigo-600/90 text-white hover:bg-indigo-500 transition"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <Link
-                          to="/enhance"
-                          title="معالجة وترقية في معمل 4K"
-                          className="p-2 rounded-lg bg-slate-800 text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
-                        >
-                          <Sparkles className="w-4 h-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => handleDownload(c)}
-                          aria-label="Download image"
-                          title="تحميل الصورة"
-                          className="p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Dedicated Permanent Edit Button on Card */}
-                  <div className="p-3 bg-slate-950/70 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEdit(c)}
-                      className="w-full py-2 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/30 hover:border-transparent text-indigo-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition shadow-sm"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>✏️ تعديل الصورة</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {!loading && creations.length === 0 && (
-                <p className="text-xs text-slate-500">
-                  No creations yet — write a prompt and hit Generate.
-                </p>
-              )}
-            </div>
-
-            {/* Image Editing Modal (Image-to-Image) */}
-            {editingCreation && (
-              <div
-                role="dialog"
-                aria-modal="true"
-                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto"
-              >
-                <div
-                  className="relative w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl p-5 md:p-6 space-y-5 my-8 text-right"
-                  dir="rtl"
-                >
-                  {/* Header */}
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30">
-                        <Edit3 className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="text-base md:text-lg font-bold text-white">
-                          ✏️ تعديل الصورة (Image-to-Image)
-                        </h3>
-                        <p className="text-xs text-slate-400">
-                          تعديل حقيقي بالذكاء الاصطناعي مع الحفاظ على تفاصيل وهيكل الصورة
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingCreation(null)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
-                      aria-label="إغلاق نافذة التعديل"
-                    >
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-
-                  {/* Image Preview & Revert to Root Button */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-400">الصورة المستخدمة كأساس للتعديل:</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
-                            isUsingRootOriginal
-                              ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/30"
-                              : (editingCreation.editVersion || 0) > 0
-                                ? "bg-violet-950/80 text-violet-300 border border-violet-500/30"
-                                : "bg-slate-800 text-slate-300 border border-slate-700"
-                          }`}
-                        >
-                          {isUsingRootOriginal
-                            ? "الصورة الأصلية (Original)"
-                            : (editingCreation.editVersion || 0) > 0
-                              ? `تعديل #${editingCreation.editVersion} (آخر نتيجة)`
-                              : "الصورة الأصلية"}
+                      {/* Top metadata tags */}
+                      <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {c.editVersion && c.editVersion > 0 ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-950/90 text-violet-300 border border-violet-500/50 backdrop-blur-md shadow-sm">
+                              تعديل #{c.editVersion}
+                            </span>
+                          ) : null}
+                          {c.country ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-950/80 text-emerald-300 border border-emerald-500/30 backdrop-blur-md shadow-sm">
+                              {c.country}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950/80 text-slate-300 border border-slate-700/60 backdrop-blur-md">
+                          {c.ratio}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {(editingCreation.editVersion || 0) > 0 && editingCreation.rootImageUrl && (
+                      {/* Hover Overlay with Quick Actions */}
+                      <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/85 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
+                        <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={handleToggleUseRoot}
-                            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/30 bg-amber-950/40 hover:bg-amber-900/40 text-amber-300 text-[11px] font-medium transition"
+                            onClick={() => handleOpenEdit(c)}
+                            title="✏️ تعديل الصورة"
+                            className="p-2 rounded-lg bg-indigo-600/90 text-white hover:bg-indigo-500 transition"
                           >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>
-                              {isUsingRootOriginal
-                                ? "العودة إلى آخر تعديل"
-                                : "↩ استخدام الصورة الأصلية (Original)"}
-                            </span>
+                            <Edit3 className="w-4 h-4" />
                           </button>
-                        )}
-                        <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition cursor-pointer">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>رفع صورة أخرى</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            className="hidden"
-                            onChange={handleUploadImageToEdit}
-                          />
-                        </label>
+                          <Link
+                            to="/enhance"
+                            title="معالجة وترقية في معمل 4K"
+                            className="p-2 rounded-lg bg-slate-800 text-indigo-300 hover:bg-indigo-600 hover:text-white transition"
+                          >
+                            <Sparkles className="w-4 h-4" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDownload(c)}
+                            aria-label="Download image"
+                            title="تحميل الصورة"
+                            className="p-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-64 flex items-center justify-center p-1">
-                      {(activeEditSourceUrl || editingCreation.url) ? (
+                    {/* Dedicated Permanent Edit Button on Card */}
+                    <div className="p-3 bg-slate-950/70 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(c)}
+                        className="w-full py-2 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/30 hover:border-transparent text-indigo-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition shadow-sm"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>✏️ تعديل الصورة</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {!loading && creations.length === 0 && (
+                  <p className="text-xs text-slate-500">
+                    No creations yet — write a prompt and hit Generate.
+                  </p>
+                )}
+              </div>
+
+              {/* Image Editing Modal (Image-to-Image) */}
+              {editingCreation && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto"
+                >
+                  <div
+                    className="relative w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl p-5 md:p-6 space-y-5 my-8 text-right"
+                    dir="rtl"
+                  >
+                    {/* Header */}
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30">
+                          <Edit3 className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-base md:text-lg font-bold text-white">
+                            ✏️ تعديل الصورة (Image-to-Image)
+                          </h3>
+                          <p className="text-xs text-slate-400">
+                            تعديل حقيقي بالذكاء الاصطناعي مع الحفاظ على تفاصيل وهيكل الصورة
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingCreation(null)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                        aria-label="إغلاق نافذة التعديل"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    {/* Image Preview & Revert to Root Button */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-400">الصورة المستخدمة كأساس للتعديل:</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
+                              isUsingRootOriginal
+                                ? "bg-emerald-950/80 text-emerald-300 border border-emerald-500/30"
+                                : (editingCreation.editVersion || 0) > 0
+                                  ? "bg-violet-950/80 text-violet-300 border border-violet-500/30"
+                                  : "bg-slate-800 text-slate-300 border border-slate-700"
+                            }`}
+                          >
+                            {isUsingRootOriginal
+                              ? "الصورة الأصلية (Original)"
+                              : (editingCreation.editVersion || 0) > 0
+                                ? `تعديل #${editingCreation.editVersion} (آخر نتيجة)`
+                                : "الصورة الأصلية"}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {(editingCreation.editVersion || 0) > 0 &&
+                            editingCreation.rootImageUrl && (
+                              <button
+                                type="button"
+                                onClick={handleToggleUseRoot}
+                                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/30 bg-amber-950/40 hover:bg-amber-900/40 text-amber-300 text-[11px] font-medium transition"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>
+                                  {isUsingRootOriginal
+                                    ? "العودة إلى آخر تعديل"
+                                    : "↩ استخدام الصورة الأصلية (Original)"}
+                                </span>
+                              </button>
+                            )}
+                          <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>رفع صورة أخرى</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={handleUploadImageToEdit}
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-64 flex items-center justify-center p-1">
                         <img
-                          src={activeEditSourceUrl || editingCreation.url || undefined}
+                          src={activeEditSourceUrl || editingCreation.url}
                           alt="الصورة قيد التعديل"
                           className="max-h-60 w-auto object-contain rounded-lg"
                         />
-                      ) : (
-                        <div className="flex items-center justify-center h-48 w-full text-slate-500 text-xs">
-                          لا توجد صورة محددة
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Edit Prompt Input */}
-                  <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      ماذا تريد أن تعدل في الصورة؟
-                    </label>
-                    <textarea
-                      value={editPrompt}
-                      onChange={(e) => setEditPrompt(e.target.value)}
-                      placeholder="مثال: غيّر لون الفستان إلى الأحمر، أو غيّر الخلفية إلى شاطئ، أو أضف نظارة شمسية..."
-                      rows={3}
-                      className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-none"
-                    />
-
-                    {/* Quick Suggestion Chips */}
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] text-slate-400">
-                        أمثلة سريعة للتعديل (اضغط للاستخدام):
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          "غيّر لون الفستان إلى الأحمر",
-                          "استبدل الخلفية بشاطئ عند الغروب",
-                          "أضف نظارة شمسية",
-                          "احذف الكرسي بجانب الشخص",
-                          "أضف ابتسامة طبيعية",
-                          "اجعل الإضاءة ليلية سينمائية",
-                          "Change the dress color to red",
-                          "Add sunglasses",
-                        ].map((chip) => (
-                          <button
-                            key={chip}
-                            type="button"
-                            onClick={() => setEditPrompt(chip)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white text-[11px] border border-slate-700/50 transition"
-                          >
-                            {chip}
-                          </button>
-                        ))}
                       </div>
                     </div>
-                  </div>
 
-                  {editStatus && (
-                    <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2">
-                      <span className="flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-                      <span>{editStatus}</span>
+                    {/* Edit Prompt Input */}
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        ماذا تريد أن تعدل في الصورة؟
+                      </label>
+                      <textarea
+                        value={editPrompt}
+                        onChange={(e) => setEditPrompt(e.target.value)}
+                        placeholder="مثال: غيّر لون الفستان إلى الأحمر، أو غيّر الخلفية إلى شاطئ، أو أضف نظارة شمسية..."
+                        rows={3}
+                        className="w-full p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-none"
+                      />
+
+                      {/* Quick Suggestion Chips */}
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] text-slate-400">
+                          أمثلة سريعة للتعديل (اضغط للاستخدام):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            "غيّر لون الفستان إلى الأحمر",
+                            "استبدل الخلفية بشاطئ عند الغروب",
+                            "أضف نظارة شمسية",
+                            "احذف الكرسي بجانب الشخص",
+                            "أضف ابتسامة طبيعية",
+                            "اجعل الإضاءة ليلية سينمائية",
+                            "Change the dress color to red",
+                            "Add sunglasses",
+                          ].map((chip) => (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => setEditPrompt(chip)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white text-[11px] border border-slate-700/50 transition"
+                            >
+                              {chip}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                  )}
 
-                  {editError && (
-                    <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs">
-                      {editError}
+                    {editStatus && (
+                      <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2">
+                        <span className="flex h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
+                        <span>{editStatus}</span>
+                      </div>
+                    )}
+
+                    {editError && (
+                      <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs">
+                        {editError}
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCreation(null)}
+                        disabled={editLoading}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition"
+                      >
+                        إلغاء
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyEdit}
+                        disabled={editLoading || !editPrompt.trim()}
+                        className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white transition flex items-center gap-2 shadow-lg shadow-indigo-600/20"
+                      >
+                        {editLoading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>جاري تعديل الصورة بالذكاء الاصطناعي...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4" />
+                            <span>تعديل الصورة — 5 ⚡</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                  )}
-
-                  {/* Action Buttons */}
-                  <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setEditingCreation(null)}
-                      disabled={editLoading}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition"
-                    >
-                      إلغاء
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleApplyEdit}
-                      disabled={editLoading || !editPrompt.trim()}
-                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white transition flex items-center gap-2 shadow-lg shadow-indigo-600/20"
-                    >
-                      {editLoading ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>جاري تعديل الصورة بالذكاء الاصطناعي...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-4 h-4" />
-                          <span>تعديل الصورة — 5 ⚡</span>
-                        </>
-                      )}
-                    </button>
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
-        </section>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* Living Portrait Engine */}
         <LivingPortrait />

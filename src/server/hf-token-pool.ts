@@ -95,7 +95,9 @@ export function markHfTokenExhausted(token?: string): void {
   if (match) {
     match.quotaFailures++;
     match.cooldownUntil = Date.now() + TOKEN_COOLDOWN_MS;
-    console.warn(`[HfTokenPool] Token from ${match.source} (${maskToken(match.token)}) marked exhausted.`);
+    console.warn(
+      `[HfTokenPool] Token from ${match.source} (${maskToken(match.token)}) marked exhausted.`,
+    );
   }
 }
 

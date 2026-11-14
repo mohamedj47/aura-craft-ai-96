@@ -216,7 +216,7 @@ function GalleryPage() {
                   className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
                 >
                   <div className="relative aspect-square overflow-hidden bg-black flex items-center justify-center">
-                    {(img.local_data_url || img.image_url) ? (
+                    {img.local_data_url || img.image_url ? (
                       <img
                         src={img.local_data_url || img.image_url || undefined}
                         alt={img.prompt}
@@ -294,7 +294,7 @@ function GalleryPage() {
                 className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
               >
                 <div className="relative aspect-video overflow-hidden bg-black flex items-center justify-center">
-                  {(vid.local_data_url || vid.video_url) ? (
+                  {vid.local_data_url || vid.video_url ? (
                     <video
                       src={vid.local_data_url || vid.video_url || undefined}
                       className="w-full h-full object-cover"
@@ -377,7 +377,7 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[300px]">
-              {(selectedImage.local_data_url || selectedImage.image_url) ? (
+              {selectedImage.local_data_url || selectedImage.image_url ? (
                 <img
                   src={selectedImage.local_data_url || selectedImage.image_url || undefined}
                   alt={selectedImage.prompt}
@@ -431,7 +431,7 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-              {(selectedVideo.local_data_url || selectedVideo.video_url) ? (
+              {selectedVideo.local_data_url || selectedVideo.video_url ? (
                 <video
                   src={selectedVideo.local_data_url || selectedVideo.video_url || undefined}
                   controls

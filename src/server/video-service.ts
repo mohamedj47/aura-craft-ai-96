@@ -6,12 +6,7 @@ import {
   hasWanCachedVideo,
 } from "./wan-video-service";
 
-export {
-  startWanVideo,
-  getWanJob,
-  getWanVideoBuffer,
-  hasWanCachedVideo,
-};
+export { startWanVideo, getWanJob, getWanVideoBuffer, hasWanCachedVideo };
 import { isQuotaExhaustedError, isZeroGpuUnavailableError, logVideoEvent } from "./video-quota";
 
 let aiInstance: GoogleGenAI | null = null;
@@ -24,7 +19,10 @@ function getGoogleGenAI(): GoogleGenAI | null {
   if (!aiInstance) {
     aiInstance = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      httpOptions: {
+        timeout: 12000,
+        headers: { "User-Agent": "aistudio-build" },
+      },
     });
   }
   return aiInstance;
@@ -176,16 +174,40 @@ export async function startVideoGeneration(req: StartVideoRequest) {
   let cleanBase64 = req.imageBase64?.trim() || "";
   let resolvedImageUrl = req.imageUrl?.trim();
 
-  // If imageBase64 is actually an HTTP URL or local path, route to imageUrl instead
+  const isHttpUrl = (s: string) => s.startsWith("http://") || s.startsWith("https://");
+  const isBase64Data = (s: string) => {
+    if (!s || isHttpUrl(s)) return false;
+    if (
+      s.startsWith("data:") ||
+      s.startsWith("/9j/") ||
+      s.startsWith("iVBORw") ||
+      s.startsWith("R0lGOD") ||
+      s.startsWith("UklGR")
+    ) {
+      return true;
+    }
+    return s.length > 256 && /^[A-Za-z0-9+/_=\-\r\n\s]+$/.test(s);
+  };
+
   if (
-    cleanBase64.startsWith("http://") ||
-    cleanBase64.startsWith("https://") ||
-    cleanBase64.startsWith("/")
+    cleanBase64 &&
+    !isBase64Data(cleanBase64) &&
+    (isHttpUrl(cleanBase64) || cleanBase64.startsWith("/"))
   ) {
     if (!resolvedImageUrl) resolvedImageUrl = cleanBase64;
     cleanBase64 = "";
   } else if (cleanBase64.includes("base64,")) {
-    cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
+    cleanBase64 = cleanBase64.split("base64,").pop() || cleanBase64;
+  }
+
+  // Also check if resolvedImageUrl was accidentally passed as data URL or raw base64 (never http/https URLs!)
+  if (resolvedImageUrl && isBase64Data(resolvedImageUrl)) {
+    if (!cleanBase64) {
+      cleanBase64 = resolvedImageUrl.includes("base64,")
+        ? resolvedImageUrl.split("base64,").pop() || resolvedImageUrl
+        : resolvedImageUrl;
+    }
+    resolvedImageUrl = undefined;
   }
 
   const mime = req.mimeType || "image/jpeg";

@@ -41,9 +41,9 @@ const onwarn = (warning: unknown, defaultHandler: (warning: unknown) => void) =>
 };
 
 const onLog = (
-  level: any,
-  log: any,
-  defaultHandler: any,
+  level: string,
+  log: unknown,
+  defaultHandler: (level: string, log: unknown) => void,
 ) => {
   if (shouldIgnoreWarning(log)) {
     return;
@@ -51,7 +51,7 @@ const onLog = (
   defaultHandler(level, log);
 };
 
-const bundlerOptions: any = {
+const bundlerOptions: Record<string, unknown> = {
   onwarn,
   onLog,
 };

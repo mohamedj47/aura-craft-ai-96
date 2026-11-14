@@ -422,7 +422,9 @@ export async function getGalleryImages(): Promise<SavedImage[]> {
             { type: "image/jpeg" },
           );
         } else if ((item.image_blob as unknown) instanceof ArrayBuffer) {
-          resolvedBlob = new Blob([item.image_blob as unknown as ArrayBuffer], { type: "image/jpeg" });
+          resolvedBlob = new Blob([item.image_blob as unknown as ArrayBuffer], {
+            type: "image/jpeg",
+          });
         }
 
         if (resolvedBlob && typeof window !== "undefined" && window.URL) {
@@ -791,7 +793,9 @@ export async function getGalleryVideos(): Promise<SavedVideo[]> {
             { type: "video/mp4" },
           );
         } else if ((item.video_blob as unknown) instanceof ArrayBuffer) {
-          resolvedBlob = new Blob([item.video_blob as unknown as ArrayBuffer], { type: "video/mp4" });
+          resolvedBlob = new Blob([item.video_blob as unknown as ArrayBuffer], {
+            type: "video/mp4",
+          });
         }
 
         if (resolvedBlob && typeof window !== "undefined" && window.URL) {

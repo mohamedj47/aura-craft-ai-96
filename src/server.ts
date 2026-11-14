@@ -50,7 +50,7 @@ import {
   streamVideoFromUri,
   analyzeImageForVideo,
 } from "./server/video-service";
-import { generateImage, editImage, POLLINATIONS_MODELS } from "./server/image-service";
+import { generateImage, editImage } from "./server/image-service";
 import { diagnoseZeroGpuQuota, CACHE_DIR } from "./server/wan-video-service";
 import {
   handleUploadRequest,
@@ -63,6 +63,7 @@ import {
   refundCredits,
   getUserCredits,
 } from "./server/credit-manager";
+import { architectPrompt } from "./server/prompt-architect";
 import path from "path";
 import fs from "fs";
 
@@ -116,13 +117,72 @@ export default {
         );
       }
 
+      // Creative Prompt Architect Endpoint
+      if (url.pathname === "/api/prompt/architect" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await architectPrompt(body);
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "Prompt architecture failed: " + String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Fine-Art Anatomical Prompt Engineer Endpoint (/api/generate-prompt)
+      if (url.pathname === "/api/generate-prompt" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as {
+            userPrompt?: string;
+            prompt?: string;
+            input?: string;
+          };
+          const promptText = (body.userPrompt || body.prompt || body.input || "").trim();
+          if (!promptText) {
+            return new Response(
+              JSON.stringify({ success: false, error: "userPrompt is required" }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+          const result = await architectPrompt({ input: promptText });
+          return new Response(
+            JSON.stringify({
+              success: result.ok,
+              finalPrompt: result.architectedPrompt,
+              breakdown: result.breakdown,
+              modelVariants: result.modelVariants,
+            }),
+            {
+              status: result.ok ? 200 : 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: (e as Error)?.message || String(e),
+            }),
+            { status: 500, headers: { "Content-Type": "application/json" } },
+          );
+        }
+      }
+
       // Image Generation Endpoint
       if (url.pathname === "/api/image/generate" && request.method === "POST") {
         try {
           const body = await request.json();
           const result = await generateImage(body);
           return new Response(JSON.stringify(result), {
-            status: result.ok ? 200 : result.statusCode || 400,
+            status: 200,
             headers: { "Content-Type": "application/json" },
           });
         } catch (e) {
@@ -136,21 +196,6 @@ export default {
         }
       }
 
-      // Pollinations Configuration Status & Models Endpoint (Read-only metadata, never exposes API key)
-      if (url.pathname === "/api/pollinations/status" && request.method === "GET") {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            hasApiKey: Boolean(process.env["POLLINATIONS_API_KEY"]?.trim()),
-            models: POLLINATIONS_MODELS,
-          }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          },
-        );
-      }
-
       // Real AI Image-to-Image Editing Endpoint
       if (url.pathname === "/api/image/edit" && request.method === "POST") {
         try {
@@ -161,7 +206,7 @@ export default {
             hfToken: clientToken?.trim() || undefined,
           });
           return new Response(JSON.stringify(result), {
-            status: result.ok ? 200 : 400,
+            status: 200,
             headers: { "Content-Type": "application/json" },
           });
         } catch (e) {

@@ -61,16 +61,36 @@ export default function LivingPortrait() {
     setIsSavedToGallery(false);
     setSavingToGallery(false);
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setImageBase64(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    const isStandardType = /^image\/(jpeg|jpg|png|webp)$/i.test(file.type);
+    if (isStandardType) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setImageBase64(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
 
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       imageRef.current = img;
+      if (!isStandardType) {
+        try {
+          const c = document.createElement("canvas");
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const cCtx = c.getContext("2d");
+          if (cCtx) {
+            cCtx.drawImage(img, 0, 0);
+            setImageBase64(c.toDataURL("image/jpeg", 0.92));
+          }
+        } catch {
+          // fallback to FileReader if canvas tainted
+          const r = new FileReader();
+          r.onload = () => setImageBase64(r.result as string);
+          r.readAsDataURL(file);
+        }
+      }
       if (typeof OffscreenCanvas !== "undefined") {
         const offscreen = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
         const offscreenContext = offscreen.getContext("2d");
@@ -206,17 +226,23 @@ export default function LivingPortrait() {
       let cleanBase64 = "";
       let mimeType = "image/jpeg";
 
-      if (
+      const isFetchableTarget =
         targetImage.startsWith("blob:") ||
         targetImage.startsWith("http://") ||
         targetImage.startsWith("https://") ||
-        targetImage.startsWith("/")
-      ) {
+        (targetImage.startsWith("/") &&
+          !targetImage.startsWith("/9j/") &&
+          targetImage.length < 512);
+
+      if (isFetchableTarget) {
         const blobRes = await fetch(targetImage);
         if (!blobRes.ok) {
           throw new Error(`تعذر جلب ملف الصورة (${blobRes.status})`);
         }
         const blob = await blobRes.blob();
+        if (blob.type.includes("text/html") || blob.type.includes("application/json")) {
+          throw new Error("الرابط المرجعي لم يُرجع ملف صورة صالحاً.");
+        }
         mimeType = blob.type || "image/jpeg";
         cleanBase64 = await new Promise<string>((resolve, reject) => {
           const r = new FileReader();
@@ -319,7 +345,12 @@ export default function LivingPortrait() {
         body: JSON.stringify({
           imageBase64: cleanBase64,
           imageUrl:
-            targetImage.startsWith("/") || targetImage.startsWith("http") ? targetImage : undefined,
+            (targetImage.startsWith("/") &&
+              !targetImage.startsWith("/9j/") &&
+              targetImage.length < 512) ||
+            targetImage.startsWith("http")
+              ? targetImage
+              : undefined,
           mimeType,
           prompt,
           userPrompt: userPrompt?.trim(),
