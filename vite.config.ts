@@ -70,34 +70,16 @@ const customLogger = (() => {
 
 export default defineConfig({
   nitro: {
-    preset: process.env.VERCEL ? "vercel" : undefined,
-    node: true,
-    minify: true,
-    inlineDynamicImports: true,
-    vercel: {
-      functions: {
-        includeFiles: "node_modules/**",
-      },
-    },
-    esbuild: {
-      options: {
-        target: "esnext",
-      },
-    },
-    externals: {
-      inline: ["tslib"],
-    },
-    rollupConfig: {
-      output: {
-        inlineDynamicImports: true,
-      },
-    },
-    rolldownConfig: {
-      output: {
-        codeSplitting: false,
-        inlineDynamicImports: true,
-      },
-    },
+    preset: process.env["VERCEL"] ? "vercel" : "node-server",
+    ...(process.env["VERCEL"]
+      ? {}
+      : {
+          output: {
+            dir: "dist",
+            serverDir: "dist/server",
+            publicDir: "dist/public",
+          },
+        }),
   },
   tanstackStart: {
     // Explicit client and server entries in src/

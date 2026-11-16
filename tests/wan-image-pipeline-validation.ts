@@ -84,7 +84,9 @@ async function runValidation() {
   console.log("\n--- Test 4: Text/HTML payload rejection ---");
   const htmlPayload =
     "data:image/png;base64," +
-    Buffer.from("<!DOCTYPE html><html><body>Error</body></html>").toString("base64");
+    Buffer.from(
+      "<!DOCTYPE html><html><body><h1>404 Not Found Error Page Payload</h1></body></html>",
+    ).toString("base64");
   const htmlResult = await startWanVideo({
     imageBase64: htmlPayload,
     prompt: "test",
@@ -99,6 +101,90 @@ async function runValidation() {
     "[PASS] HTML payload cleanly rejected before touching Wan 2.2 quota:",
     htmlResult.message,
   );
+
+  // 5. Test Raw JPEG Base64 starting with /9j/ (must NOT be misclassified as a local file path)
+  console.log("\n--- Test 5: Raw JPEG Base64 (/9j/...) resolution ---");
+  const testJpegBuffer = await sharp({
+    create: {
+      width: 120,
+      height: 120,
+      channels: 3,
+      background: { r: 220, g: 140, b: 60 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  const rawJpegBase64 = testJpegBuffer.toString("base64");
+  assert.ok(rawJpegBase64.startsWith("/9j/"), "JPEG base64 should start with /9j/");
+  const jpegResult = await startWanVideo({
+    imageBase64: rawJpegBase64,
+    prompt: "test jpeg animation",
+    durationSeconds: 3.5,
+  });
+  assert.ok(
+    !jpegResult.message?.includes("ملف الصورة المرجعية غير موجود") &&
+      !jpegResult.message?.includes("Input buffer contains unsupported image format"),
+    `Raw JPEG base64 should decode cleanly without path or format errors, got: ${jpegResult.message}`,
+  );
+  console.log("[PASS] Raw JPEG /9j/ base64 decoded and normalized cleanly");
+
+  // 6. Test Space-corrupted Base64 ('+' replaced with ' ')
+  console.log("\n--- Test 6: Space-repaired Base64 decoding ---");
+  const b64WithPlus = testPngBuffer.toString("base64");
+  const spaceCorrupted = b64WithPlus.replace(/\+/g, " ");
+  const spaceResult = await startWanVideo({
+    imageBase64: spaceCorrupted,
+    prompt: "test space repair",
+    durationSeconds: 3.5,
+  });
+  assert.ok(
+    !spaceResult.message?.includes("Input buffer contains unsupported image format"),
+    `Space-repaired base64 should decode cleanly, got: ${spaceResult.message}`,
+  );
+  console.log("[PASS] Space-repaired base64 decoded cleanly");
+
+  // 7. Test 24-bit BMP image normalization
+  console.log("\n--- Test 7: 24-bit BMP image decoding ---");
+  const bmpW = 32;
+  const bmpH = 32;
+  const rowStride = Math.floor((24 * bmpW + 31) / 32) * 4;
+  const pixelBytes = rowStride * bmpH;
+  const bmpBuf = Buffer.alloc(54 + pixelBytes);
+  bmpBuf.write("BM", 0);
+  bmpBuf.writeUInt32LE(54 + pixelBytes, 2);
+  bmpBuf.writeUInt32LE(54, 10);
+  bmpBuf.writeUInt32LE(40, 14);
+  bmpBuf.writeInt32LE(bmpW, 18);
+  bmpBuf.writeInt32LE(bmpH, 22);
+  bmpBuf.writeUInt16LE(1, 26);
+  bmpBuf.writeUInt16LE(24, 28);
+  bmpBuf.writeUInt32LE(0, 30);
+  const bmpResult = await startWanVideo({
+    imageBase64: `data:image/bmp;base64,${bmpBuf.toString("base64")}`,
+    prompt: "test bmp",
+    durationSeconds: 3.5,
+  });
+  assert.ok(
+    !bmpResult.message?.includes("Input buffer contains unsupported image format"),
+    `BMP image should decode cleanly without unsupported format error, got: ${bmpResult.message}`,
+  );
+  console.log("[PASS] 24-bit BMP image decoded and normalized cleanly");
+
+  // 8. Test SVG image rasterization
+  console.log("\n--- Test 8: SVG image rasterization ---");
+  const svgStr =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#4f46e5"/></svg>';
+  const svgResult = await startWanVideo({
+    imageBase64: `data:image/svg+xml;base64,${Buffer.from(svgStr).toString("base64")}`,
+    prompt: "test svg",
+    durationSeconds: 3.5,
+  });
+  assert.ok(
+    !svgResult.message?.includes("Input buffer contains unsupported image format") &&
+      !svgResult.message?.includes("نصوص أو صفحة ويب"),
+    `SVG image should rasterize cleanly, got: ${svgResult.message}`,
+  );
+  console.log("[PASS] SVG image rasterized and normalized cleanly");
 
   console.log("\n=== ALL WAN IMAGE PIPELINE VALIDATION TESTS PASSED ===");
 }

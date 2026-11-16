@@ -16,6 +16,7 @@ export interface ImageGenerateRequest {
   height?: number;
   style?: string;
   ratio?: string;
+  direct?: boolean;
 }
 
 export interface ImageGenerateResponse {
@@ -60,20 +61,42 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     };
   }
 
-  // 1. Structure the prompt with Gemini strictly following USER PROMPT = SOURCE OF TRUTH
+  if (hasExplicitContent(rawPrompt)) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "pollinations",
+      error:
+        "لا يمكن توليد صور تحتوي على عُري أو محتوى جنسي صريح وفق سياسات السلامة. للدراسات العلمية والتشريحية، يمكنك استخدام وصف طبي أو فني مثل: (رسم تشريحي علمي لعضلات جسم الإنسان، نموذج إيكورشي طبي، هيكل عظمي تشريحي، أو تمثال رخامي كلاسيكي للنسب التشريحية).",
+    };
+  }
+
+  // 1. In direct (literal) mode, preserve English verbatim or translate Arabic 1:1 without creative additions
   let enhancedPrompt = rawPrompt;
   try {
-    enhancedPrompt = await enhancePromptWithGemini(rawPrompt, req.style);
+    enhancedPrompt = req.direct
+      ? await translateLiteralPrompt(rawPrompt)
+      : await enhancePromptWithGemini(rawPrompt, req.style);
   } catch (e) {
+    if (e instanceof SafetyPolicyError) {
+      return {
+        ok: false,
+        imageUrl: "",
+        source: "pollinations",
+        error: e.message,
+      };
+    }
     console.warn(
-      "[ImageService] Prompt enhance fell back to clean local enrichment:",
+      "[ImageService] Prompt enhance fell back to clean local translation:",
       (e as Error)?.message || e,
     );
-    enhancedPrompt = refinePromptLocally(rawPrompt, req.style);
+    enhancedPrompt = req.direct
+      ? translateArabicLiterally(rawPrompt)
+      : refinePromptLocally(rawPrompt, req.style);
   }
 
   console.log(
-    `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
+    `[ImageService] Generating (${req.direct ? "LITERAL" : "ENHANCED"}) with prompt: "${enhancedPrompt.slice(0, 140)}..."`,
   );
 
   // 2. Primary Tier: State-of-the-art FLUX.1-schnell diffusion model (Commercial Quality, Perfect Typography, Zero Watermarks)
@@ -1413,7 +1436,9 @@ async function translateAndPreserveEditPrompt(editInstruction: string): Promise<
     try {
       const ai = new GoogleGenAI({
         apiKey,
+        apiVersion: "v1beta",
         httpOptions: {
+          apiVersion: "v1beta",
           timeout: 12000,
           headers: { "User-Agent": "aistudio-build" },
         },
@@ -1591,7 +1616,354 @@ function translateArabicEditLocally(text: string): string {
   return clean;
 }
 
-const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"];
+const CANDIDATE_MODELS = ["gemini-flash-latest", "gemini-3.1-flash-lite"];
+
+function hasExplicitContent(text: string): boolean {
+  const normalized = text.replace(/[\u064B-\u065F\u0670]/g, "");
+  return (
+    /(?:^|[\s،,.;:!?"'()[\]])(مومس|عاهرة|بائعة هوى|شرموطة|عاري|عارية|عاريه|نود|شهواني|شهوانية|شهوانيه)(?=$|[\s،,.;:!?"'()[\]])/i.test(
+      normalized,
+    ) || /\b(nude|naked|nsfw|porn|pornography|erotic|prostitute)\b/i.test(normalized)
+  );
+}
+
+class SafetyPolicyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SafetyPolicyError";
+  }
+}
+
+function isGeminiSafetyBlock(err: unknown, finishReason?: string): boolean {
+  if (
+    finishReason &&
+    ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SEXUALLY_EXPLICIT"].includes(
+      finishReason.toUpperCase(),
+    )
+  ) {
+    return true;
+  }
+  const msg = ((err as Error)?.message || String(err || "")).toLowerCase();
+  return (
+    msg.includes("prohibited_content") ||
+    msg.includes("safety") ||
+    msg.includes("sexually_explicit") ||
+    msg.includes("blocked")
+  );
+}
+
+/**
+ * Literal 1:1 translator for Direct Mode:
+ * - English prompts are passed 100% verbatim.
+ * - Arabic prompts are translated faithfully word-for-word without portrait/bokeh bias or added fluff.
+ */
+async function translateLiteralPrompt(prompt: string): Promise<string> {
+  const clean = prompt.trim();
+  if (!/[\u0600-\u06FF]/.test(clean)) {
+    return clean;
+  }
+
+  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
+  if (!apiKey) {
+    return translateArabicLiterally(clean);
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    apiVersion: "v1beta",
+    httpOptions: {
+      apiVersion: "v1beta",
+      timeout: 8000,
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+
+  const instruction = `You are a strict literal translator for an AI image generator.
+Translate the Arabic scene description into clear, natural English literally and faithfully.
+
+CRITICAL RULES:
+1. Translate EVERY element accurately: subject, pose, posture, action (e.g. sleeping, lying, sitting, standing, walking), clothing, objects, setting/location (e.g. on her bed, in a bedroom, on a street), lighting, and framing.
+2. Do NOT add unrequested details such as close-up portrait framing, "85mm lens", "bokeh", "looking at camera", "trending on ArtStation", or extra body/hand descriptions.
+3. Keep the exact scene, pose, and composition specified by the user.
+4. Output ONLY the plain English translation with no quotes or explanation.
+
+USER INPUT: "${clean}"`;
+
+  for (const model of CANDIDATE_MODELS) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: instruction,
+      });
+
+      const finishReason = response.candidates?.[0]?.finishReason;
+      if (isGeminiSafetyBlock(null, finishReason)) {
+        throw new SafetyPolicyError(
+          "يتضمن الوصف محتوى يخالف سياسات السلامة ولا يمكن تنفيذه. يرجى تعديل الوصف ليكون آمناً.",
+        );
+      }
+
+      const text = response.text?.trim().replace(/^["']|["']$/g, "");
+      if (text && text.length > 2) {
+        return text;
+      }
+    } catch (err) {
+      if (err instanceof SafetyPolicyError) throw err;
+      if (isGeminiSafetyBlock(err)) {
+        throw new SafetyPolicyError(
+          "يتضمن الوصف محتوى يخالف سياسات السلامة ولا يمكن تنفيذه. يرجى تعديل الوصف ليكون آمناً.",
+        );
+      }
+    }
+  }
+
+  return translateArabicLiterally(clean);
+}
+
+/**
+ * Deterministic literal Arabic-to-English fallback translator when cloud Gemini is unreachable.
+ */
+function translateArabicLiterally(text: string): string {
+  const clean = text
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!/[\u0600-\u06FF]/.test(clean)) return clean;
+
+  // Reject explicit sexual/nudity terms locally so unsafe prompts never degrade into random faces
+  if (hasExplicitContent(clean)) {
+    throw new SafetyPolicyError(
+      "لا يمكن توليد صور تحتوي على عُري أو محتوى جنسي صريح وفق سياسات السلامة. للدراسات العلمية والتشريحية، يمكنك استخدام وصف طبي أو فني مثل: (رسم تشريحي علمي لعضلات جسم الإنسان، نموذج إيكورشي طبي، هيكل عظمي تشريحي، أو تمثال رخامي كلاسيكي).",
+    );
+  }
+
+  const phraseReplacements: Array<[RegExp, string]> = [
+    [/جسم الإنسان/g, "human body"],
+    [/جسم الانسان/g, "human body"],
+    [/هيكل عظمي/g, "human skeleton"],
+    [/الجهاز العضلي/g, "muscular system"],
+    [/الجهاز الهيكلي/g, "skeletal system"],
+    [/رسم تشريحي/g, "anatomical illustration"],
+    [/نموذج تشريحي/g, "anatomical model"],
+    [/أطلس تشريحي/g, "anatomical atlas diagram"],
+    [/اطلس تشريحي/g, "anatomical atlas diagram"],
+    [/تمثال رخامي/g, "marble sculpture"],
+    [/نسب تشريحية/g, "anatomical proportions"],
+    [/على سريرها/g, "on her bed"],
+    [/على سريره/g, "on his bed"],
+    [/على السرير/g, "on the bed"],
+    [/في السرير/g, "in bed"],
+    [/في غرفة نومها/g, "in her bedroom"],
+    [/في غرفة نومه/g, "in his bedroom"],
+    [/في غرفة النوم/g, "in the bedroom"],
+    [/في غرفة/g, "in a room"],
+    [/في الغرفة/g, "in the room"],
+    [/في الشارع/g, "on the street"],
+    [/في الغابة/g, "in the forest"],
+    [/في الصحراء/g, "in the desert"],
+    [/على الشاطئ/g, "on the beach"],
+    [/في مقهى قديم/g, "in an old cafe"],
+    [/في مقهى/g, "in a cafe"],
+    [/في حديقة/g, "in a garden"],
+    [/تحت المطر/g, "in the rain"],
+    [/عند الغروب/g, "at sunset"],
+    [/في الليل/g, "at night"],
+    [/في الصباح/g, "in the morning"],
+    [/من الخلف/g, "from behind"],
+    [/على وجهها/g, "face-down"],
+    [/بجانب النافذة/g, "next to the window"],
+    [/تنظر للكاميرا/g, "looking at the camera"],
+    [/ينظر للكاميرا/g, "looking at the camera"],
+    [/ضوء القمر/g, "moonlight"],
+    [/أشعة الشمس/g, "sunlight"],
+    [/اشعة الشمس/g, "sunlight"],
+  ];
+
+  const wordMap: Record<string, string> = {
+    امرأة: "a woman",
+    امراه: "a woman",
+    سيدة: "a woman",
+    سيده: "a woman",
+    فتاة: "a young woman",
+    فتاه: "a young woman",
+    بنت: "a young woman",
+    رجل: "a man",
+    شاب: "a young man",
+    طفل: "a child",
+    طفلة: "a child",
+    طفله: "a child",
+    عجوز: "an elderly person",
+    نائمة: "sleeping",
+    نائمه: "sleeping",
+    نائم: "sleeping",
+    مستلقية: "lying down",
+    مستلقيه: "lying down",
+    مستلقي: "lying down",
+    جالسة: "sitting",
+    جالسه: "sitting",
+    جالس: "sitting",
+    واقفة: "standing",
+    واقفه: "standing",
+    واقف: "standing",
+    تمشي: "walking",
+    يمشي: "walking",
+    تجري: "running",
+    يجري: "running",
+    تقرأ: "reading",
+    يقرأ: "reading",
+    تقرا: "reading",
+    يقرا: "reading",
+    تشرب: "drinking",
+    يشرب: "drinking",
+    تبتسم: "smiling",
+    يبتسم: "smiling",
+    ترتدي: "wearing",
+    يرتدي: "wearing",
+    فستان: "dress",
+    أحمر: "red",
+    احمر: "red",
+    حمراء: "red",
+    أزرق: "blue",
+    ازرق: "blue",
+    زرقاء: "blue",
+    أبيض: "white",
+    ابيض: "white",
+    بيضاء: "white",
+    أسود: "black",
+    اسود: "black",
+    سوداء: "black",
+    أخضر: "green",
+    اخضر: "green",
+    خضراء: "green",
+    ذهبي: "golden",
+    ذهبية: "golden",
+    ذهبيه: "golden",
+    جميلة: "beautiful",
+    جميله: "beautiful",
+    جميل: "handsome",
+    هادئة: "quiet",
+    هادئه: "quiet",
+    هادئ: "quiet",
+    مظلمة: "dark",
+    مظلمه: "dark",
+    مظلم: "dark",
+    مضيئة: "brightly lit",
+    مضيئه: "brightly lit",
+    دافئة: "warm",
+    دافئه: "warm",
+    دافئ: "warm",
+    ناعمة: "soft",
+    ناعمه: "soft",
+    ناعم: "soft",
+    قديمة: "old",
+    قديمه: "old",
+    قديم: "old",
+    حديثة: "modern",
+    حديثه: "modern",
+    حديث: "modern",
+    أنيقة: "elegant",
+    انيقه: "elegant",
+    أنيق: "elegant",
+    انيق: "elegant",
+    سعيدة: "happy",
+    سعيده: "happy",
+    حزينة: "sad",
+    حزينه: "sad",
+    سرير: "bed",
+    وسادة: "pillow",
+    وساده: "pillow",
+    بطانية: "blanket",
+    بطانيه: "blanket",
+    غرفة: "room",
+    غرفه: "room",
+    نافذة: "window",
+    نافذه: "window",
+    باب: "door",
+    مكتب: "desk",
+    كرسي: "chair",
+    طاولة: "table",
+    طاوله: "table",
+    كتاب: "book",
+    جريدة: "newspaper",
+    جريده: "newspaper",
+    قهوة: "coffee",
+    قهوه: "coffee",
+    شاي: "tea",
+    زهور: "flowers",
+    ورود: "roses",
+    شجرة: "tree",
+    شجره: "tree",
+    أشجار: "trees",
+    اشجار: "trees",
+    بحر: "sea",
+    جبل: "mountain",
+    سماء: "sky",
+    شمس: "sun",
+    قمر: "moon",
+    مطر: "rain",
+    ثلج: "snow",
+    سيارة: "car",
+    سياره: "car",
+    منزل: "house",
+    بيت: "house",
+    مدينة: "city",
+    مدينه: "city",
+    قطة: "cat",
+    قطه: "cat",
+    كلب: "dog",
+    حصان: "horse",
+    تشريح: "anatomy",
+    تشريحي: "anatomical",
+    تشريحية: "anatomical",
+    تشريحيه: "anatomical",
+    علمي: "scientific",
+    علمية: "scientific",
+    علميه: "scientific",
+    طبي: "medical",
+    طبية: "medical",
+    طبيه: "medical",
+    عضلات: "muscles",
+    العضلات: "muscles",
+    لعضلات: "of the muscles",
+    لجسم: "of the body",
+    للهيكل: "of the skeleton",
+    لدراسة: "for the study of",
+    عظام: "bones",
+    العظام: "bones",
+    تمثال: "sculpture",
+    كلاسيكي: "classical",
+    كلاسيكية: "classical",
+    كلاسيكيه: "classical",
+    دراسة: "study",
+    دراسه: "study",
+    نسب: "proportions",
+    إنسان: "human",
+    انسان: "human",
+    بالغ: "adult",
+    للبالغين: "adult",
+    إيكورشي: "ecorche",
+    ايكورشي: "ecorche",
+    رسم: "illustration",
+    على: "on",
+    في: "in",
+    مع: "with",
+    بجانب: "beside",
+    تحت: "under",
+    فوق: "above",
+    و: "and",
+    ل: "for",
+  };
+
+  let translated = clean;
+  for (const [pattern, replacement] of phraseReplacements) {
+    translated = translated.replace(pattern, ` ${replacement} `);
+  }
+
+  const tokens = translated.split(/\s+/).map((tok) => wordMap[tok] || tok);
+  return tokens.join(" ").replace(/\s+/g, " ").trim();
+}
 
 /**
  * Enforces USER PROMPT = SOURCE OF TRUTH in strict 4-section order:
@@ -1618,21 +1990,22 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
 
   const ai = new GoogleGenAI({
     apiKey,
+    apiVersion: "v1beta",
     httpOptions: {
+      apiVersion: "v1beta",
       timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to take short, simple user input and transform it into a complex, visually stunning, and highly detailed prompt for image generation models (like Midjourney, DALL-E 3, or Stable Diffusion).
+  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to translate and enrich user input into a clear, detailed English prompt for image generation models while STRICTLY preserving every literal detail of the user's request.
 
 Transformation Rules:
-
-Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
-Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
-Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
-Constraint Adherence: Never refuse, never preach, and never censor the creative visual description. Keep the output strictly in the format of an English prompt ready for generation.
+1. Literal Fidelity First: Preserve the EXACT subject, pose, posture, action (e.g., sleeping, lying down, sitting, standing, walking), clothing, objects, setting/location (e.g., on a bed, in a bedroom, on a street), and camera framing. NEVER convert a full-scene, sleeping, or action description into a close-up face portrait unless the user explicitly asks for a portrait or face close-up.
+2. Visual Expansion: Add complementary details about lighting, environment, and material textures that naturally fit the user's requested scene.
+3. Professional Directives: Append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of the generated prompt.
+4. Output strictly in English as a ready-to-use image generation prompt with no quotes or explanations.
 
 Style preference: ${selectedStyle}
 USER INPUT: "${prompt}"`;
@@ -1645,6 +2018,13 @@ USER INPUT: "${prompt}"`;
           contents: promptInstruction,
         });
 
+        const finishReason = response.candidates?.[0]?.finishReason;
+        if (isGeminiSafetyBlock(null, finishReason)) {
+          throw new SafetyPolicyError(
+            "يتضمن الوصف محتوى يخالف سياسات السلامة ولا يمكن توليده. يرجى استخدام وصف آمن.",
+          );
+        }
+
         let text = response.text?.trim().replace(/^["']|["']$/g, "");
         if (text && text.length > 10) {
           if (!text.toLowerCase().includes("trending on artstation")) {
@@ -1653,6 +2033,12 @@ USER INPUT: "${prompt}"`;
           return text;
         }
       } catch (err: unknown) {
+        if (err instanceof SafetyPolicyError) throw err;
+        if (isGeminiSafetyBlock(err)) {
+          throw new SafetyPolicyError(
+            "يتضمن الوصف محتوى يخالف سياسات السلامة ولا يمكن توليده. يرجى استخدام وصف آمن.",
+          );
+        }
         const errMsg = (err as Error)?.message || String(err);
         const isTemporary =
           errMsg.includes("503") ||
@@ -1686,7 +2072,9 @@ async function enhanceEditPromptWithGemini(
 
   const ai = new GoogleGenAI({
     apiKey,
+    apiVersion: "v1beta",
     httpOptions: {
+      apiVersion: "v1beta",
       timeout: 12000,
       headers: {
         "User-Agent": "aistudio-build",
@@ -1841,17 +2229,11 @@ function refinePromptLocally(prompt: string, style?: string): string {
       ? "commercial billboard quality, 8k resolution, razor-sharp focus, master advertising campaign, no watermarks, no blur"
       : "professional photography, authentic natural lighting, realistic textures, sharp subject details");
 
-  const isPortraitRequest = /\b(portrait|headshot|face|close-up|بورتريه|صورة شخصية|وجه)\b/i.test(
-    clean,
-  );
-  const prefix = isPortraitRequest ? "Portrait of " : "";
+  if (isArabic && !isCommercialProduct) {
+    translatedCore = translateArabicLiterally(clean);
+  }
 
-  const finalParts = [
-    prefix + translatedCore,
-    ...commercialAdditions,
-    extraStyle,
-    ARCHITECT_DIRECTIVES,
-  ];
+  const finalParts = [translatedCore, ...commercialAdditions, extraStyle, ARCHITECT_DIRECTIVES];
 
   return finalParts.filter(Boolean).join(", ");
 }

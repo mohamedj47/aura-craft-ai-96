@@ -6,18 +6,28 @@ export interface StartBackupVideoInput {
   duration?: number;
   aspectRatio?: "16:9" | "9:16" | "1:1";
   speechText?: string;
-  voice?: "male" | "female";
+  voice?: string;
+  voiceStyle?: string;
+  dialectMode?: string;
 }
 
 export interface StartBackupVideoResult {
   ok: boolean;
   id?: string;
   error?: string;
+  isQuota?: boolean;
+  fallbackAvailable?: boolean;
+  requestedDuration?: number;
+  requestedGpuSeconds?: number;
+  availableGpuSeconds?: number;
+  fallbackDuration?: number;
+  fallbackGpuSeconds?: number;
 }
 
 export interface CheckBackupVideoResult {
   status: "pending" | "processing" | "completed" | "failed";
   videoUrl?: string;
+  hasAudio?: boolean;
   error?: string;
 }
 
@@ -26,10 +36,36 @@ export const startBackupVideo = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<StartBackupVideoResult> => {
     try {
       const { startVideoGeneration } = await import("@/server/video-service");
-      let cleanBase64 = data.image;
+      const rawImage = (data.image || "").trim();
+
+      if (!rawImage) {
+        return {
+          ok: false,
+          error: "يرجى اختيار صورة أولاً قبل بدء توليد الفيديو.",
+        };
+      }
+
+      if (rawImage.startsWith("blob:")) {
+        return {
+          ok: false,
+          error:
+            "تعذر قراءة رابط الصورة المؤقت (blob). يرجى إعادة اختيار الصورة والمحاولة مرة أخرى.",
+        };
+      }
+
+      let cleanBase64 = rawImage;
+      let imageUrl: string | undefined;
       let mimeType = "image/png";
-      if (cleanBase64.startsWith("data:")) {
-        const parts = cleanBase64.split(",");
+
+      if (
+        rawImage.startsWith("http://") ||
+        rawImage.startsWith("https://") ||
+        (rawImage.startsWith("/") && !rawImage.startsWith("/9j/"))
+      ) {
+        imageUrl = rawImage;
+        cleanBase64 = "";
+      } else if (rawImage.startsWith("data:")) {
+        const parts = rawImage.split(",");
         const header = parts[0];
         cleanBase64 = parts[1] || "";
         const m = header?.match(/data:(.*?);/);
@@ -42,8 +78,14 @@ export const startBackupVideo = createServerFn({ method: "POST" })
 
       const startRes = await startVideoGeneration({
         imageBase64: cleanBase64,
+        imageUrl,
         mimeType,
         prompt: promptWithSpeech,
+        userPrompt: data.prompt,
+        speechText: data.speechText,
+        voice: data.voice,
+        voiceStyle: data.voiceStyle,
+        dialectMode: data.dialectMode,
         durationSeconds: data.duration || 5,
         aspectRatio: data.aspectRatio || "1:1",
       });
@@ -52,6 +94,13 @@ export const startBackupVideo = createServerFn({ method: "POST" })
         return {
           ok: false,
           error: startRes.message || startRes.error || "Failed to start video generation",
+          isQuota: startRes.isQuota,
+          fallbackAvailable: startRes.fallbackAvailable,
+          requestedDuration: startRes.requestedDuration,
+          requestedGpuSeconds: startRes.requestedGpuSeconds,
+          availableGpuSeconds: startRes.availableGpuSeconds,
+          fallbackDuration: startRes.fallbackDuration,
+          fallbackGpuSeconds: startRes.fallbackGpuSeconds,
         };
       }
 
@@ -86,11 +135,13 @@ export const checkBackupVideo = createServerFn({ method: "POST" })
         if (buf) {
           return {
             status: "completed",
+            hasAudio: Boolean(status.hasAudio),
             videoUrl: `data:video/mp4;base64,${buf.toString("base64")}`,
           };
         }
         return {
           status: "completed",
+          hasAudio: Boolean(status.hasAudio),
           videoUrl: status.videoUri,
         };
       }

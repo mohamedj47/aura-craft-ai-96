@@ -105,7 +105,9 @@ export async function architectPrompt(
     try {
       const ai = new GoogleGenAI({
         apiKey,
+        apiVersion: "v1beta",
         httpOptions: {
+          apiVersion: "v1beta",
           timeout: 6000,
           headers: {
             "User-Agent": "aistudio-build",

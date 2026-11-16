@@ -19,6 +19,7 @@ import {
   logVideoEvent,
   extractQuotaDetails,
 } from "./video-quota";
+import { synthesizeSpeechAudio, muxAudioIntoMp4, type SynthesizeSpeechResult } from "./tts-service";
 
 // Dynamic import helper for sharp to prevent server boot failure on serverless platforms
 async function loadSharpModule() {
@@ -48,6 +49,10 @@ export interface WanVideoParams {
   style?: string | undefined;
   seed?: number | undefined;
   negativePrompt?: string | undefined;
+  speechText?: string | undefined;
+  voice?: string | undefined;
+  voiceStyle?: string | undefined;
+  dialectMode?: string | undefined;
   hfToken?: string | undefined;
   _attemptCount?: number | undefined;
   [key: string]: unknown;
@@ -97,6 +102,9 @@ export interface WanVideoJob {
   isQuota?: boolean;
   errorCode?: string;
   tokenSource?: string;
+  hasAudio?: boolean;
+  ttsProvider?: string;
+  audioPromise?: Promise<SynthesizeSpeechResult | null>;
 }
 
 export const CACHE_DIR = "/tmp/wan_cache";
@@ -645,8 +653,102 @@ export async function diagnoseZeroGpuQuota(
  * ========================================================= */
 
 interface BinaryImageSignature {
-  format: "png" | "jpeg" | "webp" | "gif" | "bmp" | "non_image_text" | "unknown";
+  format:
+    | "png"
+    | "jpeg"
+    | "webp"
+    | "gif"
+    | "bmp"
+    | "tiff"
+    | "ico"
+    | "svg"
+    | "heif"
+    | "non_image_text"
+    | "unknown";
   mime: string;
+  ext: string;
+}
+
+function isUrlOrFilePath(value: string): boolean {
+  if (value.startsWith("http://") || value.startsWith("https://")) {
+    return true;
+  }
+  if (!value.startsWith("/")) {
+    return false;
+  }
+  // JPEG base64 payloads always start with "/9j/"
+  if (value.startsWith("/9j/")) {
+    return false;
+  }
+  // Long base64 strings without path segments/extensions are binary data, not filesystem paths
+  if (value.length > 512 && /^[A-Za-z0-9+/=\s_-]+$/.test(value.slice(0, 256))) {
+    return false;
+  }
+  return true;
+}
+
+function decodeBase64Payload(raw: string): Buffer {
+  let clean = raw.trim();
+
+  // Handle non-base64 Data URLs (e.g. data:image/svg+xml;charset=utf-8,<svg...>)
+  if (clean.startsWith("data:") && !clean.includes(";base64,")) {
+    const commaIdx = clean.indexOf(",");
+    if (commaIdx !== -1) {
+      let body = clean.slice(commaIdx + 1);
+      if (body.includes("%")) {
+        try {
+          body = decodeURIComponent(body);
+        } catch {
+          // ignore
+        }
+      }
+      return Buffer.from(body, "utf8");
+    }
+  }
+
+  // Strip Data URL scheme if present (e.g., data:image/png;base64,...)
+  if (clean.includes("base64,")) {
+    clean = clean.split("base64,").slice(1).join("base64,");
+  }
+
+  // Clean URI encoding artifacts
+  if (clean.includes("%")) {
+    try {
+      clean = decodeURIComponent(clean);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Remove line breaks/tabs first, then repair accidental '+' -> ' ' conversion from transport
+  clean = clean
+    .trim()
+    .replace(/[\r\n\t]/g, "")
+    .replace(/ /g, "+");
+
+  // Support URL-safe base64 variants
+  if (clean.includes("-") || clean.includes("_")) {
+    clean = clean.replace(/-/g, "+").replace(/_/g, "/");
+  }
+
+  // Restore missing base64 padding if needed
+  const mod = clean.length % 4;
+  if (mod > 0) {
+    clean += "=".repeat(4 - mod);
+  }
+
+  let decoded = Buffer.from(clean, "base64");
+
+  // Unwrap accidental double-encoded Data URL
+  if (decoded.length > 20) {
+    const prefix = decoded.slice(0, 32).toString("utf8").trimStart();
+    if (prefix.startsWith("data:image/")) {
+      const inner = decoded.toString("utf8").trim();
+      decoded = decodeBase64Payload(inner);
+    }
+  }
+
+  return decoded;
 }
 
 function detectBinarySignature(buf: Buffer): BinaryImageSignature {
@@ -661,108 +763,189 @@ function detectBinarySignature(buf: Buffer): BinaryImageSignature {
     buf[6] === 0x1a &&
     buf[7] === 0x0a
   ) {
-    return { format: "png", mime: "image/png" };
+    return { format: "png", mime: "image/png", ext: "png" };
   }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return { format: "jpeg", mime: "image/jpeg" };
+    return { format: "jpeg", mime: "image/jpeg", ext: "jpg" };
   }
   if (
     buf.length >= 12 &&
     buf.toString("ascii", 0, 4) === "RIFF" &&
     buf.toString("ascii", 8, 12) === "WEBP"
   ) {
-    return { format: "webp", mime: "image/webp" };
+    return { format: "webp", mime: "image/webp", ext: "webp" };
   }
   if (
     buf.length >= 6 &&
     (buf.toString("ascii", 0, 6) === "GIF87a" || buf.toString("ascii", 0, 6) === "GIF89a")
   ) {
-    return { format: "gif", mime: "image/gif" };
+    return { format: "gif", mime: "image/gif", ext: "gif" };
   }
   if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
-    return { format: "bmp", mime: "image/bmp" };
-  }
-
-  // Safe heuristic for non-image textual payloads (HTML, JSON, scripts)
-  const headerPreview = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
-  if (
-    headerPreview.startsWith("<!doctype") ||
-    headerPreview.startsWith("<html") ||
-    headerPreview.startsWith("<?xml") ||
-    headerPreview.startsWith("<svg") ||
-    headerPreview.startsWith("{") ||
-    headerPreview.startsWith("[")
-  ) {
-    return { format: "non_image_text", mime: "text/plain" };
-  }
-
-  return { format: "unknown", mime: "application/octet-stream" };
-}
-
-function isRawBase64Image(val: string): boolean {
-  const s = val.trim();
-  if (!s || s.startsWith("data:") || s.startsWith("http://") || s.startsWith("https://")) {
-    return false;
+    return { format: "bmp", mime: "image/bmp", ext: "bmp" };
   }
   if (
-    s.startsWith("/9j/") ||
-    s.startsWith("iVBORw") ||
-    s.startsWith("R0lGOD") ||
-    s.startsWith("UklGR")
+    buf.length >= 4 &&
+    ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+      (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a))
   ) {
-    return true;
+    return { format: "tiff", mime: "image/tiff", ext: "tiff" };
   }
-  // Base64 / base64url payloads never contain file extension dots
-  if (s.length > 256 && /^[A-Za-z0-9+/_=\-\r\n\s]+$/.test(s)) {
-    return true;
+  if (buf.length >= 6 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) {
+    return { format: "ico", mime: "image/x-icon", ext: "ico" };
   }
-  return false;
-}
-
-function decodeBase64ToBuffer(raw: string): Buffer {
-  let clean = raw.trim();
-  if (clean.includes("base64,")) {
-    clean = clean.split("base64,").pop() || clean;
-  }
-  if (clean.includes("%")) {
-    try {
-      clean = decodeURIComponent(clean);
-    } catch {
-      // ignore
+  if (buf.length >= 12 && buf.toString("ascii", 4, 8) === "ftyp") {
+    const brand = buf.toString("ascii", 8, 12).toLowerCase();
+    if (["avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)) {
+      return {
+        format: "heif",
+        mime: brand.startsWith("avi") ? "image/avif" : "image/heic",
+        ext: brand.startsWith("avi") ? "avif" : "heic",
+      };
     }
   }
-  // Strip line breaks/tabs first, then restore mangled spaces -> '+' and base64url '-'/'_' -> '+'/'/'
-  clean = clean
-    .replace(/[\r\n\t]/g, "")
-    .replace(/ /g, "+")
-    .replace(/-/g, "+")
-    .replace(/_/g, "/");
-  let buf = Buffer.from(clean, "base64");
 
-  // Unwrap accidental double-encoded base64 or embedded data URL text
-  if (buf.length > 64) {
-    const head = buf.subarray(0, 48).toString("utf8").trim();
-    if (
-      head.startsWith("data:image/") ||
-      head.startsWith("/9j/") ||
-      head.startsWith("iVBORw") ||
-      head.startsWith("UklGR")
-    ) {
-      const innerStr = buf.toString("utf8").trim();
-      const innerClean = innerStr.includes("base64,")
-        ? innerStr.split("base64,").pop() || innerStr
-        : innerStr;
-      const sanitized = innerClean
-        .replace(/[\r\n\t\s]/g, "")
-        .replace(/-/g, "+")
-        .replace(/_/g, "/");
-      const innerBuf = Buffer.from(sanitized, "base64");
-      if (innerBuf.length > 50) {
-        buf = innerBuf;
+  // Check text/SVG/HTML/JSON payloads safely (strip optional UTF-8 BOM)
+  const textSlice = buf
+    .slice(0, 512)
+    .toString("utf8")
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .toLowerCase();
+  if (textSlice.includes("<svg")) {
+    return { format: "svg", mime: "image/svg+xml", ext: "svg" };
+  }
+  if (
+    textSlice.startsWith("<!doctype") ||
+    textSlice.startsWith("<html") ||
+    textSlice.startsWith("<?xml") ||
+    textSlice.startsWith("{") ||
+    textSlice.startsWith("[")
+  ) {
+    return { format: "non_image_text", mime: "text/plain", ext: "txt" };
+  }
+
+  // Detect plain text error responses (e.g. HTTP 403/404 text without HTML tags)
+  const sampleLen = Math.min(buf.length, 256);
+  let printableCount = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = buf[i]!;
+    if ((b >= 0x20 && b <= 0x7e) || b === 0x09 || b === 0x0a || b === 0x0d) {
+      printableCount++;
+    }
+  }
+  if (sampleLen > 0 && printableCount / sampleLen > 0.92) {
+    return { format: "non_image_text", mime: "text/plain", ext: "txt" };
+  }
+
+  return { format: "unknown", mime: "application/octet-stream", ext: "bin" };
+}
+
+function decodeBmpToRaw(
+  buf: Buffer,
+): { data: Buffer; width: number; height: number; channels: 3 | 4 } | null {
+  try {
+    if (buf.length < 54 || buf[0] !== 0x42 || buf[1] !== 0x4d) return null;
+    const pixelOffset = buf.readUInt32LE(10);
+    const dibSize = buf.readUInt32LE(14);
+    if (dibSize < 40 || buf.length < 14 + dibSize) return null;
+
+    const width = buf.readInt32LE(18);
+    const rawHeight = buf.readInt32LE(22);
+    const planes = buf.readUInt16LE(26);
+    const bpp = buf.readUInt16LE(28);
+    const compression = buf.readUInt32LE(30);
+
+    if (planes !== 1 || width <= 0 || rawHeight === 0) return null;
+    if (compression !== 0 && !(compression === 3 && bpp === 32)) return null;
+
+    const height = Math.abs(rawHeight);
+    const topDown = rawHeight < 0;
+    if (width > 16384 || height > 16384) return null;
+
+    if (bpp === 24 || bpp === 32) {
+      const srcChannels = bpp === 32 ? 4 : 3;
+      const outChannels: 3 | 4 = bpp === 32 ? 4 : 3;
+      const rowStride = Math.floor((bpp * width + 31) / 32) * 4;
+      if (pixelOffset + rowStride * height > buf.length) return null;
+
+      const out = Buffer.alloc(width * height * outChannels);
+      for (let y = 0; y < height; y++) {
+        const srcRow = topDown ? y : height - 1 - y;
+        const rowStart = pixelOffset + srcRow * rowStride;
+        const dstRowStart = y * width * outChannels;
+        for (let x = 0; x < width; x++) {
+          const s = rowStart + x * srcChannels;
+          const d = dstRowStart + x * outChannels;
+          out[d] = buf[s + 2]!;
+          out[d + 1] = buf[s + 1]!;
+          out[d + 2] = buf[s]!;
+          if (outChannels === 4) {
+            out[d + 3] = buf[s + 3]!;
+          }
+        }
+      }
+      return { data: out, width, height, channels: outChannels };
+    }
+
+    if (bpp === 8) {
+      const paletteOffset = 14 + dibSize;
+      const colorsUsed = buf.readUInt32LE(46) || 256;
+      if (paletteOffset + colorsUsed * 4 > pixelOffset) return null;
+      const rowStride = Math.floor((8 * width + 31) / 32) * 4;
+      if (pixelOffset + rowStride * height > buf.length) return null;
+
+      const out = Buffer.alloc(width * height * 3);
+      for (let y = 0; y < height; y++) {
+        const srcRow = topDown ? y : height - 1 - y;
+        const rowStart = pixelOffset + srcRow * rowStride;
+        const dstRowStart = y * width * 3;
+        for (let x = 0; x < width; x++) {
+          const idx = buf[rowStart + x]! % colorsUsed;
+          const p = paletteOffset + idx * 4;
+          const d = dstRowStart + x * 3;
+          out[d] = buf[p + 2]!;
+          out[d + 1] = buf[p + 1]!;
+          out[d + 2] = buf[p]!;
+        }
+      }
+      return { data: out, width, height, channels: 3 };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractPngFromIco(buf: Buffer): Buffer | null {
+  try {
+    if (buf.length < 22 || buf[0] !== 0 || buf[1] !== 0 || buf[2] !== 1 || buf[3] !== 0) {
+      return null;
+    }
+    const count = buf.readUInt16LE(4);
+    let bestPng: Buffer | null = null;
+    for (let i = 0; i < count; i++) {
+      const entryOffset = 6 + i * 16;
+      if (entryOffset + 16 > buf.length) break;
+      const size = buf.readUInt32LE(entryOffset + 8);
+      const offset = buf.readUInt32LE(entryOffset + 12);
+      if (offset + size > buf.length || size < 8) continue;
+      if (
+        buf[offset] === 0x89 &&
+        buf[offset + 1] === 0x50 &&
+        buf[offset + 2] === 0x4e &&
+        buf[offset + 3] === 0x47
+      ) {
+        if (!bestPng || size > bestPng.length) {
+          bestPng = buf.subarray(offset, offset + size);
+        }
       }
     }
+    return bestPng;
+  } catch {
+    return null;
   }
-  return buf;
 }
 
 async function resolveImageBytes(
@@ -772,22 +955,11 @@ async function resolveImageBytes(
   const rawBase64 = (params.imageBase64 || "").trim();
   const rawUrl = (params.imageUrl || "").trim();
 
-  // 1. Detect if imageBase64 is actually an HTTP URL or local filesystem path (never raw JPEG/PNG base64!)
+  // 1. Detect if imageBase64 is actually an HTTP URL or local filesystem path
   let effectiveUrl = rawUrl;
   let effectiveBase64 = rawBase64;
 
-  if (effectiveUrl && isRawBase64Image(effectiveUrl)) {
-    if (!effectiveBase64) effectiveBase64 = effectiveUrl;
-    effectiveUrl = "";
-  }
-
-  if (
-    effectiveBase64 &&
-    !isRawBase64Image(effectiveBase64) &&
-    (effectiveBase64.startsWith("http://") ||
-      effectiveBase64.startsWith("https://") ||
-      effectiveBase64.startsWith("/"))
-  ) {
+  if (isUrlOrFilePath(effectiveBase64)) {
     if (!effectiveUrl) effectiveUrl = effectiveBase64;
     effectiveBase64 = "";
   }
@@ -795,11 +967,14 @@ async function resolveImageBytes(
   // 2. Extract binary buffer based on source
   if (effectiveUrl) {
     if (effectiveUrl.startsWith("data:")) {
-      buf = decodeBase64ToBuffer(effectiveUrl);
+      buf = decodeBase64Payload(effectiveUrl);
     } else if (effectiveUrl.startsWith("/")) {
-      // Local workspace file path (support public/assets, assets, public, and absolute paths)
+      // Local workspace file path (support uploads cache, public/assets, assets, public, and absolute paths)
       const cleanPath = effectiveUrl.startsWith("/") ? effectiveUrl.slice(1) : effectiveUrl;
       const candidatePaths = [
+        ...(effectiveUrl.startsWith("/api/upload/") || effectiveUrl.startsWith("/upload/")
+          ? [path.join(CACHE_DIR, "uploads", path.basename(effectiveUrl))]
+          : []),
         path.join(process.cwd(), "public", cleanPath),
         path.join(process.cwd(), cleanPath),
         path.join(process.cwd(), "public", effectiveUrl),
@@ -811,14 +986,16 @@ async function resolveImageBytes(
       );
 
       for (const p of candidatePaths) {
-        if (fs.existsSync(p)) {
+        if (fs.existsSync(p) && fs.statSync(p).isFile()) {
           console.log(`[WanVideoService] Found path: ${p}`);
           try {
             const fileContent = fs.readFileSync(p);
-            // If the file is a text file that contains base64, convert it
-            const contentStr = fileContent.toString().trim();
-            if (/^[A-Za-z0-9+/=]+$/.test(contentStr) && contentStr.length > 100) {
-              buf = decodeBase64ToBuffer(contentStr);
+            const contentStr = fileContent.toString("utf8").trim();
+            if (
+              contentStr.startsWith("data:image/") ||
+              (/^[A-Za-z0-9+/=\s_-]+$/.test(contentStr) && contentStr.length > 100)
+            ) {
+              buf = decodeBase64Payload(contentStr);
             } else {
               buf = fileContent;
             }
@@ -831,30 +1008,44 @@ async function resolveImageBytes(
         }
       }
 
+      if ((!buf || buf.length === 0) && effectiveBase64) {
+        buf = decodeBase64Payload(effectiveBase64);
+      }
+
       if (!buf || buf.length === 0) {
         throw new Error(`ملف الصورة المرجعية غير موجود على الخادم: ${effectiveUrl}`);
       }
     } else {
       // Remote HTTP / HTTPS URL
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 20000);
-      const resp = await fetch(effectiveUrl, {
-        headers: { "User-Agent": "AuraCraft-Studio/1.0" },
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeout));
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        const resp = await fetch(effectiveUrl, {
+          headers: { "User-Agent": "AuraCraft-Studio/1.0" },
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeout));
 
-      if (!resp.ok) {
-        throw new Error(`تعذر تنزيل الصورة المرجعية من الرابط (رمز الخطأ: ${resp.status})`);
+        if (!resp.ok) {
+          throw new Error(`تعذر تنزيل الصورة المرجعية من الرابط (رمز الخطأ: ${resp.status})`);
+        }
+        const cType = resp.headers.get("content-type") || "";
+        if (cType.includes("text/html") || cType.includes("application/json")) {
+          throw new Error(
+            "رابط الصورة المرجعية أعاد صفحة ويب أو نص (HTML/JSON) وليس ملف صورة صالح.",
+          );
+        }
+        const arrayBuf = await resp.arrayBuffer();
+        buf = Buffer.from(arrayBuf);
+      } catch (fetchErr) {
+        if (effectiveBase64) {
+          buf = decodeBase64Payload(effectiveBase64);
+        } else {
+          throw fetchErr;
+        }
       }
-      const cType = resp.headers.get("content-type") || "";
-      if (cType.includes("text/html") || cType.includes("application/json")) {
-        throw new Error("رابط الصورة المرجعية أعاد صفحة ويب أو نص (HTML/JSON) وليس ملف صورة صالح.");
-      }
-      const arrayBuf = await resp.arrayBuffer();
-      buf = Buffer.from(arrayBuf);
     }
   } else if (effectiveBase64) {
-    buf = decodeBase64ToBuffer(effectiveBase64);
+    buf = decodeBase64Payload(effectiveBase64);
   } else {
     throw new Error("لم يتم تمرير بيانات الصورة. يجب توفير إما imageBase64 أو imageUrl.");
   }
@@ -879,7 +1070,18 @@ async function resolveImageBytes(
 
   // 5. Decode and normalize via sharp into guaranteed standard, uncorrupted RGB PNG
   try {
-    const sharpFn = await loadSharpModule();
+    const sharpFn = (await loadSharpModule()) as
+      | ((
+          input?: Buffer,
+          options?: Record<string, unknown>,
+        ) => {
+          metadata: () => Promise<{ width?: number; height?: number }>;
+          rotate: () => ReturnType<NonNullable<typeof sharpFn>>;
+          flatten: (opts: { background: string }) => ReturnType<NonNullable<typeof sharpFn>>;
+          png: (opts: { compressionLevel: number }) => { toBuffer: () => Promise<Buffer> };
+        })
+      | null;
+
     if (!sharpFn) {
       console.warn(
         "[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.",
@@ -891,19 +1093,58 @@ async function resolveImageBytes(
       };
     }
 
-    const sharpImg = sharpFn(buf, { failOn: "none" } as Record<string, unknown>);
-    const meta = await sharpImg.metadata();
+    let sourceForSharp: Buffer = buf;
+    let sharpInputOptions: Record<string, unknown> = { failOn: "none" };
 
-    if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {
+    if (sig.format === "bmp") {
+      const decodedBmp = decodeBmpToRaw(buf);
+      if (decodedBmp) {
+        sourceForSharp = decodedBmp.data;
+        sharpInputOptions = {
+          failOn: "none",
+          raw: {
+            width: decodedBmp.width,
+            height: decodedBmp.height,
+            channels: decodedBmp.channels,
+          },
+        };
+      }
+    } else if (sig.format === "ico") {
+      const embeddedPng = extractPngFromIco(buf);
+      if (embeddedPng) {
+        sourceForSharp = embeddedPng;
+      }
+    }
+
+    const sharpImg = sharpFn(sourceForSharp, sharpInputOptions);
+    const meta = await sharpImg.metadata();
+    const width =
+      meta.width || ((sharpInputOptions.raw as { width?: number } | undefined)?.width ?? undefined);
+    const height =
+      meta.height ||
+      ((sharpInputOptions.raw as { height?: number } | undefined)?.height ?? undefined);
+
+    if (!width || !height || width < 16 || height < 16) {
       throw new Error("أبعاد ملف الصورة غير صالحة للعرض والمعالجة.");
     }
 
     // Convert to standard 3-channel RGB PNG without alpha channel
-    const normalizedBuffer = await sharpImg
-      .rotate() // Auto-orient according to EXIF
-      .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
-      .png({ compressionLevel: 6 })
-      .toBuffer();
+    let normalizedBuffer: Buffer;
+    try {
+      const pipeline = sharpInputOptions.raw
+        ? sharpFn(sourceForSharp, sharpInputOptions)
+        : sharpFn(sourceForSharp, sharpInputOptions).rotate();
+      normalizedBuffer = await pipeline
+        .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
+        .png({ compressionLevel: 6 })
+        .toBuffer();
+    } catch {
+      // Retry without EXIF auto-rotation if EXIF tag is malformed
+      normalizedBuffer = await sharpFn(sourceForSharp, sharpInputOptions)
+        .flatten({ background: "#ffffff" })
+        .png({ compressionLevel: 6 })
+        .toBuffer();
+    }
 
     // Verify resulting PNG magic bytes
     if (
@@ -917,7 +1158,7 @@ async function resolveImageBytes(
     }
 
     console.log(
-      `[WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=${normalizedBuffer.length}, dimensions=${meta.width}x${meta.height}`,
+      `[WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=${normalizedBuffer.length}, dimensions=${width}x${height}`,
     );
 
     return {
@@ -928,6 +1169,11 @@ async function resolveImageBytes(
   } catch (sharpErr) {
     const detail = (sharpErr as Error)?.message || String(sharpErr);
     console.error("[WanVideoService] Sharp image validation error:", detail);
+    if (sig.format === "heif") {
+      throw new Error(
+        `صيغة الصورة (HEIC/HEIF) غير مدعومة مباشرة على الخادم (${detail}). يرجى تحويلها أو رفع صورة بصيغة PNG أو JPG أو WebP.`,
+      );
+    }
     throw new Error(
       `تعذر التعرف على ملف الصورة في نموذج Wan 2.2: الملف غير صالح أو تالف (${detail}). يرجى التأكد من رفع صورة صالحة (PNG أو JPG أو WebP).`,
     );
@@ -1107,11 +1353,15 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       throw new Error("Wan 2.2 upload did not return a valid server file path");
     }
 
-    // 2. Format final prompt ensuring user prompt is foremost
+    // 2. Format final prompt ensuring user prompt & talking-lip-sync cues are foremost
     const userPrompt = (params.userPrompt || "").trim();
+    const cleanSpeechText = (params.speechText || "").trim();
     let promptToSend = (params.prompt || "").trim();
     if (userPrompt && !promptToSend.includes(userPrompt)) {
       promptToSend = `User Instruction: "${userPrompt}"\n\n${promptToSend}`;
+    }
+    if (cleanSpeechText && !promptToSend.toLowerCase().includes("lip-sync")) {
+      promptToSend = `${promptToSend}\n\nTalking Portrait Direction: The character speaks naturally with realistic mouth movements, expressive lip-sync, natural blinking, and subtle head gestures matching spoken dialogue: "${cleanSpeechText}".`;
     }
 
     console.log(`[WanVideoService] USER PROMPT: ${userPrompt || "(None)"}`);
@@ -1208,6 +1458,24 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     const { event_id } = (await joinRes.json()) as { event_id?: string };
     const operationName = `wan_${event_id || sessionHash}`;
 
+    const audioPromise = cleanSpeechText
+      ? synthesizeSpeechAudio({
+          text: cleanSpeechText,
+          voice: params.voice || "auto",
+          style: params.voiceStyle,
+          dialectMode: params.dialectMode || "auto",
+          imageBase64: imageBuffer.toString("base64"),
+          mimeType: mime,
+          userPrompt: params.userPrompt,
+        }).catch((ttsErr) => {
+          console.warn(
+            `[WanVideoService] TTS synthesis failed for ${operationName}:`,
+            (ttsErr as Error)?.message || ttsErr,
+          );
+          return null;
+        })
+      : undefined;
+
     const safeParams = sanitizeParams(params);
     const job: WanVideoJob = {
       id: operationName,
@@ -1221,6 +1489,8 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       provider: "primary",
       params: safeParams,
       tokenSource: tokenEntry.source,
+      hasAudio: false,
+      ...(audioPromise ? { audioPromise } : {}),
     };
     activeJobs.set(operationName, job);
 
@@ -1386,7 +1656,33 @@ async function monitorWanQueueStream(
             const videoFetch = await fetch(remoteVideoUrl, { headers });
             if (videoFetch.ok) {
               const arrayBuf = await videoFetch.arrayBuffer();
-              job.videoBuffer = Buffer.from(arrayBuf);
+              let finalVideoBuffer = Buffer.from(arrayBuf);
+
+              if (job.audioPromise) {
+                job.progress = 95;
+                const audioRes = await job.audioPromise;
+                if (audioRes) {
+                  try {
+                    finalVideoBuffer = await muxAudioIntoMp4({
+                      videoBuffer: finalVideoBuffer,
+                      audioBuffer: audioRes.buffer,
+                      audioExt: audioRes.ext,
+                    });
+                    job.hasAudio = true;
+                    job.ttsProvider = audioRes.provider;
+                    console.log(
+                      `[WanVideoService] Merged TTS audio (${audioRes.provider}) into ${operationName}`,
+                    );
+                  } catch (muxErr) {
+                    console.warn(
+                      `[WanVideoService] FFmpeg audio muxing failed for ${operationName}, serving silent video:`,
+                      (muxErr as Error)?.message || muxErr,
+                    );
+                  }
+                }
+              }
+
+              job.videoBuffer = finalVideoBuffer;
               job.videoUrl = remoteVideoUrl;
               job.status = "done";
               job.progress = 100;
@@ -1398,7 +1694,7 @@ async function monitorWanQueueStream(
               }
 
               console.log(
-                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes)`,
+                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes, hasAudio=${Boolean(job.hasAudio)})`,
               );
               logVideoEvent("PRIMARY_COMPLETED");
               return;

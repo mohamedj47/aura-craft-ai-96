@@ -19,7 +19,9 @@ function getGoogleGenAI(): GoogleGenAI | null {
   if (!aiInstance) {
     aiInstance = new GoogleGenAI({
       apiKey,
+      apiVersion: "v1beta",
       httpOptions: {
+        apiVersion: "v1beta",
         timeout: 12000,
         headers: { "User-Agent": "aistudio-build" },
       },
@@ -41,6 +43,10 @@ export interface StartVideoRequest {
   cameraMotion?: string | undefined;
   motionLevel?: string | undefined;
   style?: string | undefined;
+  speechText?: string | undefined;
+  voice?: string | undefined;
+  voiceStyle?: string | undefined;
+  dialectMode?: string | undefined;
 }
 
 export interface ImageAnalysisResult {
@@ -170,44 +176,34 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
   }
 }
 
+function isUrlOrFilePath(value: string): boolean {
+  if (value.startsWith("http://") || value.startsWith("https://")) {
+    return true;
+  }
+  if (!value.startsWith("/")) {
+    return false;
+  }
+  // JPEG base64 payloads always start with "/9j/"
+  if (value.startsWith("/9j/")) {
+    return false;
+  }
+  // Long base64 payloads without path separators/extensions are binary data, not filesystem paths
+  if (value.length > 512 && /^[A-Za-z0-9+/=\s_-]+$/.test(value.slice(0, 256))) {
+    return false;
+  }
+  return true;
+}
+
 export async function startVideoGeneration(req: StartVideoRequest) {
   let cleanBase64 = req.imageBase64?.trim() || "";
   let resolvedImageUrl = req.imageUrl?.trim();
 
-  const isHttpUrl = (s: string) => s.startsWith("http://") || s.startsWith("https://");
-  const isBase64Data = (s: string) => {
-    if (!s || isHttpUrl(s)) return false;
-    if (
-      s.startsWith("data:") ||
-      s.startsWith("/9j/") ||
-      s.startsWith("iVBORw") ||
-      s.startsWith("R0lGOD") ||
-      s.startsWith("UklGR")
-    ) {
-      return true;
-    }
-    return s.length > 256 && /^[A-Za-z0-9+/_=\-\r\n\s]+$/.test(s);
-  };
-
-  if (
-    cleanBase64 &&
-    !isBase64Data(cleanBase64) &&
-    (isHttpUrl(cleanBase64) || cleanBase64.startsWith("/"))
-  ) {
+  // If imageBase64 is actually an HTTP URL or local path, route to imageUrl instead
+  if (isUrlOrFilePath(cleanBase64)) {
     if (!resolvedImageUrl) resolvedImageUrl = cleanBase64;
     cleanBase64 = "";
   } else if (cleanBase64.includes("base64,")) {
-    cleanBase64 = cleanBase64.split("base64,").pop() || cleanBase64;
-  }
-
-  // Also check if resolvedImageUrl was accidentally passed as data URL or raw base64 (never http/https URLs!)
-  if (resolvedImageUrl && isBase64Data(resolvedImageUrl)) {
-    if (!cleanBase64) {
-      cleanBase64 = resolvedImageUrl.includes("base64,")
-        ? resolvedImageUrl.split("base64,").pop() || resolvedImageUrl
-        : resolvedImageUrl;
-    }
-    resolvedImageUrl = undefined;
+    cleanBase64 = cleanBase64.split("base64,")[1] || cleanBase64;
   }
 
   const mime = req.mimeType || "image/jpeg";
@@ -232,6 +228,10 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     cameraMotion: req.cameraMotion,
     motionLevel: req.motionLevel,
     style: req.style,
+    speechText: req.speechText,
+    voice: req.voice,
+    voiceStyle: req.voiceStyle,
+    dialectMode: req.dialectMode,
   };
 
   try {
@@ -355,6 +355,7 @@ export async function checkVideoStatus(operationName: string) {
         return {
           ok: true,
           done: true,
+          hasAudio: Boolean(job.hasAudio),
           videoUri: `/api/video/stream?uri=${encodeURIComponent(job.id)}`,
         };
       }

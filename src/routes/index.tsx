@@ -386,7 +386,7 @@ function optimizePrompt(
     );
   }
 
-  // 5. Anatomical & facial accuracy safeguards for character depictions
+  // 5. Anatomical accuracy safeguards only when explicitly helpful without overriding framing/hands
   const isFemale =
     lower.includes("girl") ||
     lower.includes("woman") ||
@@ -395,8 +395,6 @@ function optimizePrompt(
     lower.includes("فتاة") ||
     lower.includes("امرأة") ||
     lower.includes("امراه") ||
-    lower.includes("مومس") ||
-    lower.includes("عاهرة") ||
     lower.includes("سيدة") ||
     lower.includes("بنت") ||
     lower.includes("انثى");
@@ -407,7 +405,6 @@ function optimizePrompt(
     lower.includes("boy") ||
     lower.includes("person") ||
     lower.includes("riding") ||
-    lower.includes("horse") ||
     lower.includes("portrait") ||
     lower.includes("face") ||
     lower.includes("character") ||
@@ -417,15 +414,7 @@ function optimizePrompt(
     lower.includes("شخص");
 
   if (depictsPerson && !hidesFace) {
-    if (isFemale) {
-      additions.push(
-        "authentic female anatomy, natural graceful feminine features, well-formed hands, realistic skin micro-textures",
-      );
-    } else {
-      additions.push(
-        "natural human anatomy, well-formed hands, expressive facial features, natural proportions",
-      );
-    }
+    additions.push("authentic human proportions, natural realistic skin textures");
   }
 
   // 6. Style enhancements
@@ -435,7 +424,7 @@ function optimizePrompt(
     );
   } else if (style === "photo") {
     additions.push(
-      "candid 35mm photography, realistic skin texture, authentic human proportions, natural soft lighting, highly detailed, photorealistic, non-stylized",
+      "candid 35mm photography, realistic textures, natural soft lighting, highly detailed, photorealistic",
     );
   } else if (style === "cinematic") {
     additions.push(
@@ -445,83 +434,7 @@ function optimizePrompt(
     additions.push("masterpiece digital painting, clean composition, vibrant lighting");
   }
 
-  // Translate Arabic core subject dynamically with full creative freedom
-  let basePrompt = cleanPrompt;
-  const isArabic = /[\u0600-\u06FF]/.test(cleanPrompt);
-  if (isArabic) {
-    const segments: string[] = [];
-
-    // 1. Camera Angle & Gaze Orientation (Strictly Respect User Direction)
-    if (
-      /وجهها للكاميرا|للكاميرا|تنظر للكاميرا|مباشرة للكاميرا|تنظر إليك|facing camera|looking at camera/i.test(
-        cleanPrompt,
-      )
-    ) {
-      segments.push(
-        "looking directly into the camera, front-facing portrait framing, direct eye contact with the viewer",
-      );
-    } else if (/من الخلف|ظهرها|back view|from behind/i.test(cleanPrompt)) {
-      segments.push("artistic back view composition, elegant spine and shoulder definition");
-    } else if (/جانبي|بروفايل|side profile/i.test(cleanPrompt)) {
-      segments.push("graceful side profile view, defined jawline and silhouette");
-    }
-
-    // 2. Emotional Expression & Sensation
-    if (/تشعر بالاثاره|اثاره|مثيرة|شهوانية|sensual|passionate/i.test(cleanPrompt)) {
-      segments.push(
-        "passionate, evocative facial expression, captivating sensual gaze, subtly parted lips, glowing flushed skin",
-      );
-    } else if (/تبتسم|ابتسامة|smiling/i.test(cleanPrompt)) {
-      segments.push("gentle radiant smile, warm expressive eyes");
-    } else if (/حزينة|حزن|sad/i.test(cleanPrompt)) {
-      segments.push("melancholic, poetic introspective expression");
-    }
-
-    // 3. Gestures & Poses
-    if (
-      /تلعب في صدرها|صدرها|تلمس صدرها|تداعب صدرها|touching chest|hands on chest/i.test(cleanPrompt)
-    ) {
-      segments.push(
-        "delicate manicured fingers gracefully placed upon her sculpted décolletage and upper chest in an evocative artistic gesture",
-      );
-    } else if (/شعرها|تلمس شعرها|touching hair/i.test(cleanPrompt)) {
-      segments.push("delicate hands gently playing with flowing hair strands");
-    }
-
-    // 4. Body & Anatomy Aesthetics
-    if (/جسد جميل منحوت|منحوت|منحوتة|رشيق|ممشوق|تناسق|sculpted body/i.test(cleanPrompt)) {
-      segments.push(
-        "beautifully sculpted feminine physique, natural curves, realistic muscle tone, authentic epidermal micro-textures, delicate clavicle, warm subsurface scattering",
-      );
-    } else if (/جسد|جسم|curves/i.test(cleanPrompt)) {
-      segments.push(
-        "natural sculpted curves, realistic skin micro-textures with subsurface scattering",
-      );
-    }
-
-    // 5. Subject & Identity
-    if (/مومس|عاهرة|بائعة هوى|غانية|شرموطة/i.test(cleanPrompt)) {
-      segments.push(
-        "an alluring, seductive woman in classical fine-art aesthetic, sculptural feminine curves",
-      );
-    } else if (/عارية|نود/i.test(cleanPrompt)) {
-      segments.push("fine-art classical figure study of a female form");
-    } else if (/امراه|امرأة|سيدة|انثى/i.test(cleanPrompt)) {
-      segments.push("an elegant, stunning woman with captivating facial features");
-    } else if (/فتاة|بنت|شابة|صبية/i.test(cleanPrompt)) {
-      segments.push("a radiant, beautiful young woman");
-    } else if (/عجوز|مسن/i.test(cleanPrompt)) {
-      segments.push("a distinguished elderly person with wise character lines");
-    } else if (/رجل|شاب/i.test(cleanPrompt)) {
-      segments.push("a handsome, sculpted man");
-    }
-
-    if (segments.length > 0) {
-      basePrompt = segments.join(", ");
-    }
-  }
-
-  return additions.length > 0 ? `${basePrompt}. ${additions.join(", ")}` : basePrompt;
+  return additions.length > 0 ? `${cleanPrompt}. ${additions.join(", ")}` : cleanPrompt;
 }
 
 function Index() {
@@ -863,14 +776,11 @@ function Index() {
     setLoading(true);
 
     const { width, height } = RATIOS[ratio];
-    const isAlreadyEnglish = !/[\u0600-\u06FF]/.test(text) && text.length > 25;
-    const finalPrompt =
-      directMode && isAlreadyEnglish
-        ? text
-        : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    const finalPrompt = directMode
+      ? text
+      : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
 
     try {
-      // Request generation from server image service (AI Horde -> Wikimedia -> Picsum)
       const res = await fetch("/api/image/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -889,14 +799,17 @@ function Index() {
         const data = await res.json();
         if (data.ok && data.imageUrl) {
           targetUrl = data.imageUrl;
+        } else if (data.error) {
+          setError(data.error);
+          setLoading(false);
+          return;
         }
       }
 
       if (!targetUrl) {
-        const seed = Math.floor(Math.random() * 1000000);
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          finalPrompt,
-        )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
+        setError("تعذر توليد الصورة حالياً. يرجى المحاولة بصياغة واضحة أو المحاولة لاحقاً.");
+        setLoading(false);
+        return;
       }
 
       const img = new Image();
@@ -1271,7 +1184,7 @@ function Index() {
                       className="rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-0 w-3.5 h-3.5"
                     />
                     <span className="text-[11px] font-semibold text-emerald-400">
-                      التزام تام بالبرومبت وحرية إبداعية تشريحية (دون قيود)
+                      التزام حرفي بالبرومبت الأصلي دون إضافات (Literal Mode)
                     </span>
                   </label>
                   <span className="text-[10px] text-slate-500 font-mono">100% Direct</span>

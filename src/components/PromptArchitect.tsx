@@ -234,6 +234,7 @@ export default function PromptArchitect({
           height: dims.height,
           ratio: aspectRatio,
           style: "photo",
+          direct: true,
         }),
       });
 

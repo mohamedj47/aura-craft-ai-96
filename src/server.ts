@@ -52,6 +52,8 @@ import {
 } from "./server/video-service";
 import { generateImage, editImage } from "./server/image-service";
 import { diagnoseZeroGpuQuota, CACHE_DIR } from "./server/wan-video-service";
+import { synthesizeSpeechAudio } from "./server/tts-service";
+import { analyzeCharacterVoiceAndDialect } from "./server/voice-director";
 import {
   handleUploadRequest,
   createVideoSseStream,
@@ -287,6 +289,109 @@ export default {
         } catch (e) {
           return new Response(
             JSON.stringify({ ok: false, error: "analysis_failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Character Voice & Arabic Dialect Detection Endpoint
+      if (url.pathname === "/api/tts/analyze-character" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as {
+            imageBase64?: string;
+            mimeType?: string;
+            userPrompt?: string;
+            speechText?: string;
+            voice?: string;
+            dialectMode?: string;
+          };
+          const direction = await analyzeCharacterVoiceAndDialect({
+            imageBase64: body.imageBase64,
+            mimeType: body.mimeType,
+            userPrompt: body.userPrompt,
+            speechText: body.speechText,
+            voicePreference: body.voice || "auto",
+            dialectMode: body.dialectMode || "auto",
+          });
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              direction,
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: (e as Error)?.message || "تعذر تحليل الشخصية والصوت من الصورة",
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // TTS Speech Preview Endpoint
+      if (url.pathname === "/api/tts/preview" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as {
+            text?: string;
+            voice?: string;
+            style?: string;
+            dialectMode?: string;
+            imageBase64?: string;
+            mimeType?: string;
+            userPrompt?: string;
+          };
+          const text = (body.text || "").trim();
+          if (!text) {
+            return new Response(
+              JSON.stringify({ ok: false, error: "يرجى إدخال نص الكلام أولاً" }),
+              {
+                status: 400,
+                headers: { "Content-Type": "application/json" },
+              },
+            );
+          }
+          const audio = await synthesizeSpeechAudio({
+            text: text.slice(0, 220),
+            voice: body.voice || "auto",
+            style: body.style,
+            dialectMode: body.dialectMode || "auto",
+            imageBase64: body.imageBase64,
+            mimeType: body.mimeType,
+            userPrompt: body.userPrompt,
+          });
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              mimeType: audio.mimeType,
+              provider: audio.provider,
+              voiceName: audio.voiceName,
+              spokenText: audio.spokenText,
+              voiceDirection: audio.voiceDirection,
+              audioBase64: audio.buffer.toString("base64"),
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: (e as Error)?.message || "تعذر توليد معاينة الصوت",
+            }),
             {
               status: 500,
               headers: { "Content-Type": "application/json" },
