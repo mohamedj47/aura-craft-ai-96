@@ -223,15 +223,8 @@ export default function LivingPortrait() {
         let dx = col * cellW + parallaxX;
         let dy = row * cellH + parallaxY;
 
-        const breathAmp = 1.8 * Math.sin((row / GRID) * Math.PI);
-        dy += Math.sin(t * 1.6) * breathAmp;
-
-        const inEyeZone =
-          row / GRID > 0.2 && row / GRID < 0.38 && col / GRID > 0.3 && col / GRID < 0.7;
-        if (inEyeZone) {
-          dx += (Math.random() - 0.5) * 0.6;
-          dy += (Math.random() - 0.5) * 0.4;
-        }
+        const breathAmp = 0.9 * Math.sin((row / GRID) * Math.PI);
+        dy += Math.sin(t * 1.4) * breathAmp;
 
         ctx.drawImage(source, sx, sy, sw, sh, dx, dy, cellW + 0.5, cellH + 0.5);
       }
@@ -449,9 +442,9 @@ export default function LivingPortrait() {
         userPrompt?.trim() ||
         "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
 
-      // If speechText is provided, route via talking-portrait audio-capable gateway (per AGENTS.md)
+      // If speechText is provided, run Wan 2.2 I2V full video motion + TTS voice & video lip-sync
       if (speechText.trim()) {
-        setStatusMessage("جاري توليد الفيديو المتحدث ودمج الصوت الحقيقي (TTS)...");
+        setStatusMessage("جاري تحويل الصورة إلى فيديو حقيقي عبر Wan 2.2 مع الصوت ومزامنة الشفاه...");
         const resolvedImagePayload = cleanBase64
           ? `data:${mimeType};base64,${cleanBase64}`
           : imageBase64 || imageSrc || "";
@@ -513,7 +506,7 @@ export default function LivingPortrait() {
             setGeneratedVideoUrl(finalVideoUrl);
             setStatusMessage(
               st.hasAudio
-                ? "تم توليد الفيديو المتحدث ودمج الصوت الحقيقي بنجاح! 🔊"
+                ? "تم توليد فيديو Wan 2.2 متكامل الحركة مع الصوت ومزامنة الشفاه! 🔊"
                 : "تم توليد الفيديو بنجاح!",
             );
             try {
@@ -759,7 +752,9 @@ export default function LivingPortrait() {
               />
               <div className="absolute top-4 left-4 flex items-center gap-2 rounded-lg bg-emerald-950/80 px-3 py-1.5 font-mono text-xs text-emerald-400 border border-emerald-500/30">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>{generatedHasAudio ? "Wan 2.2 + AI Voice 🔊" : "Wan 2.2 AI Video"}</span>
+                <span>
+                  {generatedHasAudio ? "Wan 2.2 AI Video + AI Voice 🔊" : "Wan 2.2 AI Video"}
+                </span>
               </div>
             </div>
           ) : (
@@ -784,10 +779,14 @@ export default function LivingPortrait() {
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
               <p className="text-xs font-mono font-bold text-slate-200">
-                Generating authentic video via Wan 2.2...
+                {speechText.trim()
+                  ? "Generating Wan 2.2 Video + Voice Lip-Sync..."
+                  : "Generating authentic video via Wan 2.2..."}
               </p>
               <p className="text-[11px] text-slate-400 text-center max-w-xs px-4">
-                Executing diffusion pipeline on Hugging Face ZeroGPU
+                {speechText.trim()
+                  ? "Animating full scene via Wan 2.2 and syncing character lips to the speech"
+                  : "Executing diffusion pipeline on Hugging Face ZeroGPU"}
               </p>
             </div>
           )}

@@ -20,6 +20,7 @@ import {
   extractQuotaDetails,
 } from "./video-quota";
 import { synthesizeSpeechAudio, muxAudioIntoMp4, type SynthesizeSpeechResult } from "./tts-service";
+import { syncLipsOnVideo } from "./lipsync-service";
 
 // Dynamic import helper for sharp to prevent server boot failure on serverless platforms
 async function loadSharpModule() {
@@ -333,12 +334,12 @@ function markTokenQuotaExhausted(
   }
 
   const details = extractQuotaDetails(errorText || "");
-  console.warn(`[WanTokenPool] Credential ${existing.source} noted for quota.`);
+  console.log(`[WanTokenPool] Credential ${existing.source} noted for quota.`);
   if (details.leftSeconds !== undefined) {
-    console.warn(`[WanTokenPool] ${existing.source}: remainingSeconds=${details.leftSeconds}`);
+    console.log(`[WanTokenPool] ${existing.source}: remainingSeconds=${details.leftSeconds}`);
   }
   if (details.resetIn) {
-    console.warn(`[WanTokenPool] ${existing.source}: reset=${details.resetIn}`);
+    console.log(`[WanTokenPool] ${existing.source}: reset=${details.resetIn}`);
   }
 }
 
@@ -1184,6 +1185,7 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
   const attemptCount = ((params._attemptCount as number) || 0) + 1;
   try {
     const { buffer: imageBuffer, mime, ext } = await resolveImageBytes(params);
+    const cleanSpeechText = (params.speechText || "").trim();
 
     const requiredSeconds = calculateRequiredGpuSeconds(params);
     const tokenEntry = getNextToken(params.hfToken, requiredSeconds);
@@ -1353,15 +1355,14 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       throw new Error("Wan 2.2 upload did not return a valid server file path");
     }
 
-    // 2. Format final prompt ensuring user prompt & talking-lip-sync cues are foremost
+    // 2. Format final prompt ensuring user prompt is foremost
     const userPrompt = (params.userPrompt || "").trim();
-    const cleanSpeechText = (params.speechText || "").trim();
     let promptToSend = (params.prompt || "").trim();
     if (userPrompt && !promptToSend.includes(userPrompt)) {
       promptToSend = `User Instruction: "${userPrompt}"\n\n${promptToSend}`;
     }
-    if (cleanSpeechText && !promptToSend.toLowerCase().includes("lip-sync")) {
-      promptToSend = `${promptToSend}\n\nTalking Portrait Direction: The character speaks naturally with realistic mouth movements, expressive lip-sync, natural blinking, and subtle head gestures matching spoken dialogue: "${cleanSpeechText}".`;
+    if (cleanSpeechText) {
+      promptToSend = `${promptToSend}\n\nSpeaking Performance: The subject is actively speaking expressively toward the camera with natural rhythmic lip and jaw movement, realistic eye blinking, subtle head gestures, and lifelike full-body motion.`;
     }
 
     console.log(`[WanVideoService] USER PROMPT: ${userPrompt || "(None)"}`);
@@ -1659,25 +1660,65 @@ async function monitorWanQueueStream(
               let finalVideoBuffer = Buffer.from(arrayBuf);
 
               if (job.audioPromise) {
-                job.progress = 95;
+                job.progress = 93;
                 const audioRes = await job.audioPromise;
                 if (audioRes) {
+                  let syncedVideoApplied = false;
                   try {
-                    finalVideoBuffer = await muxAudioIntoMp4({
+                    refreshTokenPool();
+                    const now = Date.now();
+                    const candidateTokens = [
+                      ...(tokenEntry.token ? [tokenEntry.token] : []),
+                      ...tokenPool
+                        .filter((entry) => entry.cooldownUntil <= now)
+                        .map((entry) => entry.token),
+                    ];
+                    const lipSynced = await syncLipsOnVideo({
                       videoBuffer: finalVideoBuffer,
                       audioBuffer: audioRes.buffer,
                       audioExt: audioRes.ext,
+                      hfTokens: candidateTokens,
+                      onTokenQuotaExhausted: (tok, errText, remSec) => {
+                        const matched = tokenPool.find((entry) => entry.token === tok);
+                        if (matched) {
+                          markTokenQuotaExhausted(matched, errText, remSec);
+                        }
+                      },
                     });
-                    job.hasAudio = true;
-                    job.ttsProvider = audioRes.provider;
+                    if (lipSynced) {
+                      finalVideoBuffer = lipSynced.buffer;
+                      job.hasAudio = true;
+                      job.ttsProvider = `${audioRes.provider}+${lipSynced.engine}`;
+                      syncedVideoApplied = true;
+                      console.log(
+                        `[WanVideoService] Applied Video-to-Video lip-sync (${lipSynced.engine}) onto Wan 2.2 video ${operationName}`,
+                      );
+                    }
+                  } catch (syncErr) {
                     console.log(
-                      `[WanVideoService] Merged TTS audio (${audioRes.provider}) into ${operationName}`,
+                      `[WanVideoService] Video lip-sync pass skipped for ${operationName}:`,
+                      (syncErr as Error)?.message || syncErr,
                     );
-                  } catch (muxErr) {
-                    console.warn(
-                      `[WanVideoService] FFmpeg audio muxing failed for ${operationName}, serving silent video:`,
-                      (muxErr as Error)?.message || muxErr,
-                    );
+                  }
+
+                  if (!syncedVideoApplied) {
+                    try {
+                      finalVideoBuffer = await muxAudioIntoMp4({
+                        videoBuffer: finalVideoBuffer,
+                        audioBuffer: audioRes.buffer,
+                        audioExt: audioRes.ext,
+                      });
+                      job.hasAudio = true;
+                      job.ttsProvider = audioRes.provider;
+                      console.log(
+                        `[WanVideoService] Merged TTS audio (${audioRes.provider}) into real Wan 2.2 video ${operationName}`,
+                      );
+                    } catch (muxErr) {
+                      console.warn(
+                        `[WanVideoService] FFmpeg audio muxing failed for ${operationName}, serving silent video:`,
+                        (muxErr as Error)?.message || muxErr,
+                      );
+                    }
                   }
                 }
               }

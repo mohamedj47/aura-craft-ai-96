@@ -72,16 +72,15 @@ export const startBackupVideo = createServerFn({ method: "POST" })
         if (m && m[1]) mimeType = m[1];
       }
 
-      const promptWithSpeech = data.speechText
-        ? `${data.prompt || "Talking character portrait animation"}. Spoken dialogue in natural voice: "${data.speechText}". Lip-sync aligned speaking animation.`
-        : data.prompt || "Cinematic character portrait animation";
-
+      const cleanPrompt = (data.prompt || "").trim();
       const startRes = await startVideoGeneration({
         imageBase64: cleanBase64,
         imageUrl,
         mimeType,
-        prompt: promptWithSpeech,
-        userPrompt: data.prompt,
+        prompt:
+          cleanPrompt ||
+          "Subtle natural blinking, gentle breathing, and lifelike portrait expression",
+        userPrompt: cleanPrompt || undefined,
         speechText: data.speechText,
         voice: data.voice,
         voiceStyle: data.voiceStyle,
