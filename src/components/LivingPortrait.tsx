@@ -9,10 +9,13 @@ import {
   Sparkles,
   CheckCircle2,
   Volume2,
+  Camera,
+  RotateCcw,
+  Film,
 } from "lucide-react";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
 import { saveGeneratedVideo } from "@/lib/gallery-store";
-import { startBackupVideo, checkBackupVideo } from "@/lib/backup-video.functions";
+import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
 
 type VideoStyle = "cinematic" | "realistic" | "anime" | "3d" | "vibrant" | "none";
 
@@ -90,6 +93,9 @@ export default function LivingPortrait() {
     fallbackDuration: number;
     fallbackGpuSeconds: number;
   } | null>(null);
+  const originalPortraitRef = useRef<string | null>(null);
+  const [isContinuingFromFrame, setIsContinuingFromFrame] = useState(false);
+  const [extractingLastFrame, setExtractingLastFrame] = useState(false);
 
   // --- File loading ---
   const isStandardImageBytes = async (file: File): Promise<boolean> => {
@@ -132,6 +138,8 @@ export default function LivingPortrait() {
     setGeneratedVideoBlob(null);
     setIsSavedToGallery(false);
     setSavingToGallery(false);
+    originalPortraitRef.current = null;
+    setIsContinuingFromFrame(false);
 
     const standardBytes = await isStandardImageBytes(file);
     if (standardBytes) {
@@ -220,7 +228,7 @@ export default function LivingPortrait() {
         const sw = sourceWidth / GRID;
         const sh = sourceHeight / GRID;
 
-        let dx = col * cellW + parallaxX;
+        const dx = col * cellW + parallaxX;
         let dy = row * cellH + parallaxY;
 
         const breathAmp = 0.9 * Math.sin((row / GRID) * Math.PI);
@@ -442,104 +450,14 @@ export default function LivingPortrait() {
         userPrompt?.trim() ||
         "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
 
-      // If speechText is provided, run Wan 2.2 I2V full video motion + TTS voice & video lip-sync
-      if (speechText.trim()) {
-        setStatusMessage("جاري تحويل الصورة إلى فيديو حقيقي عبر Wan 2.2 مع الصوت ومزامنة الشفاه...");
-        const resolvedImagePayload = cleanBase64
-          ? `data:${mimeType};base64,${cleanBase64}`
-          : imageBase64 || imageSrc || "";
-        const backupStart = await startBackupVideo({
-          data: {
-            image: resolvedImagePayload,
-            prompt,
-            duration: activeDuration,
-            aspectRatio,
-            speechText: speechText.trim(),
-            voice,
-            voiceStyle: voiceDirection?.voiceStylePrompt,
-            dialectMode,
-          },
-        });
-
-        if (!backupStart.ok || !backupStart.id) {
-          if (backupStart.fallbackAvailable) {
-            setFallbackOffer({
-              requestedDuration: backupStart.requestedDuration || activeDuration,
-              requestedGpuSeconds: backupStart.requestedGpuSeconds || 150,
-              availableGpuSeconds: backupStart.availableGpuSeconds || 0,
-              fallbackDuration: backupStart.fallbackDuration || 3,
-              fallbackGpuSeconds: backupStart.fallbackGpuSeconds || 85,
-            });
-            setGenerating(false);
-            setIsQuotaExhausted(false);
-            setStatusMessage(null);
-            return;
-          }
-          if (backupStart.isQuota) {
-            setIsQuotaExhausted(true);
-          }
-          setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
-          setGenerating(false);
-          return;
-        }
-
-        let attempts = 0;
-        const maxAttempts = 60;
-        while (attempts < maxAttempts) {
-          await new Promise((r) => setTimeout(r, 3000));
-          attempts++;
-          const st = await checkBackupVideo({ data: { id: backupStart.id } });
-          if (st.status === "completed" && st.videoUrl) {
-            let videoBlob: Blob | undefined;
-            let finalVideoUrl = st.videoUrl;
-            try {
-              const dlRes = await fetch(st.videoUrl);
-              if (dlRes.ok) {
-                videoBlob = await dlRes.blob();
-                finalVideoUrl = URL.createObjectURL(videoBlob);
-              }
-            } catch {
-              // Ignore
-            }
-            if (videoBlob) setGeneratedVideoBlob(videoBlob);
-            setGeneratedHasAudio(Boolean(st.hasAudio));
-            setGeneratedVideoUrl(finalVideoUrl);
-            setStatusMessage(
-              st.hasAudio
-                ? "تم توليد فيديو Wan 2.2 متكامل الحركة مع الصوت ومزامنة الشفاه! 🔊"
-                : "تم توليد الفيديو بنجاح!",
-            );
-            try {
-              await saveGeneratedVideo({
-                video_url: finalVideoUrl,
-                source_image_url: imageBase64 || imageSrc || "",
-                prompt: `${speechText.trim()} — ${userPrompt || "Talking Portrait"}`,
-                duration: `${activeDuration}s`,
-                camera_motion: cameraMotion,
-                motion_level: motionLevel,
-                style,
-                aspect_ratio: aspectRatio,
-                video_blob: videoBlob,
-              });
-              setIsSavedToGallery(true);
-            } catch (autoSaveErr) {
-              console.warn("[LivingPortrait] Auto-save note:", autoSaveErr);
-            }
-            setGenerating(false);
-            return;
-          }
-          if (st.status === "failed") {
-            setStatusMessage(st.error || "تعذر إكمال توليد الفيديو المتحدث.");
-            setGenerating(false);
-            return;
-          }
-        }
-        setStatusMessage("انتهت مهلة انتظار المعالجة. يرجى المحاولة مرة أخرى.");
-        setGenerating(false);
-        return;
+      const trimmedSpeech = speechText.trim();
+      if (trimmedSpeech) {
+        setStatusMessage(
+          "جاري تحويل الصورة إلى فيديو حقيقي عبر Wan 2.2 وتجهيز الصوت ومزامنة الشفاه...",
+        );
       }
 
-      // 1. Start job asynchronously via /api/video/start
+      // 1. Start job asynchronously via /api/video/start (always runs Wan 2.2 I2V first)
       const startRes = await fetch("/api/video/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -557,6 +475,14 @@ export default function LivingPortrait() {
           durationSeconds: activeDuration,
           style,
           aspectRatio,
+          ...(trimmedSpeech
+            ? {
+                speechText: trimmedSpeech,
+                voice,
+                voiceStyle: voiceDirection?.voiceStylePrompt,
+                dialectMode,
+              }
+            : {}),
         }),
       });
 
@@ -633,9 +559,15 @@ export default function LivingPortrait() {
           if (dlRes.ok) {
             const videoBlob = await dlRes.blob();
             const finalVideoUrl = URL.createObjectURL(videoBlob);
+            const hasAudioTrack = Boolean(statusData.hasAudio);
             setGeneratedVideoBlob(videoBlob);
+            setGeneratedHasAudio(hasAudioTrack);
             setGeneratedVideoUrl(finalVideoUrl);
-            setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+            setStatusMessage(
+              hasAudioTrack
+                ? "تم توليد فيديو Wan 2.2 متكامل الحركة مع الصوت ومزامنة الشفاه! 🔊"
+                : "تم توليد الفيديو بنجاح عبر Wan 2.2!",
+            );
             videoSuccess = true;
 
             // Auto-save generated video to Gallery store so it is permanently preserved
@@ -643,8 +575,10 @@ export default function LivingPortrait() {
               await saveGeneratedVideo({
                 video_url: finalVideoUrl,
                 source_image_url: imageSrc || imageBase64 || "",
-                prompt: userPrompt?.trim() || "Living Portrait cinematic character animation",
-                duration: `${duration}s`,
+                prompt: trimmedSpeech
+                  ? `${trimmedSpeech} — ${userPrompt?.trim() || "Living Portrait"}`
+                  : userPrompt?.trim() || "Living Portrait cinematic character animation",
+                duration: `${activeDuration}s`,
                 camera_motion: cameraMotion,
                 motion_level: motionLevel,
                 style,
@@ -1244,6 +1178,97 @@ export default function LivingPortrait() {
                   </>
                 )}
               </button>
+
+              <button
+                type="button"
+                disabled={extractingLastFrame || generating}
+                onClick={async () => {
+                  const source = generatedVideoBlob || generatedVideoUrl;
+                  if (!source) return;
+                  setExtractingLastFrame(true);
+                  setStatusMessage(null);
+                  try {
+                    if (!originalPortraitRef.current && (imageBase64 || imageSrc)) {
+                      originalPortraitRef.current = imageBase64 || imageSrc;
+                    }
+                    const frame = await extractLastFrameFromVideo(source);
+                    const img = new Image();
+                    img.onload = () => {
+                      imageRef.current = img;
+                      if (typeof OffscreenCanvas !== "undefined") {
+                        const offscreen = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+                        offscreen.getContext("2d")?.drawImage(img, 0, 0);
+                        offscreenRef.current = offscreen;
+                      }
+                      setImageBase64(frame.dataUrl);
+                      setImageSrc(frame.dataUrl);
+                      setGeneratedVideoUrl(null);
+                      setGeneratedVideoBlob(null);
+                      setIsSavedToGallery(false);
+                      setIsContinuingFromFrame(true);
+                      setStatusMessage(
+                        "تم سحب آخر فريم بنجاح! اكتب حركة المشهد التالي واضغط توليد مع بقاء نفس الصوت والأسلوب.",
+                      );
+                    };
+                    img.src = frame.dataUrl;
+                  } catch (err) {
+                    setStatusMessage((err as Error)?.message || "تعذر سحب آخر فريم من الفيديو.");
+                  } finally {
+                    setExtractingLastFrame(false);
+                  }
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-indigo-500/40 bg-indigo-950/50 hover:bg-indigo-900/50 px-4 py-2.5 text-xs font-bold text-indigo-200 transition disabled:opacity-40 whitespace-nowrap"
+              >
+                {extractingLastFrame ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>جاري سحب آخر فريم...</span>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="h-4 w-4" />
+                    <span>استكمال من آخر فريم (المشهد التالي)</span>
+                  </>
+                )}
+              </button>
+
+              {isContinuingFromFrame && originalPortraitRef.current && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const orig = originalPortraitRef.current;
+                    if (!orig) return;
+                    const img = new Image();
+                    img.onload = () => {
+                      imageRef.current = img;
+                      if (typeof OffscreenCanvas !== "undefined") {
+                        const offscreen = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+                        offscreen.getContext("2d")?.drawImage(img, 0, 0);
+                        offscreenRef.current = offscreen;
+                      }
+                      setImageBase64(orig.startsWith("data:") ? orig : imageBase64);
+                      setImageSrc(orig);
+                      setIsContinuingFromFrame(false);
+                      setStatusMessage(
+                        "تمت استعادة صورة الشخصية الأصلية مع الاحتفاظ بإعدادات السلسلة.",
+                      );
+                    };
+                    img.src = orig;
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-4 py-2 text-xs font-medium text-slate-300 transition whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>العودة للصورة الأصلية (منع تغير الملامح)</span>
+                </button>
+              )}
+
+              <a
+                href="/gallery?tab=episodes"
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-medium text-slate-300 transition whitespace-nowrap"
+              >
+                <Film className="h-3.5 w-3.5 text-indigo-400" />
+                <span>فتح مجمّع الحلقات (دمج المشاهد)</span>
+              </a>
             </div>
           )}
         </aside>

@@ -9,6 +9,9 @@ export interface StartBackupVideoInput {
   voice?: string;
   voiceStyle?: string;
   dialectMode?: string;
+  cameraMotion?: string;
+  motionLevel?: string;
+  style?: string;
 }
 
 export interface StartBackupVideoResult {
@@ -87,6 +90,9 @@ export const startBackupVideo = createServerFn({ method: "POST" })
         dialectMode: data.dialectMode,
         durationSeconds: data.duration || 5,
         aspectRatio: data.aspectRatio || "1:1",
+        cameraMotion: data.cameraMotion,
+        motionLevel: data.motionLevel,
+        style: data.style,
       });
 
       if (!startRes.ok || !startRes.operationName) {

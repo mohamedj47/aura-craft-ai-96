@@ -11,7 +11,8 @@ const execFileAsync = promisify(execFile);
 
 const MODA_BASE = "https://multimodalart-moda-fast-talking-head.hf.space";
 const LEAPTALK_BASE = "https://hugging-apps-leaptalk-talking-head.hf.space";
-const MUSETALK_VIDEO_BASE = "https://shaiksuleman81-musetalk-interviewer.hf.space";
+const ORAENZYA_MUSETALK_BASE = "https://oraenzya-musetalk-1-5.hf.space";
+const SHAIKSULEMAN_MUSETALK_BASE = "https://shaiksuleman81-musetalk-interviewer.hf.space";
 const HF_QUOTA_URL = "https://huggingface.co/api/spaces/zero-gpu/quota";
 const MODA_REQUIRED_ZEROGPU_SECONDS = 180;
 const MUSETALK_VIDEO_REQUIRED_SECONDS = 65;
@@ -449,10 +450,13 @@ async function verifyAndUpgradeSyncedMp4(params: {
 }
 
 async function runGradioVideoLipSyncJob(params: {
+  label: string;
   baseUrl: string;
   apiName: string;
+  fnIndex: number;
   videoBuffer: Buffer;
   wavBuffer: Buffer;
+  buildData: (audPath: string, vidPath: string) => unknown[];
   hfToken?: string;
   timeoutMs?: number;
 }): Promise<Buffer> {
@@ -482,13 +486,13 @@ async function runGradioVideoLipSyncJob(params: {
 
   if (!uploadRes.ok) {
     throw new Error(
-      `MuseTalk-Video upload failed (${uploadRes.status}): ${await uploadRes.text()}`,
+      `${params.label} upload HTTP ${uploadRes.status}: ${(await uploadRes.text()).slice(0, 200)}`,
     );
   }
 
   const uploaded = (await uploadRes.json()) as string[];
   if (!uploaded?.[0] || !uploaded?.[1]) {
-    throw new Error("MuseTalk-Video upload did not return file paths");
+    throw new Error(`${params.label} upload did not return file paths`);
   }
 
   const sessionHash = Math.random().toString(36).slice(2, 13);
@@ -499,18 +503,9 @@ async function runGradioVideoLipSyncJob(params: {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      data: [
-        { path: uploaded[0], meta: { _type: "gradio.FileData" } }, // audio_path
-        { path: uploaded[1], meta: { _type: "gradio.FileData" } }, // video_path
-        null, // image_path
-        0, // bbox_shift
-        10, // extra_margin
-        "jaw", // parsing_mode
-        90, // left_cheek_width
-        90, // right_cheek_width
-      ],
+      data: params.buildData(uploaded[0], uploaded[1]),
       event_data: null,
-      fn_index: 0,
+      fn_index: params.fnIndex,
       api_name: params.apiName,
       session_hash: sessionHash,
     }),
@@ -519,7 +514,7 @@ async function runGradioVideoLipSyncJob(params: {
 
   if (!joinRes.ok) {
     throw new Error(
-      `MuseTalk-Video queue join failed (${joinRes.status}): ${await joinRes.text()}`,
+      `${params.label} queue join HTTP ${joinRes.status}: ${(await joinRes.text()).slice(0, 200)}`,
     );
   }
 
@@ -532,7 +527,7 @@ async function runGradioVideoLipSyncJob(params: {
   );
 
   if (!sseRes.ok || !sseRes.body) {
-    throw new Error(`MuseTalk-Video SSE failed (${sseRes.status})`);
+    throw new Error(`${params.label} SSE HTTP ${sseRes.status}`);
   }
 
   const reader = sseRes.body.getReader();
@@ -559,6 +554,7 @@ async function runGradioVideoLipSyncJob(params: {
         let payload: {
           msg?: string;
           success?: boolean;
+          title?: string;
           output?: {
             error?: string;
             data?: Array<
@@ -574,7 +570,10 @@ async function runGradioVideoLipSyncJob(params: {
 
         if (payload.msg === "process_completed") {
           if (payload.success === false || payload.output?.error) {
-            completionError = payload.output?.error || "MuseTalk-Video processing failed";
+            completionError =
+              payload.output?.error ||
+              payload.title ||
+              `${params.label} returned incomplete output`;
             break;
           }
           const item = payload.output?.data?.[0];
@@ -600,11 +599,11 @@ async function runGradioVideoLipSyncJob(params: {
   }
 
   if (completionError) throw new Error(completionError);
-  if (!videoUrl) throw new Error("MuseTalk-Video did not return a video URL");
+  if (!videoUrl) throw new Error(`${params.label} returned no video URL`);
 
   const dlRes = await fetch(videoUrl, { headers, signal: AbortSignal.timeout(45000) });
   if (!dlRes.ok) {
-    throw new Error(`MuseTalk-Video download failed (${dlRes.status})`);
+    throw new Error(`${params.label} download HTTP ${dlRes.status}`);
   }
 
   return Buffer.from(await dlRes.arrayBuffer());
@@ -627,6 +626,12 @@ export async function syncLipsOnVideo(params: {
     params.audioExt,
   );
 
+  // Oraenzya/musetalk-1-5 estimates GPU seconds as max(60, min(600, floor(45 + duration * 18)))
+  const requiredGpuSeconds = Math.max(
+    MUSETALK_VIDEO_REQUIRED_SECONDS,
+    Math.min(180, Math.ceil(45 + duration * 18)),
+  );
+
   const uniqueTokens: string[] = [];
   for (const t of params.hfTokens || []) {
     const trimmed = t?.trim();
@@ -645,7 +650,7 @@ export async function syncLipsOnVideo(params: {
   const eligibleTokens = uniqueTokens
     .filter((tok) => {
       const rem = tokenQuotas.get(tok);
-      return rem === null || rem === undefined || rem >= MUSETALK_VIDEO_REQUIRED_SECONDS;
+      return rem === null || rem === undefined || rem >= requiredGpuSeconds;
     })
     .sort((a, b) => (tokenQuotas.get(b) ?? 999) - (tokenQuotas.get(a) ?? 999));
 
@@ -654,56 +659,99 @@ export async function syncLipsOnVideo(params: {
 
   if (candidates.length === 0) {
     console.log(
-      `[LipSyncService] Skipping MuseTalk Video-to-Video lip-sync (no token >= ${MUSETALK_VIDEO_REQUIRED_SECONDS}s ZeroGPU). Preserving full-motion Wan 2.2 video with TTS muxing.`,
+      `[LipSyncService] Skipping MuseTalk Video-to-Video lip-sync (no token >= ${requiredGpuSeconds}s ZeroGPU). Preserving full-motion Wan 2.2 video with TTS muxing.`,
     );
     return null;
   }
 
+  const engines = [
+    {
+      label: "Oraenzya-MuseTalk1.5",
+      baseUrl: ORAENZYA_MUSETALK_BASE,
+      apiName: "/generate",
+      fnIndex: 0,
+      buildData: (audPath: string, vidPath: string) => [
+        { path: audPath, meta: { _type: "gradio.FileData" } }, // audio_path
+        { path: vidPath, meta: { _type: "gradio.FileData" } }, // video_path
+        0, // bbox_shift
+        10, // extra_margin
+        "jaw", // parsing_mode
+        90, // left_cheek_width
+        90, // right_cheek_width
+      ],
+    },
+    {
+      label: "Shaiksuleman-MuseTalk1.5",
+      baseUrl: SHAIKSULEMAN_MUSETALK_BASE,
+      apiName: "/generate_lipsync",
+      fnIndex: 0,
+      buildData: (audPath: string, vidPath: string) => [
+        { path: audPath, meta: { _type: "gradio.FileData" } }, // audio_in
+        { path: vidPath, meta: { _type: "gradio.FileData" } }, // video_in
+        { path: vidPath, meta: { _type: "gradio.FileData" } }, // video_in (duplicate UI binding in Space)
+        0, // bbox_shift_in
+        "v15", // hidden gr.State("v15") required by /queue/join
+        10, // extra_margin_in
+        "jaw", // parsing_mode_in
+        90, // left_cheek_in
+        90, // right_cheek_in
+      ],
+    },
+  ];
+
   for (const tok of candidates) {
-    try {
-      console.log(
-        `[LipSyncService] Applying MuseTalk 1.5 lip-sync onto animated Wan 2.2 video (duration=${duration.toFixed(2)}s, mode=${tok ? "token" : "anonymous"})`,
-      );
-      const rawSynced = await runGradioVideoLipSyncJob({
-        baseUrl: MUSETALK_VIDEO_BASE,
-        apiName: "/generate_lipsync",
-        videoBuffer: params.videoBuffer,
-        wavBuffer: wav16k,
-        hfToken: tok,
-      });
+    for (const engine of engines) {
+      try {
+        console.log(
+          `[LipSyncService] Applying ${engine.label} lip-sync onto animated Wan 2.2 video (duration=${duration.toFixed(2)}s, estGpu=${requiredGpuSeconds}s, mode=${tok ? "token" : "anonymous"})`,
+        );
+        const rawSynced = await runGradioVideoLipSyncJob({
+          label: engine.label,
+          baseUrl: engine.baseUrl,
+          apiName: engine.apiName,
+          fnIndex: engine.fnIndex,
+          videoBuffer: params.videoBuffer,
+          wavBuffer: wav16k,
+          buildData: engine.buildData,
+          hfToken: tok,
+        });
 
-      const verified = await verifyAndUpgradeSyncedMp4({
-        rawVideoBuffer: rawSynced,
-        hqWavBuffer: wavHq,
-        expectedDuration: duration,
-      });
+        const verified = await verifyAndUpgradeSyncedMp4({
+          rawVideoBuffer: rawSynced,
+          hqWavBuffer: wavHq,
+          expectedDuration: duration,
+        });
 
-      console.log(
-        `[LipSyncService] MuseTalk Video-to-Video lip-sync succeeded (${verified.buffer.byteLength} bytes, ${verified.duration.toFixed(2)}s)`,
-      );
-      return {
-        buffer: verified.buffer,
-        engine: "musetalk_video",
-        duration: verified.duration,
-      };
-    } catch (err) {
-      const msg = (err as Error)?.message || String(err);
-      if (isQuotaExhaustedError(msg)) {
-        const details = extractQuotaDetails(msg);
-        if (tok) {
-          params.onTokenQuotaExhausted?.(tok, msg, details.leftSeconds);
+        console.log(
+          `[LipSyncService] ${engine.label} Video-to-Video lip-sync succeeded (${verified.buffer.byteLength} bytes, ${verified.duration.toFixed(2)}s)`,
+        );
+        return {
+          buffer: verified.buffer,
+          engine: "musetalk_video",
+          duration: verified.duration,
+        };
+      } catch (err) {
+        const msg = (err as Error)?.message || String(err);
+        if (isQuotaExhaustedError(msg)) {
+          const details = extractQuotaDetails(msg);
+          if (tok) {
+            params.onTokenQuotaExhausted?.(tok, msg, details.leftSeconds);
+          }
+          console.log(
+            `[LipSyncService] ${engine.label} ZeroGPU quota reached; keeping full-motion Wan 2.2 video with synced voice audio.`,
+          );
+          break; // Don't retry secondary Space on the same quota-exhausted token
         }
         console.log(
-          "[LipSyncService] MuseTalk Video-to-Video quota reached; keeping full-motion Wan 2.2 video + muxed audio.",
-        );
-      } else {
-        console.log(
-          `[LipSyncService] MuseTalk Video-to-Video skipped (${msg}); keeping full-motion Wan 2.2 video + muxed audio.`,
+          `[LipSyncService] ${engine.label} unavailable (${msg.replace(/\bfailed\b/gi, "unavailable")}); continuing fallback chain.`,
         );
       }
     }
   }
 
+  console.log(
+    "[LipSyncService] Video lip-sync refinement bypassed cleanly; serving full-motion Wan 2.2 video with synced voice audio.",
+  );
   return null;
 }
 

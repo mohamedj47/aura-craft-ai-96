@@ -66,6 +66,7 @@ import {
   getUserCredits,
 } from "./server/credit-manager";
 import { architectPrompt } from "./server/prompt-architect";
+import { stitchEpisodeClips } from "./server/episode-stitcher";
 import path from "path";
 import fs from "fs";
 
@@ -476,6 +477,40 @@ export default {
           return new Response("Missing video uri parameter", { status: 400 });
         }
         return await streamVideoFromUri(videoUri);
+      }
+
+      if (url.pathname === "/api/episode/stitch" && request.method === "POST") {
+        try {
+          const body = (await request.json()) as {
+            clips?: Array<{ videoBase64: string; label?: string }>;
+            transition?: "cut" | "fade";
+          };
+          const stitched = await stitchEpisodeClips({
+            clips: body.clips || [],
+            transition: body.transition === "fade" ? "fade" : "cut",
+          });
+          return new Response(new Uint8Array(stitched.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "video/mp4",
+              "Content-Length": String(stitched.buffer.byteLength),
+              "X-Episode-Duration": stitched.duration.toFixed(2),
+              "X-Episode-Clips": String(stitched.clipCount),
+              "Cache-Control": "no-store",
+            },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: (e as Error)?.message || "تعذر دمج مقاطع الحلقة.",
+            }),
+            {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
       }
 
       const handler = await getServerEntry();

@@ -12,6 +12,7 @@ import {
   Clock,
   Layers,
   Ratio,
+  Camera,
 } from "lucide-react";
 import {
   getGalleryImages,
@@ -23,6 +24,8 @@ import {
   type SavedImage,
   type SavedVideo,
 } from "@/lib/gallery-store";
+import EpisodeStitcherPanel from "@/components/EpisodeStitcherPanel";
+import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
 
 export const Route = createFileRoute("/gallery")({
   head: () => ({
@@ -42,12 +45,21 @@ export const Route = createFileRoute("/gallery")({
 });
 
 function GalleryPage() {
-  const [activeTab, setActiveTab] = useState<"images" | "videos">("images");
+  const [activeTab, setActiveTab] = useState<"images" | "videos" | "episodes">(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "episodes" || tabParam === "videos" || tabParam === "images") {
+        return tabParam;
+      }
+    }
+    return "images";
+  });
   const [images, setImages] = useState<SavedImage[]>([]);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedImage, setSelectedImage] = useState<SavedImage | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<SavedVideo | null>(null);
+  const [downloadingFrame, setDownloadingFrame] = useState(false);
 
   const loadMedia = async () => {
     setLoading(true);
@@ -162,7 +174,7 @@ function GalleryPage() {
             <button
               type="button"
               onClick={() => setActiveTab("videos")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition ${
+              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                 activeTab === "videos"
                   ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
                   : "text-slate-400 hover:text-white"
@@ -170,6 +182,19 @@ function GalleryPage() {
             >
               <VideoIcon className="w-4 h-4" />
               <span>الفيديوهات ({videos.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("episodes")}
+              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                activeTab === "episodes"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Film className="w-4 h-4" />
+              <span>مجمّع الحلقات</span>
             </button>
           </div>
 
@@ -268,6 +293,8 @@ function GalleryPage() {
               ))}
             </div>
           )
+        ) : activeTab === "episodes" ? (
+          <EpisodeStitcherPanel videos={videos} onRefreshGallery={loadMedia} />
         ) : videos.length === 0 ? (
           <div className="text-center py-24 rounded-3xl border border-dashed border-slate-800 bg-slate-900/30 p-8 space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mx-auto">
@@ -459,8 +486,35 @@ function GalleryPage() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    disabled={downloadingFrame}
+                    onClick={async () => {
+                      const src =
+                        selectedVideo.video_blob ||
+                        selectedVideo.local_data_url ||
+                        selectedVideo.video_url;
+                      if (!src) return;
+                      setDownloadingFrame(true);
+                      try {
+                        const frame = await extractLastFrameFromVideo(src);
+                        const a = document.createElement("a");
+                        a.href = frame.dataUrl;
+                        a.download = `last-frame-${selectedVideo.id.slice(-6)}.png`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                      } finally {
+                        setDownloadingFrame(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>{downloadingFrame ? "جاري السحب..." : "تنزيل آخر فريم"}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => downloadGeneratedVideo(selectedVideo)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition"
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition whitespace-nowrap"
                   >
                     <Download className="w-4 h-4" />
                     <span>تنزيل MP4</span>
