@@ -713,7 +713,7 @@ export async function syncLipsOnVideo(params: {
           videoBuffer: params.videoBuffer,
           wavBuffer: wav16k,
           buildData: engine.buildData,
-          hfToken: tok,
+          ...(tok !== undefined ? { hfToken: tok } : {}),
         });
 
         const verified = await verifyAndUpgradeSyncedMp4({
@@ -772,9 +772,9 @@ export async function generateAudioSyncedTalkingVideo(params: {
     params.audioExt,
   );
   const emotion = inferMoDAEmotion({
-    archetype: params.archetype,
-    userPrompt: params.userPrompt,
-    speechText: params.speechText,
+    ...(params.archetype !== undefined ? { archetype: params.archetype } : {}),
+    ...(params.userPrompt !== undefined ? { userPrompt: params.userPrompt } : {}),
+    ...(params.speechText !== undefined ? { speechText: params.speechText } : {}),
   });
 
   const errors: string[] = [];
@@ -892,7 +892,7 @@ export async function generateAudioSyncedTalkingVideo(params: {
         imageBuffer: params.imageBuffer,
         imageMime: params.imageMime,
         wavBuffer: wav16k,
-        hfToken: tok,
+        ...(tok !== undefined ? { hfToken: tok } : {}),
         buildData: (imgPath, audPath) => [
           { path: imgPath, meta: { _type: "gradio.FileData" } },
           { path: audPath, meta: { _type: "gradio.FileData" } },

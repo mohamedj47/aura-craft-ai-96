@@ -19,9 +19,7 @@ function getGoogleGenAI(): GoogleGenAI | null {
   if (!aiInstance) {
     aiInstance = new GoogleGenAI({
       apiKey,
-      apiVersion: "v1beta",
       httpOptions: {
-        apiVersion: "v1beta",
         timeout: 12000,
         headers: { "User-Agent": "aistudio-build" },
       },
@@ -43,10 +41,7 @@ export interface StartVideoRequest {
   cameraMotion?: string | undefined;
   motionLevel?: string | undefined;
   style?: string | undefined;
-  speechText?: string | undefined;
-  voice?: string | undefined;
-  voiceStyle?: string | undefined;
-  dialectMode?: string | undefined;
+  hfToken?: string | undefined;
 }
 
 export interface ImageAnalysisResult {
@@ -132,23 +127,13 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
         },
       });
     } catch {
-      try {
-        response = await ai.models.generateContent({
-          model: "gemini-flash-latest",
-          contents: { parts: [imagePart, promptPart] },
-          config: {
-            responseMimeType: "application/json",
-          },
-        });
-      } catch {
-        response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
-          contents: { parts: [imagePart, promptPart] },
-          config: {
-            responseMimeType: "application/json",
-          },
-        });
-      }
+      response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: { parts: [imagePart, promptPart] },
+        config: {
+          responseMimeType: "application/json",
+        },
+      });
     }
 
     const text = response.text?.trim() || "{}";
@@ -176,30 +161,16 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
   }
 }
 
-function isUrlOrFilePath(value: string): boolean {
-  if (value.startsWith("http://") || value.startsWith("https://")) {
-    return true;
-  }
-  if (!value.startsWith("/")) {
-    return false;
-  }
-  // JPEG base64 payloads always start with "/9j/"
-  if (value.startsWith("/9j/")) {
-    return false;
-  }
-  // Long base64 payloads without path separators/extensions are binary data, not filesystem paths
-  if (value.length > 512 && /^[A-Za-z0-9+/=\s_-]+$/.test(value.slice(0, 256))) {
-    return false;
-  }
-  return true;
-}
-
 export async function startVideoGeneration(req: StartVideoRequest) {
   let cleanBase64 = req.imageBase64?.trim() || "";
   let resolvedImageUrl = req.imageUrl?.trim();
 
   // If imageBase64 is actually an HTTP URL or local path, route to imageUrl instead
-  if (isUrlOrFilePath(cleanBase64)) {
+  if (
+    cleanBase64.startsWith("http://") ||
+    cleanBase64.startsWith("https://") ||
+    cleanBase64.startsWith("/")
+  ) {
     if (!resolvedImageUrl) resolvedImageUrl = cleanBase64;
     cleanBase64 = "";
   } else if (cleanBase64.includes("base64,")) {
@@ -228,10 +199,7 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     cameraMotion: req.cameraMotion,
     motionLevel: req.motionLevel,
     style: req.style,
-    speechText: req.speechText,
-    voice: req.voice,
-    voiceStyle: req.voiceStyle,
-    dialectMode: req.dialectMode,
+    hfToken: req.hfToken,
   };
 
   try {
@@ -355,7 +323,6 @@ export async function checkVideoStatus(operationName: string) {
         return {
           ok: true,
           done: true,
-          hasAudio: Boolean(job.hasAudio),
           videoUri: `/api/video/stream?uri=${encodeURIComponent(job.id)}`,
         };
       }
@@ -416,6 +383,7 @@ export async function generateVideo(params: {
   uiStyle?: string;
   uiAspectRatio?: string;
   prompt?: string;
+  hfToken?: string;
 }) {
   let cleanBase64 = params.image;
   let mimeType = "image/jpeg";
@@ -442,6 +410,7 @@ export async function generateVideo(params: {
     durationSeconds: params.uiDuration,
     style: params.uiStyle,
     aspectRatio: params.uiAspectRatio as "16:9" | "9:16" | "1:1" | undefined,
+    hfToken: params.hfToken,
   });
 
   if (!startRes.ok || !startRes.operationName) {

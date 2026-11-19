@@ -231,7 +231,7 @@ async function synthesizeWithGeminiTts(
     throw new Error("Gemini TTS did not return audio data");
   }
 
-  let wavBuffer = Buffer.from(base64Audio, "base64");
+  let wavBuffer: Buffer = Buffer.from(base64Audio, "base64");
   const isRiffWav =
     wavBuffer.length >= 12 &&
     wavBuffer.toString("ascii", 0, 4) === "RIFF" &&

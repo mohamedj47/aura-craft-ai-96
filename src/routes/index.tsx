@@ -17,6 +17,9 @@ import {
   RotateCcw,
   Upload,
   X,
+  KeyRound,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import PromptArchitect from "@/components/PromptArchitect";
@@ -437,9 +440,20 @@ function optimizePrompt(
   return additions.length > 0 ? `${cleanPrompt}. ${additions.join(", ")}` : cleanPrompt;
 }
 
+const FIXED_CONCEPT_PROMPT_TEMPLATE =
+  "Generate a high-fidelity cinematic render of a conceptual art piece exploring [الـ Concept بتاعك] with dark moody lighting, hyper-realistic textures, volumetric fog, and 8k resolution, avoiding specific prohibited terminology by focusing on artistic expression.";
+
+function normalizeHeaderTokenList(raw: string): string {
+  return raw
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 8)
+    .join(",");
+}
+
 function Index() {
   const [tokens, setTokens] = useState(150);
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(FIXED_CONCEPT_PROMPT_TEMPLATE);
   const [ratio, setRatio] = useState<Ratio>("1:1");
   const [selectedCountry, setSelectedCountry] = useState<string>("none");
   const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
@@ -459,6 +473,14 @@ function Index() {
   const [editPrompt, setEditPrompt] = useState<string>("");
   const [editLoading, setEditLoading] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [editQuotaError, setEditQuotaError] = useState<boolean>(false);
+  const [editHfToken, setEditHfToken] = useState<string>("");
+  const [showHfPoolPanel, setShowHfPoolPanel] = useState<boolean>(false);
+  const [hfVerifyLoading, setHfVerifyLoading] = useState<boolean>(false);
+  const [hfVerifyStatus, setHfVerifyStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [editStatus, setEditStatus] = useState<string | null>(null);
   const [isUsingRootOriginal, setIsUsingRootOriginal] = useState<boolean>(false);
 
@@ -466,13 +488,24 @@ function Index() {
   const [activeTab, setActiveTab] = useState<"studio" | "architect">("studio");
   const [architectingPrompt, setArchitectingPrompt] = useState<boolean>(false);
 
-  // Check for architected prompt passed from /architect
+  // Hydrate persisted client-only state safely after mount (prevents SSR hydration mismatch)
   useEffect(() => {
     try {
-      const saved = sessionStorage.getItem("auracraft_architected_prompt");
-      if (saved) {
-        setPrompt(saved);
-        sessionStorage.removeItem("auracraft_architected_prompt");
+      const savedToken = localStorage.getItem("auracraft_hf_token");
+      if (savedToken) {
+        setEditHfToken(savedToken);
+      }
+      const scenePromptParam = new URLSearchParams(window.location.search).get("scenePrompt");
+      if (scenePromptParam && scenePromptParam.trim()) {
+        setPrompt(scenePromptParam.trim());
+        setActiveTab("studio");
+        setDirectMode(true);
+      } else {
+        const saved = sessionStorage.getItem("auracraft_architected_prompt");
+        if (saved) {
+          setPrompt(saved);
+          sessionStorage.removeItem("auracraft_architected_prompt");
+        }
       }
     } catch {
       // ignore
@@ -594,7 +627,7 @@ function Index() {
     }
   };
 
-  const handleApplyEdit = async () => {
+  const handleApplyEdit = async (overrideToken?: string) => {
     if (!editingCreation || editLoading) return;
     const instruction = editPrompt.trim();
     if (!instruction) {
@@ -608,6 +641,7 @@ function Index() {
 
     setEditLoading(true);
     setEditError(null);
+    setEditQuotaError(false);
     setEditStatus(null);
 
     const { width, height } = RATIOS[editingCreation.ratio || "1:1"] || {
@@ -619,19 +653,23 @@ function Index() {
     const imageBase64 = isDataUrl ? sourceUrl.split("base64,")[1] : undefined;
     const mimeType = isDataUrl ? (sourceUrl.split(";")[0] ?? "").replace("data:", "") : undefined;
 
-    let userToken = "";
-    try {
-      userToken = localStorage.getItem("auracraft_hf_token") || "";
-    } catch {
-      // ignore
+    let userToken = (overrideToken ?? editHfToken).trim();
+    if (!userToken) {
+      try {
+        userToken = localStorage.getItem("auracraft_hf_token") || "";
+      } catch {
+        // ignore
+      }
     }
+
+    const normalizedTokenHeader = normalizeHeaderTokenList(userToken);
 
     try {
       const res = await fetch("/api/image/edit", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(userToken ? { "x-hf-token": userToken } : {}),
+          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
         },
         body: JSON.stringify({
           imageUrl: sourceUrl,
@@ -661,6 +699,9 @@ function Index() {
               ? "تم تعديل الصورة بنجاح بواسطة المحرك البديل المجاني (InstructPix2Pix)."
               : "");
         } else {
+          setEditQuotaError(
+            Boolean(data.isQuotaError) || /zerogpu|quota|حصة|توكن|hf_token/i.test(data.error || ""),
+          );
           setEditError(
             data.error || "فشل تعديل الصورة: لم يرجع مزود الذكاء الاصطناعي صورة معدلة صالحة.",
           );
@@ -669,6 +710,7 @@ function Index() {
         }
       } else {
         const data = await res.json().catch(() => ({}));
+        setEditQuotaError(Boolean(data.isQuotaError));
         setEditError(data.error || `خطأ في خادم تعديل الصور (${res.status})`);
         setEditLoading(false);
         return;
@@ -780,10 +822,23 @@ function Index() {
       ? text
       : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
 
+    let userToken = editHfToken.trim();
+    if (!userToken) {
+      try {
+        userToken = localStorage.getItem("auracraft_hf_token") || "";
+      } catch {
+        // ignore
+      }
+    }
+    const normalizedTokenHeader = normalizeHeaderTokenList(userToken);
+
     try {
       const res = await fetch("/api/image/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+        },
         body: JSON.stringify({
           prompt: finalPrompt,
           width,
@@ -791,6 +846,7 @@ function Index() {
           ratio,
           style: imageStyle,
           direct: directMode,
+          ...(userToken ? { hfToken: userToken } : {}),
         }),
       });
 
@@ -1029,10 +1085,16 @@ function Index() {
           </Link>
           <Link
             to="/anatomy"
-            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm"
+            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-amber-950/40 text-amber-300 font-bold text-xs hover:bg-amber-900/50 hover:text-white transition flex items-center gap-2 shadow-sm whitespace-nowrap shrink-0"
           >
             <Compass className="w-3.5 h-3.5 text-amber-400" />
             <span>AnatomaArt</span>
+          </Link>
+          <Link
+            to="/humanist-studies"
+            className="px-4 py-2 rounded-xl border border-stone-700 bg-stone-900 text-stone-200 font-bold text-xs hover:bg-stone-800 hover:border-amber-700 transition flex items-center gap-2 shadow-sm whitespace-nowrap shrink-0"
+          >
+            <span>Humanist Studies</span>
           </Link>
         </div>
       </header>
@@ -1107,35 +1169,51 @@ function Index() {
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label className="text-xs font-semibold text-slate-300">Prompt</label>
-                  <button
-                    type="button"
-                    onClick={handleQuickArchitect}
-                    disabled={architectingPrompt}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/40 hover:bg-amber-500/20 transition disabled:opacity-50"
-                    title="Transform simple phrase into a masterpiece prompt"
-                  >
-                    {architectingPrompt ? (
-                      <>
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>Architecting...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3 h-3 text-amber-400" />
-                        <span>Architect Prompt</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPrompt(FIXED_CONCEPT_PROMPT_TEMPLATE)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white transition"
+                      title="استعادة القالب الثابت"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>القالب الثابت</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleQuickArchitect}
+                      disabled={architectingPrompt}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/40 hover:bg-amber-500/20 transition disabled:opacity-50"
+                      title="Transform simple phrase into a masterpiece prompt"
+                    >
+                      {architectingPrompt ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Architecting...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3 h-3 text-amber-400" />
+                          <span>Architect Prompt</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <textarea
-                  rows={4}
+                  rows={5}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="Enter a simple prompt (e.g., 'poor traveler' or 'beautiful woman')..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  placeholder={FIXED_CONCEPT_PROMPT_TEMPLATE}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500 leading-relaxed"
                 />
+                <p className="mt-1 text-[11px] text-indigo-300/90 leading-snug">
+                  القالب الثابت جاهز — عدّل فقط عبارة{" "}
+                  <span className="font-mono text-amber-300">[الـ Concept بتاعك]</span> واضغط
+                  Generate.
+                </p>
 
                 {/* Quick transformation chips */}
                 <div className="flex flex-wrap gap-1.5 mt-2">
@@ -1337,6 +1415,148 @@ function Index() {
                   <span>Generate — 5 ⚡</span>
                 )}
               </button>
+
+              {/* Multi-Account Hugging Face Token Pool */}
+              <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowHfPoolPanel((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-xs text-slate-300 hover:text-indigo-300 transition"
+                >
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>مفاتيح Hugging Face (تعدد الحسابات)</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 text-[10px] font-mono text-indigo-300">
+                    {editHfToken.split(/[\s,;]+/).filter((s) => s.trim().length >= 8).length >
+                      0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/30">
+                        {editHfToken.split(/[\s,;]+/).filter((s) => s.trim().length >= 8).length}{" "}
+                        مفتاح
+                      </span>
+                    )}
+                    {showHfPoolPanel ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </span>
+                </button>
+
+                {showHfPoolPanel && (
+                  <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-[11px]">
+                    <p className="text-slate-400 leading-relaxed">
+                      يمكنك وضع أكثر من مفتاح (
+                      <span className="font-mono text-slate-300">hf_...</span>) من{" "}
+                      <span className="text-emerald-400 font-semibold">
+                        حسابات Hugging Face مختلفة
+                      </span>{" "}
+                      (مفتاح في كل سطر أو مفصولة بفاصلة)، وسيدوّر التطبيق بينها تلقائياً للصور
+                      والتعديل والفيديو.
+                    </p>
+                    <textarea
+                      rows={3}
+                      dir="ltr"
+                      value={editHfToken}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditHfToken(val);
+                        setHfVerifyStatus(null);
+                        try {
+                          localStorage.setItem("auracraft_hf_token", val);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      placeholder={"hf_account1_token...\nhf_account2_token..."}
+                      className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono leading-relaxed"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          hfVerifyLoading ||
+                          editHfToken.split(/[\s,;]+/).filter((s) => s.trim().length >= 8)
+                            .length === 0
+                        }
+                        onClick={async () => {
+                          setHfVerifyLoading(true);
+                          setHfVerifyStatus(null);
+                          try {
+                            const res = await fetch("/api/hf/verify", {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ token: editHfToken }),
+                            });
+                            const data = await res.json();
+                            if (data.ok) {
+                              const validCount = data.validCount ?? 1;
+                              const totalCount = data.totalCount ?? 1;
+                              const accountCount = data.accountCount ?? 1;
+                              const sameAccountNote =
+                                validCount > accountCount
+                                  ? " (تنبيه: بعض المفاتيح لنفس الحساب وتتقاسم نفس الحصة)"
+                                  : "";
+                              setHfVerifyStatus({
+                                ok: true,
+                                message: `✓ ${validCount}/${totalCount} مفتاح صالح (${accountCount} حساب${sameAccountNote})`,
+                              });
+                            } else {
+                              setHfVerifyStatus({
+                                ok: false,
+                                message: "تعذر التحقق من المفاتيح المدخلة. تأكد من صحتها.",
+                              });
+                            }
+                          } catch {
+                            setHfVerifyStatus({
+                              ok: false,
+                              message: "فشل الاتصال بخدمة التحقق.",
+                            });
+                          } finally {
+                            setHfVerifyLoading(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-[11px] transition flex items-center gap-1.5"
+                      >
+                        {hfVerifyLoading ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>جاري الفحص...</span>
+                          </>
+                        ) : (
+                          <span>فحص المفاتيح والحسابات</span>
+                        )}
+                      </button>
+                      {editHfToken.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditHfToken("");
+                            setHfVerifyStatus(null);
+                            try {
+                              localStorage.removeItem("auracraft_hf_token");
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          className="text-[11px] text-slate-400 hover:text-rose-400 transition"
+                        >
+                          مسح الكل
+                        </button>
+                      )}
+                    </div>
+                    {hfVerifyStatus && (
+                      <p
+                        className={`text-[11px] leading-snug ${
+                          hfVerifyStatus.ok ? "text-emerald-400" : "text-rose-400"
+                        }`}
+                      >
+                        {hfVerifyStatus.message}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             </aside>
 
             {/* Generation feed */}
@@ -1630,8 +1850,38 @@ function Index() {
                     )}
 
                     {editError && (
-                      <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-300 text-xs">
-                        {editError}
+                      <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30 text-rose-200 text-xs space-y-2.5">
+                        <p className="leading-relaxed">{editError}</p>
+                        {editQuotaError && (
+                          <div className="pt-2 border-t border-rose-500/20 flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+                            <textarea
+                              rows={2}
+                              value={editHfToken}
+                              onChange={(e) => setEditHfToken(e.target.value)}
+                              placeholder={
+                                "ألصق مفتاح أو عدة مفاتيح Hugging Face من حسابات مختلفة (كل مفتاح في سطر أو مفصول بفاصلة):\nhf_...\nhf_..."
+                              }
+                              dir="ltr"
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono leading-relaxed"
+                            />
+                            <button
+                              type="button"
+                              disabled={!editHfToken.trim() || editLoading}
+                              onClick={() => {
+                                const trimmed = editHfToken.trim();
+                                try {
+                                  localStorage.setItem("auracraft_hf_token", trimmed);
+                                } catch {
+                                  // ignore
+                                }
+                                void handleApplyEdit(trimmed);
+                              }}
+                              className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-xs whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              حفظ وإعادة المحاولة
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -1647,7 +1897,7 @@ function Index() {
                       </button>
                       <button
                         type="button"
-                        onClick={handleApplyEdit}
+                        onClick={() => void handleApplyEdit()}
                         disabled={editLoading || !editPrompt.trim()}
                         className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold text-white transition flex items-center gap-2 shadow-lg shadow-indigo-600/20"
                       >

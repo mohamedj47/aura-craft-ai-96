@@ -19,14 +19,23 @@ import {
   logVideoEvent,
   extractQuotaDetails,
 } from "./video-quota";
-import { synthesizeSpeechAudio, muxAudioIntoMp4, type SynthesizeSpeechResult } from "./tts-service";
-import { syncLipsOnVideo } from "./lipsync-service";
+import { parseHfTokenList } from "./hf-token-pool";
+
+type SharpInstance = {
+  metadata: () => Promise<{ width?: number; height?: number }>;
+  rotate: () => SharpInstance;
+  flatten: (opts?: { background?: string }) => SharpInstance;
+  png: (opts?: { compressionLevel?: number }) => SharpInstance;
+  toBuffer: () => Promise<Buffer>;
+};
+type SharpFn = (input: Buffer, options?: Record<string, unknown>) => SharpInstance;
 
 // Dynamic import helper for sharp to prevent server boot failure on serverless platforms
-async function loadSharpModule() {
+async function loadSharpModule(): Promise<SharpFn | null> {
   try {
     const mod = await import("sharp");
-    return (mod as unknown as { default?: unknown }).default || mod;
+    const fn = (mod as unknown as { default?: SharpFn }).default || (mod as unknown as SharpFn);
+    return typeof fn === "function" ? fn : null;
   } catch (err) {
     console.warn(
       "[WanVideoService] Dynamic import of sharp failed:",
@@ -50,10 +59,6 @@ export interface WanVideoParams {
   style?: string | undefined;
   seed?: number | undefined;
   negativePrompt?: string | undefined;
-  speechText?: string | undefined;
-  voice?: string | undefined;
-  voiceStyle?: string | undefined;
-  dialectMode?: string | undefined;
   hfToken?: string | undefined;
   _attemptCount?: number | undefined;
   [key: string]: unknown;
@@ -103,9 +108,6 @@ export interface WanVideoJob {
   isQuota?: boolean;
   errorCode?: string;
   tokenSource?: string;
-  hasAudio?: boolean;
-  ttsProvider?: string;
-  audioPromise?: Promise<SynthesizeSpeechResult | null>;
 }
 
 export const CACHE_DIR = "/tmp/wan_cache";
@@ -161,7 +163,18 @@ interface TokenEntry {
 
 const TOKEN_COOLDOWN_MS = 5 * 60 * 1000;
 const tokenPool: TokenEntry[] = [];
+const clientTokenStates = new Map<
+  string,
+  {
+    cooldownUntil: number;
+    quotaFailures: number;
+    requests: number;
+    lastUsedAt: number;
+    lastKnownRemaining?: number | null;
+  }
+>();
 let tokenCursor = 0;
+let clientTokenCursor = 0;
 let tokenPoolSignature = "";
 
 function maskToken(token: string): string {
@@ -172,7 +185,7 @@ function maskToken(token: string): string {
 
 /**
  * Discovers and refreshes the token pool from HF_TOKEN_1..100 and HF_TOKEN.
- * Handles deduplication and empty values safely.
+ * Handles deduplication, comma/newline-separated values, and empty values safely.
  */
 function refreshTokenPool(): void {
   const discovered: Array<{ source: string; token: string }> = [];
@@ -180,18 +193,28 @@ function refreshTokenPool(): void {
 
   for (let i = 1; i <= 100; i++) {
     const key = `HF_TOKEN_${i}`;
-    const value = process.env[key]?.trim();
-    if (value && !seenTokens.has(value)) {
-      seenTokens.add(value);
-      discovered.push({ source: key, token: value });
-    }
+    const values = parseHfTokenList(process.env[key]);
+    values.forEach((value, idx) => {
+      if (!seenTokens.has(value)) {
+        seenTokens.add(value);
+        discovered.push({
+          source: values.length > 1 ? `${key}_${idx + 1}` : key,
+          token: value,
+        });
+      }
+    });
   }
 
-  const fallback = process.env["HF_TOKEN"]?.trim();
-  if (fallback && !seenTokens.has(fallback)) {
-    seenTokens.add(fallback);
-    discovered.push({ source: "HF_TOKEN", token: fallback });
-  }
+  const fallbacks = parseHfTokenList(process.env["HF_TOKEN"]);
+  fallbacks.forEach((fallback, idx) => {
+    if (!seenTokens.has(fallback)) {
+      seenTokens.add(fallback);
+      discovered.push({
+        source: fallbacks.length > 1 ? `HF_TOKEN_${idx + 1}` : "HF_TOKEN",
+        token: fallback,
+      });
+    }
+  });
 
   const signature = discovered.map((item) => `${item.source}:${maskToken(item.token)}`).join("|");
   if (signature === tokenPoolSignature) {
@@ -235,40 +258,92 @@ function refreshTokenPool(): void {
  */
 export function _resetTokenPoolForTesting(): void {
   tokenPool.length = 0;
+  clientTokenStates.clear();
   tokenCursor = 0;
+  clientTokenCursor = 0;
   tokenPoolSignature = "";
   refreshTokenPool();
 }
 
 /**
  * Gets the next usable token with round-robin selection and cooldown awareness.
+ * Supports multi-token preferredToken lists (comma/newline/whitespace separated).
  */
 function getNextToken(preferredToken?: string, requiredGpuSeconds?: number): TokenEntry | null {
   refreshTokenPool();
+  const now = Date.now();
 
-  if (preferredToken?.trim()) {
-    const trimmed = preferredToken.trim();
-    const matched = tokenPool.find((item) => item.token === trimmed);
-    if (matched) {
-      matched.requests++;
-      matched.lastUsedAt = Date.now();
-      return matched;
+  const clientTokens = parseHfTokenList(preferredToken);
+  if (clientTokens.length > 0) {
+    const clientEntries: TokenEntry[] = clientTokens.map((tok, idx) => {
+      const matched = tokenPool.find((item) => item.token === tok);
+      if (matched) return matched;
+      let state = clientTokenStates.get(tok);
+      if (!state) {
+        state = { cooldownUntil: 0, quotaFailures: 0, requests: 0, lastUsedAt: 0 };
+        clientTokenStates.set(tok, state);
+      }
+      return {
+        source: clientTokens.length === 1 ? "params.hfToken" : `params.hfToken#${idx + 1}`,
+        token: tok,
+        cooldownUntil: state.cooldownUntil,
+        quotaFailures: state.quotaFailures,
+        requests: state.requests,
+        lastUsedAt: state.lastUsedAt,
+        lastKnownRemaining: state.lastKnownRemaining ?? null,
+      };
+    });
+
+    // Pass 1: client token not in cooldown and satisfying requiredGpuSeconds (round-robin)
+    const startIdx = clientTokenCursor % clientEntries.length;
+    for (let i = 0; i < clientEntries.length; i++) {
+      const idx = (startIdx + i) % clientEntries.length;
+      const entry = clientEntries[idx];
+      if (!entry || entry.cooldownUntil > now) continue;
+      if (
+        typeof requiredGpuSeconds === "number" &&
+        typeof entry.lastKnownRemaining === "number" &&
+        entry.lastKnownRemaining < requiredGpuSeconds
+      ) {
+        continue;
+      }
+      clientTokenCursor = (idx + 1) % clientEntries.length;
+      if (entry.source.startsWith("params.hfToken")) {
+        const state = clientTokenStates.get(entry.token)!;
+        state.requests++;
+        state.lastUsedAt = now;
+        entry.requests = state.requests;
+        entry.lastUsedAt = state.lastUsedAt;
+      } else {
+        entry.requests++;
+        entry.lastUsedAt = now;
+      }
+      return entry;
     }
-    return {
-      source: "params.hfToken",
-      token: trimmed,
-      cooldownUntil: 0,
-      quotaFailures: 0,
-      requests: 0,
-      lastUsedAt: Date.now(),
-    };
+
+    // Pass 2: client token not in cooldown regardless of cached remaining estimate (round-robin)
+    for (let i = 0; i < clientEntries.length; i++) {
+      const idx = (startIdx + i) % clientEntries.length;
+      const entry = clientEntries[idx];
+      if (!entry || entry.cooldownUntil > now) continue;
+      clientTokenCursor = (idx + 1) % clientEntries.length;
+      if (entry.source.startsWith("params.hfToken")) {
+        const state = clientTokenStates.get(entry.token)!;
+        state.requests++;
+        state.lastUsedAt = now;
+        entry.requests = state.requests;
+        entry.lastUsedAt = state.lastUsedAt;
+      } else {
+        entry.requests++;
+        entry.lastUsedAt = now;
+      }
+      return entry;
+    }
   }
 
   if (tokenPool.length === 0) {
     return null;
   }
-
-  const now = Date.now();
 
   // First pass: try to find an available token that satisfies requiredGpuSeconds if known
   for (let attempt = 0; attempt < tokenPool.length; attempt++) {
@@ -308,14 +383,31 @@ function getNextToken(preferredToken?: string, requiredGpuSeconds?: number): Tok
 
 /**
  * Marks a token as quota-exhausted and puts it into temporary cooldown.
- * If remainingSeconds is provided and > 0, does not lock with time cooldown.
+ * If remainingSeconds is provided and > 0, does not lock with time cooldown (unless needed for rotation).
  */
 function markTokenQuotaExhausted(
   entry: TokenEntry,
   errorText?: string,
   remainingSeconds?: number,
 ): void {
-  if (entry.source === "params.hfToken") {
+  if (entry.source.startsWith("params.hfToken")) {
+    const state = clientTokenStates.get(entry.token) || {
+      cooldownUntil: 0,
+      quotaFailures: 0,
+      requests: 0,
+      lastUsedAt: 0,
+    };
+    if (typeof remainingSeconds === "number") {
+      state.lastKnownRemaining = remainingSeconds;
+      if (remainingSeconds <= 0) {
+        state.quotaFailures++;
+        state.cooldownUntil = Date.now() + TOKEN_COOLDOWN_MS;
+      }
+    } else {
+      state.quotaFailures++;
+      state.cooldownUntil = Date.now() + TOKEN_COOLDOWN_MS;
+    }
+    clientTokenStates.set(entry.token, state);
     return;
   }
 
@@ -334,12 +426,12 @@ function markTokenQuotaExhausted(
   }
 
   const details = extractQuotaDetails(errorText || "");
-  console.log(`[WanTokenPool] Credential ${existing.source} noted for quota.`);
+  console.warn(`[WanTokenPool] Credential ${existing.source} noted for quota.`);
   if (details.leftSeconds !== undefined) {
-    console.log(`[WanTokenPool] ${existing.source}: remainingSeconds=${details.leftSeconds}`);
+    console.warn(`[WanTokenPool] ${existing.source}: remainingSeconds=${details.leftSeconds}`);
   }
   if (details.resetIn) {
-    console.log(`[WanTokenPool] ${existing.source}: reset=${details.resetIn}`);
+    console.warn(`[WanTokenPool] ${existing.source}: reset=${details.resetIn}`);
   }
 }
 
@@ -347,7 +439,9 @@ function markTokenQuotaExhausted(
  * Clears cooldown when a credential successfully completes an operation.
  */
 function markTokenSuccess(entry: TokenEntry): void {
-  if (entry.source === "params.hfToken") {
+  if (entry.source.startsWith("params.hfToken")) {
+    const state = clientTokenStates.get(entry.token);
+    if (state) state.cooldownUntil = 0;
     return;
   }
   const existing = tokenPool.find((item) => item.source === entry.source);
@@ -434,18 +528,48 @@ export async function evaluateSmartDurationFallback(
   if (!poolItems) {
     refreshTokenPool();
     poolItems = [];
+    const seenEval = new Set<string>();
+    const evalList: Array<{ source: string; token: string }> = [];
+
+    parseHfTokenList(params.hfToken).forEach((tok, idx, arr) => {
+      if (!seenEval.has(tok)) {
+        seenEval.add(tok);
+        evalList.push({
+          source: arr.length === 1 ? "params.hfToken" : `params.hfToken#${idx + 1}`,
+          token: tok,
+        });
+      }
+    });
     for (const entry of tokenPool) {
-      if (!entry.token) continue;
-      const diag = await diagnoseZeroGpuQuota(entry.token);
-      const rem = diag.remainingSeconds ?? entry.lastKnownRemaining ?? 0;
-      entry.lastKnownRemaining = rem;
-      // If token has positive quota, clear previous duration-oversize cooldown
-      if (rem > 0 && entry.cooldownUntil > Date.now()) {
-        entry.cooldownUntil = 0;
+      if (entry.token && !seenEval.has(entry.token)) {
+        seenEval.add(entry.token);
+        evalList.push({ source: entry.source, token: entry.token });
+      }
+    }
+
+    for (const item of evalList) {
+      const diag = await diagnoseZeroGpuQuota(item.token);
+      const poolEntry = tokenPool.find((p) => p.token === item.token);
+      const clientState = clientTokenStates.get(item.token);
+      const rem =
+        diag.remainingSeconds ??
+        poolEntry?.lastKnownRemaining ??
+        clientState?.lastKnownRemaining ??
+        0;
+      if (poolEntry) {
+        poolEntry.lastKnownRemaining = rem;
+        if (rem > 0 && poolEntry.cooldownUntil > Date.now()) {
+          poolEntry.cooldownUntil = 0;
+        }
+      } else if (clientState) {
+        clientState.lastKnownRemaining = rem;
+        if (rem > 0 && clientState.cooldownUntil > Date.now()) {
+          clientState.cooldownUntil = 0;
+        }
       }
       poolItems.push({
-        source: entry.source,
-        token: entry.token,
+        source: item.source,
+        token: item.token,
         remainingSeconds: rem,
       });
     }
@@ -649,107 +773,303 @@ export async function diagnoseZeroGpuQuota(
   return diagnosticResult;
 }
 
+export interface ZeroGpuPoolAccountDiagnostic {
+  source: string;
+  masked: string;
+  accountName: string | null;
+  isPro: boolean;
+  valid: boolean;
+  remainingSeconds: number | null;
+  baseSeconds: number | null;
+  resetsAt: string | null;
+  duplicateOfAccount?: boolean;
+  error?: string;
+}
+
+export interface ZeroGpuPoolSummaryDiagnostic {
+  ok: boolean;
+  provider: "Wan 2.2";
+  space: string;
+  quotaStatus: "AVAILABLE" | "INSUFFICIENT" | "UNAVAILABLE" | "UNKNOWN";
+  remainingSeconds: number | null;
+  remaining: number | null;
+  bestRemainingSeconds: number | null;
+  base: number | null;
+  resetsAt: string | null;
+  resetAt: string | null;
+  tokenPoolSize: number;
+  usableTokens: number;
+  accountCount: number;
+  clientTokenCount: number;
+  serverTokenCount: number;
+  accounts: ZeroGpuPoolAccountDiagnostic[];
+  checkedAt: string;
+}
+
+/**
+ * Queries all unique client-provided + server-configured Hugging Face tokens in parallel,
+ * resolves their account names via whoami-v2 so identical accounts are not double-counted,
+ * and sums remaining ZeroGPU seconds across all distinct valid HF accounts.
+ */
+export async function diagnoseZeroGpuPoolSummary(
+  clientTokenRaw?: string,
+): Promise<ZeroGpuPoolSummaryDiagnostic> {
+  refreshTokenPool();
+  const checkedAt = new Date().toISOString();
+
+  const seenTokens = new Set<string>();
+  const uniqueEntries: Array<{ source: string; token: string; isClient: boolean }> = [];
+
+  const clientTokens = parseHfTokenList(clientTokenRaw);
+  clientTokens.forEach((tok, idx) => {
+    if (!seenTokens.has(tok)) {
+      seenTokens.add(tok);
+      uniqueEntries.push({
+        source: `USER_TOKEN_${idx + 1}`,
+        token: tok,
+        isClient: true,
+      });
+    }
+  });
+
+  for (const entry of tokenPool) {
+    if (entry.token && !seenTokens.has(entry.token)) {
+      seenTokens.add(entry.token);
+      uniqueEntries.push({
+        source: entry.source,
+        token: entry.token,
+        isClient: false,
+      });
+    }
+  }
+
+  if (uniqueEntries.length === 0) {
+    return {
+      ok: true,
+      provider: "Wan 2.2",
+      space: GRADIO_BASE,
+      quotaStatus: "UNKNOWN",
+      remainingSeconds: null,
+      remaining: null,
+      bestRemainingSeconds: null,
+      base: null,
+      resetsAt: null,
+      resetAt: null,
+      tokenPoolSize: 0,
+      usableTokens: 0,
+      accountCount: 0,
+      clientTokenCount: 0,
+      serverTokenCount: 0,
+      accounts: [],
+      checkedAt,
+    };
+  }
+
+  const queried = await Promise.all(
+    uniqueEntries.map(async (item) => {
+      let accountName: string | null = null;
+      let isPro = false;
+      let whoamiOk = true;
+
+      try {
+        const wController = new AbortController();
+        const wTimeout = setTimeout(() => wController.abort(), 5000);
+        const wRes = await fetch("https://huggingface.co/api/whoami-v2", {
+          headers: { Authorization: `Bearer ${item.token}` },
+          signal: wController.signal,
+        }).finally(() => clearTimeout(wTimeout));
+
+        if (wRes.ok) {
+          const wData = (await wRes.json()) as { name?: string; isPro?: boolean };
+          accountName = typeof wData?.name === "string" && wData.name.trim() ? wData.name : null;
+          isPro = Boolean(wData?.isPro);
+        } else if (wRes.status === 401 || wRes.status === 403) {
+          whoamiOk = false;
+        }
+      } catch {
+        // ignore whoami network error; fall back to token uniqueness below
+      }
+
+      if (!whoamiOk) {
+        return {
+          item,
+          accountName: null,
+          isPro: false,
+          valid: false,
+          remainingSeconds: null,
+          baseSeconds: null,
+          resetsAt: null,
+          error: "Invalid or unauthorized Hugging Face token",
+        };
+      }
+
+      let remainingSeconds: number | null = null;
+      let baseSeconds: number | null = null;
+      let resetsAt: string | null = null;
+      let valid = true;
+      let error: string | undefined;
+
+      try {
+        const qController = new AbortController();
+        const qTimeout = setTimeout(() => qController.abort(), 5000);
+        const qRes = await fetch(HF_QUOTA_URL, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${item.token}`,
+            Accept: "application/json",
+          },
+          signal: qController.signal,
+        }).finally(() => clearTimeout(qTimeout));
+
+        if (qRes.ok) {
+          const qData = (await qRes.json()) as {
+            base?: number;
+            current?: number;
+            remaining?: number;
+            resetsAt?: string;
+            resets_at?: string;
+          };
+          const rawCurrent =
+            typeof qData?.current === "number"
+              ? qData.current
+              : typeof qData?.remaining === "number"
+                ? qData.remaining
+                : null;
+          remainingSeconds = rawCurrent !== null ? Math.max(0, Math.round(rawCurrent)) : null;
+          baseSeconds = typeof qData?.base === "number" ? Math.round(qData.base) : null;
+          resetsAt = qData?.resetsAt || qData?.resets_at || null;
+
+          // Update cached quota & clear stale cooldown if token has fresh quota
+          const poolEntry = tokenPool.find((p) => p.token === item.token);
+          if (poolEntry && remainingSeconds !== null) {
+            poolEntry.lastKnownRemaining = remainingSeconds;
+            if (remainingSeconds > 0 && poolEntry.cooldownUntil > Date.now()) {
+              poolEntry.cooldownUntil = 0;
+            }
+          }
+          if (item.isClient && remainingSeconds !== null) {
+            let cs = clientTokenStates.get(item.token);
+            if (!cs) {
+              cs = { cooldownUntil: 0, quotaFailures: 0, requests: 0, lastUsedAt: 0 };
+              clientTokenStates.set(item.token, cs);
+            }
+            cs.lastKnownRemaining = remainingSeconds;
+            if (remainingSeconds > 0 && cs.cooldownUntil > Date.now()) {
+              cs.cooldownUntil = 0;
+            }
+          }
+        } else if (qRes.status === 401 || qRes.status === 403) {
+          valid = false;
+          error = "Invalid or unauthorized Hugging Face token";
+        }
+      } catch {
+        // Quota endpoint transiently unreachable
+      }
+
+      return {
+        item,
+        accountName,
+        isPro,
+        valid,
+        remainingSeconds,
+        baseSeconds,
+        resetsAt,
+        error,
+      };
+    }),
+  );
+
+  // Deduplicate quota sums by verified HF username so two tokens on one account aren't double-counted
+  const seenAccounts = new Set<string>();
+  const accounts: ZeroGpuPoolAccountDiagnostic[] = [];
+  let sumRemaining = 0;
+  let hasNumericRemaining = false;
+  let bestRemaining: number | null = null;
+  let sumBase = 0;
+  let hasBase = false;
+  let earliestReset: string | null = null;
+  let usableTokens = 0;
+
+  for (const res of queried) {
+    const accountKey = res.accountName
+      ? `user:${res.accountName.toLowerCase()}`
+      : `token:${maskToken(res.item.token)}:${res.item.source}`;
+
+    const isDuplicateAccount = Boolean(res.accountName && seenAccounts.has(accountKey));
+    if (res.valid) {
+      seenAccounts.add(accountKey);
+      if (res.remainingSeconds === null || res.remainingSeconds > 0) {
+        usableTokens++;
+      }
+      if (!isDuplicateAccount && res.remainingSeconds !== null) {
+        hasNumericRemaining = true;
+        sumRemaining += res.remainingSeconds;
+        bestRemaining =
+          bestRemaining === null
+            ? res.remainingSeconds
+            : Math.max(bestRemaining, res.remainingSeconds);
+      }
+      if (!isDuplicateAccount && res.baseSeconds !== null) {
+        hasBase = true;
+        sumBase += res.baseSeconds;
+      }
+      if (!earliestReset && res.resetsAt) {
+        earliestReset = res.resetsAt;
+      }
+    }
+
+    accounts.push({
+      source: res.item.source,
+      masked: maskToken(res.item.token),
+      accountName: res.accountName,
+      isPro: res.isPro,
+      valid: res.valid,
+      remainingSeconds: res.remainingSeconds,
+      baseSeconds: res.baseSeconds,
+      resetsAt: res.resetsAt,
+      ...(isDuplicateAccount ? { duplicateOfAccount: true } : {}),
+      ...(res.error ? { error: res.error } : {}),
+    });
+  }
+
+  const remainingTotal = hasNumericRemaining ? sumRemaining : null;
+  const quotaStatus: ZeroGpuPoolSummaryDiagnostic["quotaStatus"] =
+    remainingTotal !== null
+      ? remainingTotal > 0
+        ? "AVAILABLE"
+        : "INSUFFICIENT"
+      : usableTokens > 0
+        ? "UNKNOWN"
+        : "UNAVAILABLE";
+
+  return {
+    ok: true,
+    provider: "Wan 2.2",
+    space: GRADIO_BASE,
+    quotaStatus,
+    remainingSeconds: remainingTotal,
+    remaining: remainingTotal,
+    bestRemainingSeconds: bestRemaining,
+    base: hasBase ? sumBase : null,
+    resetsAt: earliestReset,
+    resetAt: earliestReset,
+    tokenPoolSize: uniqueEntries.length,
+    usableTokens,
+    accountCount: seenAccounts.size,
+    clientTokenCount: clientTokens.length,
+    serverTokenCount: uniqueEntries.filter((u) => !u.isClient).length,
+    accounts,
+    checkedAt,
+  };
+}
+
 /* =========================================================
  * VIDEO GENERATION: IMAGE VALIDATION & NORMALIZATION
  * ========================================================= */
 
 interface BinaryImageSignature {
-  format:
-    | "png"
-    | "jpeg"
-    | "webp"
-    | "gif"
-    | "bmp"
-    | "tiff"
-    | "ico"
-    | "svg"
-    | "heif"
-    | "non_image_text"
-    | "unknown";
+  format: "png" | "jpeg" | "webp" | "gif" | "bmp" | "non_image_text" | "unknown";
   mime: string;
-  ext: string;
-}
-
-function isUrlOrFilePath(value: string): boolean {
-  if (value.startsWith("http://") || value.startsWith("https://")) {
-    return true;
-  }
-  if (!value.startsWith("/")) {
-    return false;
-  }
-  // JPEG base64 payloads always start with "/9j/"
-  if (value.startsWith("/9j/")) {
-    return false;
-  }
-  // Long base64 strings without path segments/extensions are binary data, not filesystem paths
-  if (value.length > 512 && /^[A-Za-z0-9+/=\s_-]+$/.test(value.slice(0, 256))) {
-    return false;
-  }
-  return true;
-}
-
-function decodeBase64Payload(raw: string): Buffer {
-  let clean = raw.trim();
-
-  // Handle non-base64 Data URLs (e.g. data:image/svg+xml;charset=utf-8,<svg...>)
-  if (clean.startsWith("data:") && !clean.includes(";base64,")) {
-    const commaIdx = clean.indexOf(",");
-    if (commaIdx !== -1) {
-      let body = clean.slice(commaIdx + 1);
-      if (body.includes("%")) {
-        try {
-          body = decodeURIComponent(body);
-        } catch {
-          // ignore
-        }
-      }
-      return Buffer.from(body, "utf8");
-    }
-  }
-
-  // Strip Data URL scheme if present (e.g., data:image/png;base64,...)
-  if (clean.includes("base64,")) {
-    clean = clean.split("base64,").slice(1).join("base64,");
-  }
-
-  // Clean URI encoding artifacts
-  if (clean.includes("%")) {
-    try {
-      clean = decodeURIComponent(clean);
-    } catch {
-      // ignore
-    }
-  }
-
-  // Remove line breaks/tabs first, then repair accidental '+' -> ' ' conversion from transport
-  clean = clean
-    .trim()
-    .replace(/[\r\n\t]/g, "")
-    .replace(/ /g, "+");
-
-  // Support URL-safe base64 variants
-  if (clean.includes("-") || clean.includes("_")) {
-    clean = clean.replace(/-/g, "+").replace(/_/g, "/");
-  }
-
-  // Restore missing base64 padding if needed
-  const mod = clean.length % 4;
-  if (mod > 0) {
-    clean += "=".repeat(4 - mod);
-  }
-
-  let decoded = Buffer.from(clean, "base64");
-
-  // Unwrap accidental double-encoded Data URL
-  if (decoded.length > 20) {
-    const prefix = decoded.slice(0, 32).toString("utf8").trimStart();
-    if (prefix.startsWith("data:image/")) {
-      const inner = decoded.toString("utf8").trim();
-      decoded = decodeBase64Payload(inner);
-    }
-  }
-
-  return decoded;
 }
 
 function detectBinarySignature(buf: Buffer): BinaryImageSignature {
@@ -764,189 +1084,42 @@ function detectBinarySignature(buf: Buffer): BinaryImageSignature {
     buf[6] === 0x1a &&
     buf[7] === 0x0a
   ) {
-    return { format: "png", mime: "image/png", ext: "png" };
+    return { format: "png", mime: "image/png" };
   }
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return { format: "jpeg", mime: "image/jpeg", ext: "jpg" };
+    return { format: "jpeg", mime: "image/jpeg" };
   }
   if (
     buf.length >= 12 &&
     buf.toString("ascii", 0, 4) === "RIFF" &&
     buf.toString("ascii", 8, 12) === "WEBP"
   ) {
-    return { format: "webp", mime: "image/webp", ext: "webp" };
+    return { format: "webp", mime: "image/webp" };
   }
   if (
     buf.length >= 6 &&
     (buf.toString("ascii", 0, 6) === "GIF87a" || buf.toString("ascii", 0, 6) === "GIF89a")
   ) {
-    return { format: "gif", mime: "image/gif", ext: "gif" };
+    return { format: "gif", mime: "image/gif" };
   }
   if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
-    return { format: "bmp", mime: "image/bmp", ext: "bmp" };
+    return { format: "bmp", mime: "image/bmp" };
   }
+
+  // Safe heuristic for non-image textual payloads (HTML, JSON, scripts)
+  const headerPreview = buf.slice(0, 64).toString("utf8").trim().toLowerCase();
   if (
-    buf.length >= 4 &&
-    ((buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
-      (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a))
+    headerPreview.startsWith("<!doctype") ||
+    headerPreview.startsWith("<html") ||
+    headerPreview.startsWith("<?xml") ||
+    headerPreview.startsWith("<svg") ||
+    headerPreview.startsWith("{") ||
+    headerPreview.startsWith("[")
   ) {
-    return { format: "tiff", mime: "image/tiff", ext: "tiff" };
-  }
-  if (buf.length >= 6 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) {
-    return { format: "ico", mime: "image/x-icon", ext: "ico" };
-  }
-  if (buf.length >= 12 && buf.toString("ascii", 4, 8) === "ftyp") {
-    const brand = buf.toString("ascii", 8, 12).toLowerCase();
-    if (["avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)) {
-      return {
-        format: "heif",
-        mime: brand.startsWith("avi") ? "image/avif" : "image/heic",
-        ext: brand.startsWith("avi") ? "avif" : "heic",
-      };
-    }
+    return { format: "non_image_text", mime: "text/plain" };
   }
 
-  // Check text/SVG/HTML/JSON payloads safely (strip optional UTF-8 BOM)
-  const textSlice = buf
-    .slice(0, 512)
-    .toString("utf8")
-    .replace(/^\uFEFF/, "")
-    .trim()
-    .toLowerCase();
-  if (textSlice.includes("<svg")) {
-    return { format: "svg", mime: "image/svg+xml", ext: "svg" };
-  }
-  if (
-    textSlice.startsWith("<!doctype") ||
-    textSlice.startsWith("<html") ||
-    textSlice.startsWith("<?xml") ||
-    textSlice.startsWith("{") ||
-    textSlice.startsWith("[")
-  ) {
-    return { format: "non_image_text", mime: "text/plain", ext: "txt" };
-  }
-
-  // Detect plain text error responses (e.g. HTTP 403/404 text without HTML tags)
-  const sampleLen = Math.min(buf.length, 256);
-  let printableCount = 0;
-  for (let i = 0; i < sampleLen; i++) {
-    const b = buf[i]!;
-    if ((b >= 0x20 && b <= 0x7e) || b === 0x09 || b === 0x0a || b === 0x0d) {
-      printableCount++;
-    }
-  }
-  if (sampleLen > 0 && printableCount / sampleLen > 0.92) {
-    return { format: "non_image_text", mime: "text/plain", ext: "txt" };
-  }
-
-  return { format: "unknown", mime: "application/octet-stream", ext: "bin" };
-}
-
-function decodeBmpToRaw(
-  buf: Buffer,
-): { data: Buffer; width: number; height: number; channels: 3 | 4 } | null {
-  try {
-    if (buf.length < 54 || buf[0] !== 0x42 || buf[1] !== 0x4d) return null;
-    const pixelOffset = buf.readUInt32LE(10);
-    const dibSize = buf.readUInt32LE(14);
-    if (dibSize < 40 || buf.length < 14 + dibSize) return null;
-
-    const width = buf.readInt32LE(18);
-    const rawHeight = buf.readInt32LE(22);
-    const planes = buf.readUInt16LE(26);
-    const bpp = buf.readUInt16LE(28);
-    const compression = buf.readUInt32LE(30);
-
-    if (planes !== 1 || width <= 0 || rawHeight === 0) return null;
-    if (compression !== 0 && !(compression === 3 && bpp === 32)) return null;
-
-    const height = Math.abs(rawHeight);
-    const topDown = rawHeight < 0;
-    if (width > 16384 || height > 16384) return null;
-
-    if (bpp === 24 || bpp === 32) {
-      const srcChannels = bpp === 32 ? 4 : 3;
-      const outChannels: 3 | 4 = bpp === 32 ? 4 : 3;
-      const rowStride = Math.floor((bpp * width + 31) / 32) * 4;
-      if (pixelOffset + rowStride * height > buf.length) return null;
-
-      const out = Buffer.alloc(width * height * outChannels);
-      for (let y = 0; y < height; y++) {
-        const srcRow = topDown ? y : height - 1 - y;
-        const rowStart = pixelOffset + srcRow * rowStride;
-        const dstRowStart = y * width * outChannels;
-        for (let x = 0; x < width; x++) {
-          const s = rowStart + x * srcChannels;
-          const d = dstRowStart + x * outChannels;
-          out[d] = buf[s + 2]!;
-          out[d + 1] = buf[s + 1]!;
-          out[d + 2] = buf[s]!;
-          if (outChannels === 4) {
-            out[d + 3] = buf[s + 3]!;
-          }
-        }
-      }
-      return { data: out, width, height, channels: outChannels };
-    }
-
-    if (bpp === 8) {
-      const paletteOffset = 14 + dibSize;
-      const colorsUsed = buf.readUInt32LE(46) || 256;
-      if (paletteOffset + colorsUsed * 4 > pixelOffset) return null;
-      const rowStride = Math.floor((8 * width + 31) / 32) * 4;
-      if (pixelOffset + rowStride * height > buf.length) return null;
-
-      const out = Buffer.alloc(width * height * 3);
-      for (let y = 0; y < height; y++) {
-        const srcRow = topDown ? y : height - 1 - y;
-        const rowStart = pixelOffset + srcRow * rowStride;
-        const dstRowStart = y * width * 3;
-        for (let x = 0; x < width; x++) {
-          const idx = buf[rowStart + x]! % colorsUsed;
-          const p = paletteOffset + idx * 4;
-          const d = dstRowStart + x * 3;
-          out[d] = buf[p + 2]!;
-          out[d + 1] = buf[p + 1]!;
-          out[d + 2] = buf[p]!;
-        }
-      }
-      return { data: out, width, height, channels: 3 };
-    }
-
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function extractPngFromIco(buf: Buffer): Buffer | null {
-  try {
-    if (buf.length < 22 || buf[0] !== 0 || buf[1] !== 0 || buf[2] !== 1 || buf[3] !== 0) {
-      return null;
-    }
-    const count = buf.readUInt16LE(4);
-    let bestPng: Buffer | null = null;
-    for (let i = 0; i < count; i++) {
-      const entryOffset = 6 + i * 16;
-      if (entryOffset + 16 > buf.length) break;
-      const size = buf.readUInt32LE(entryOffset + 8);
-      const offset = buf.readUInt32LE(entryOffset + 12);
-      if (offset + size > buf.length || size < 8) continue;
-      if (
-        buf[offset] === 0x89 &&
-        buf[offset + 1] === 0x50 &&
-        buf[offset + 2] === 0x4e &&
-        buf[offset + 3] === 0x47
-      ) {
-        if (!bestPng || size > bestPng.length) {
-          bestPng = buf.subarray(offset, offset + size);
-        }
-      }
-    }
-    return bestPng;
-  } catch {
-    return null;
-  }
+  return { format: "unknown", mime: "application/octet-stream" };
 }
 
 async function resolveImageBytes(
@@ -960,7 +1133,11 @@ async function resolveImageBytes(
   let effectiveUrl = rawUrl;
   let effectiveBase64 = rawBase64;
 
-  if (isUrlOrFilePath(effectiveBase64)) {
+  if (
+    effectiveBase64.startsWith("http://") ||
+    effectiveBase64.startsWith("https://") ||
+    effectiveBase64.startsWith("/")
+  ) {
     if (!effectiveUrl) effectiveUrl = effectiveBase64;
     effectiveBase64 = "";
   }
@@ -968,14 +1145,13 @@ async function resolveImageBytes(
   // 2. Extract binary buffer based on source
   if (effectiveUrl) {
     if (effectiveUrl.startsWith("data:")) {
-      buf = decodeBase64Payload(effectiveUrl);
+      const parts = effectiveUrl.split("base64,");
+      const b64 = (parts[1] || "").replace(/ /g, "+");
+      buf = Buffer.from(b64, "base64");
     } else if (effectiveUrl.startsWith("/")) {
-      // Local workspace file path (support uploads cache, public/assets, assets, public, and absolute paths)
+      // Local workspace file path (support public/assets, assets, public, and absolute paths)
       const cleanPath = effectiveUrl.startsWith("/") ? effectiveUrl.slice(1) : effectiveUrl;
       const candidatePaths = [
-        ...(effectiveUrl.startsWith("/api/upload/") || effectiveUrl.startsWith("/upload/")
-          ? [path.join(CACHE_DIR, "uploads", path.basename(effectiveUrl))]
-          : []),
         path.join(process.cwd(), "public", cleanPath),
         path.join(process.cwd(), cleanPath),
         path.join(process.cwd(), "public", effectiveUrl),
@@ -987,16 +1163,14 @@ async function resolveImageBytes(
       );
 
       for (const p of candidatePaths) {
-        if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+        if (fs.existsSync(p)) {
           console.log(`[WanVideoService] Found path: ${p}`);
           try {
             const fileContent = fs.readFileSync(p);
-            const contentStr = fileContent.toString("utf8").trim();
-            if (
-              contentStr.startsWith("data:image/") ||
-              (/^[A-Za-z0-9+/=\s_-]+$/.test(contentStr) && contentStr.length > 100)
-            ) {
-              buf = decodeBase64Payload(contentStr);
+            // If the file is a text file that contains base64, convert it
+            const contentStr = fileContent.toString().trim();
+            if (/^[A-Za-z0-9+/=]+$/.test(contentStr) && contentStr.length > 100) {
+              buf = Buffer.from(contentStr.split(",").pop()!.replace(/ /g, "+"), "base64");
             } else {
               buf = fileContent;
             }
@@ -1009,44 +1183,53 @@ async function resolveImageBytes(
         }
       }
 
-      if ((!buf || buf.length === 0) && effectiveBase64) {
-        buf = decodeBase64Payload(effectiveBase64);
-      }
-
       if (!buf || buf.length === 0) {
         throw new Error(`ملف الصورة المرجعية غير موجود على الخادم: ${effectiveUrl}`);
       }
     } else {
       // Remote HTTP / HTTPS URL
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 20000);
-        const resp = await fetch(effectiveUrl, {
-          headers: { "User-Agent": "AuraCraft-Studio/1.0" },
-          signal: controller.signal,
-        }).finally(() => clearTimeout(timeout));
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      const resp = await fetch(effectiveUrl, {
+        headers: { "User-Agent": "AuraCraft-Studio/1.0" },
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
 
-        if (!resp.ok) {
-          throw new Error(`تعذر تنزيل الصورة المرجعية من الرابط (رمز الخطأ: ${resp.status})`);
-        }
-        const cType = resp.headers.get("content-type") || "";
-        if (cType.includes("text/html") || cType.includes("application/json")) {
-          throw new Error(
-            "رابط الصورة المرجعية أعاد صفحة ويب أو نص (HTML/JSON) وليس ملف صورة صالح.",
-          );
-        }
-        const arrayBuf = await resp.arrayBuffer();
-        buf = Buffer.from(arrayBuf);
-      } catch (fetchErr) {
-        if (effectiveBase64) {
-          buf = decodeBase64Payload(effectiveBase64);
-        } else {
-          throw fetchErr;
-        }
+      if (!resp.ok) {
+        throw new Error(`تعذر تنزيل الصورة المرجعية من الرابط (رمز الخطأ: ${resp.status})`);
       }
+      const cType = resp.headers.get("content-type") || "";
+      if (cType.includes("text/html") || cType.includes("application/json")) {
+        throw new Error("رابط الصورة المرجعية أعاد صفحة ويب أو نص (HTML/JSON) وليس ملف صورة صالح.");
+      }
+      const arrayBuf = await resp.arrayBuffer();
+      buf = Buffer.from(arrayBuf);
     }
   } else if (effectiveBase64) {
-    buf = decodeBase64Payload(effectiveBase64);
+    let clean = effectiveBase64;
+    // Strip Data URL scheme if present (e.g., data:image/png;base64,...)
+    if (clean.includes("base64,")) {
+      clean = clean.split("base64,")[1] || clean;
+    }
+
+    // Clean URI encoding artifacts
+    if (clean.includes("%")) {
+      try {
+        clean = decodeURIComponent(clean);
+      } catch {
+        // ignore
+      }
+    }
+
+    // Clean any whitespace, carriage returns, or transport newlines
+    clean = clean.replace(/[\r\n\t\s]/g, "");
+
+    // Repair accidental conversion of '+' into space
+    if (clean.includes(" ")) {
+      clean = clean.replace(/ /g, "+");
+    }
+
+    buf = Buffer.from(clean, "base64");
   } else {
     throw new Error("لم يتم تمرير بيانات الصورة. يجب توفير إما imageBase64 أو imageUrl.");
   }
@@ -1071,81 +1254,40 @@ async function resolveImageBytes(
 
   // 5. Decode and normalize via sharp into guaranteed standard, uncorrupted RGB PNG
   try {
-    const sharpFn = (await loadSharpModule()) as
-      | ((
-          input?: Buffer,
-          options?: Record<string, unknown>,
-        ) => {
-          metadata: () => Promise<{ width?: number; height?: number }>;
-          rotate: () => ReturnType<NonNullable<typeof sharpFn>>;
-          flatten: (opts: { background: string }) => ReturnType<NonNullable<typeof sharpFn>>;
-          png: (opts: { compressionLevel: number }) => { toBuffer: () => Promise<Buffer> };
-        })
-      | null;
-
+    const sharpFn = await loadSharpModule();
     if (!sharpFn) {
       console.warn(
         "[WanVideoService] Sharp binary not available in current environment; proceeding with verified original buffer.",
       );
+      const fallbackExt =
+        sig.format === "jpeg"
+          ? "jpg"
+          : sig.format === "png" ||
+              sig.format === "webp" ||
+              sig.format === "gif" ||
+              sig.format === "bmp"
+            ? sig.format
+            : "jpg";
       return {
         buffer: buf,
         mime: sig.mime,
-        ext: sig.ext,
+        ext: fallbackExt,
       };
     }
 
-    let sourceForSharp: Buffer = buf;
-    let sharpInputOptions: Record<string, unknown> = { failOn: "none" };
-
-    if (sig.format === "bmp") {
-      const decodedBmp = decodeBmpToRaw(buf);
-      if (decodedBmp) {
-        sourceForSharp = decodedBmp.data;
-        sharpInputOptions = {
-          failOn: "none",
-          raw: {
-            width: decodedBmp.width,
-            height: decodedBmp.height,
-            channels: decodedBmp.channels,
-          },
-        };
-      }
-    } else if (sig.format === "ico") {
-      const embeddedPng = extractPngFromIco(buf);
-      if (embeddedPng) {
-        sourceForSharp = embeddedPng;
-      }
-    }
-
-    const sharpImg = sharpFn(sourceForSharp, sharpInputOptions);
+    const sharpImg = sharpFn(buf, { failOnError: false });
     const meta = await sharpImg.metadata();
-    const width =
-      meta.width || ((sharpInputOptions.raw as { width?: number } | undefined)?.width ?? undefined);
-    const height =
-      meta.height ||
-      ((sharpInputOptions.raw as { height?: number } | undefined)?.height ?? undefined);
 
-    if (!width || !height || width < 16 || height < 16) {
+    if (!meta.width || !meta.height || meta.width < 16 || meta.height < 16) {
       throw new Error("أبعاد ملف الصورة غير صالحة للعرض والمعالجة.");
     }
 
     // Convert to standard 3-channel RGB PNG without alpha channel
-    let normalizedBuffer: Buffer;
-    try {
-      const pipeline = sharpInputOptions.raw
-        ? sharpFn(sourceForSharp, sharpInputOptions)
-        : sharpFn(sourceForSharp, sharpInputOptions).rotate();
-      normalizedBuffer = await pipeline
-        .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
-        .png({ compressionLevel: 6 })
-        .toBuffer();
-    } catch {
-      // Retry without EXIF auto-rotation if EXIF tag is malformed
-      normalizedBuffer = await sharpFn(sourceForSharp, sharpInputOptions)
-        .flatten({ background: "#ffffff" })
-        .png({ compressionLevel: 6 })
-        .toBuffer();
-    }
+    const normalizedBuffer = await sharpImg
+      .rotate() // Auto-orient according to EXIF
+      .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
+      .png({ compressionLevel: 6 })
+      .toBuffer();
 
     // Verify resulting PNG magic bytes
     if (
@@ -1159,7 +1301,7 @@ async function resolveImageBytes(
     }
 
     console.log(
-      `[WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=${normalizedBuffer.length}, dimensions=${width}x${height}`,
+      `[WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=${normalizedBuffer.length}, dimensions=${meta.width}x${meta.height}`,
     );
 
     return {
@@ -1170,11 +1312,6 @@ async function resolveImageBytes(
   } catch (sharpErr) {
     const detail = (sharpErr as Error)?.message || String(sharpErr);
     console.error("[WanVideoService] Sharp image validation error:", detail);
-    if (sig.format === "heif") {
-      throw new Error(
-        `صيغة الصورة (HEIC/HEIF) غير مدعومة مباشرة على الخادم (${detail}). يرجى تحويلها أو رفع صورة بصيغة PNG أو JPG أو WebP.`,
-      );
-    }
     throw new Error(
       `تعذر التعرف على ملف الصورة في نموذج Wan 2.2: الملف غير صالح أو تالف (${detail}). يرجى التأكد من رفع صورة صالحة (PNG أو JPG أو WebP).`,
     );
@@ -1185,7 +1322,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
   const attemptCount = ((params._attemptCount as number) || 0) + 1;
   try {
     const { buffer: imageBuffer, mime, ext } = await resolveImageBytes(params);
-    const cleanSpeechText = (params.speechText || "").trim();
 
     const requiredSeconds = calculateRequiredGpuSeconds(params);
     const tokenEntry = getNextToken(params.hfToken, requiredSeconds);
@@ -1248,14 +1384,18 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
         `ZeroGPU remaining: ${diag.remainingSeconds}s vs ${requiredSeconds}s required`,
         diag.remainingSeconds ?? undefined,
       );
-      const alternative = getNextToken(undefined, requiredSeconds);
-      if (alternative && alternative.source !== tokenEntry.source && attemptCount < 5) {
+      const alternative = getNextToken(params.hfToken, requiredSeconds);
+      if (alternative && alternative.token !== tokenEntry.token && attemptCount < 10) {
         console.log(
           `[WanTokenPool] ${tokenEntry.source} has insufficient quota (${diag.remainingSeconds}s < ${requiredSeconds}s); switching to ${alternative.source}.`,
         );
+        const remainingClientTokens = parseHfTokenList(params.hfToken).filter(
+          (t) => t !== tokenEntry.token,
+        );
         return startWanVideo({
           ...params,
-          hfToken: alternative.token,
+          hfToken:
+            remainingClientTokens.length > 0 ? remainingClientTokens.join(",") : alternative.token,
           _attemptCount: attemptCount,
         });
       } else {
@@ -1274,6 +1414,23 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     }
 
     if (diag.quotaStatus === "UNAVAILABLE") {
+      if (diag.error) {
+        markTokenQuotaExhausted(tokenEntry, diag.error, 0);
+        const alternative = getNextToken(params.hfToken, requiredSeconds);
+        if (alternative && alternative.token !== tokenEntry.token && attemptCount < 10) {
+          const remainingClientTokens = parseHfTokenList(params.hfToken).filter(
+            (t) => t !== tokenEntry.token,
+          );
+          return startWanVideo({
+            ...params,
+            hfToken:
+              remainingClientTokens.length > 0
+                ? remainingClientTokens.join(",")
+                : alternative.token,
+            _attemptCount: attemptCount,
+          });
+        }
+      }
       return {
         ok: false,
         error: "ZEROGPU_UNAVAILABLE",
@@ -1309,14 +1466,20 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
         markTokenQuotaExhausted(tokenEntry, errText);
         logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
 
-        const alternative = getNextToken(undefined, requiredSeconds);
-        if (alternative && alternative.source !== tokenEntry.source && attemptCount < 5) {
+        const alternative = getNextToken(params.hfToken, requiredSeconds);
+        if (alternative && alternative.token !== tokenEntry.token && attemptCount < 10) {
           console.log(
             `[WanTokenPool] Upload quota detected on ${tokenEntry.source}; trying ${alternative.source}.`,
           );
+          const remainingClientTokens = parseHfTokenList(params.hfToken).filter(
+            (t) => t !== tokenEntry.token,
+          );
           return startWanVideo({
             ...params,
-            hfToken: alternative.token,
+            hfToken:
+              remainingClientTokens.length > 0
+                ? remainingClientTokens.join(",")
+                : alternative.token,
             _attemptCount: attemptCount,
           });
         }
@@ -1360,9 +1523,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     let promptToSend = (params.prompt || "").trim();
     if (userPrompt && !promptToSend.includes(userPrompt)) {
       promptToSend = `User Instruction: "${userPrompt}"\n\n${promptToSend}`;
-    }
-    if (cleanSpeechText) {
-      promptToSend = `${promptToSend}\n\nSpeaking Performance: The subject is actively speaking expressively toward the camera with natural rhythmic lip and jaw movement, realistic eye blinking, subtle head gestures, and lifelike full-body motion.`;
     }
 
     console.log(`[WanVideoService] USER PROMPT: ${userPrompt || "(None)"}`);
@@ -1418,14 +1578,20 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
         markTokenQuotaExhausted(tokenEntry, errText);
         logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
 
-        const alternative = getNextToken(undefined, requiredSeconds);
-        if (alternative && alternative.source !== tokenEntry.source && attemptCount < 5) {
+        const alternative = getNextToken(params.hfToken, requiredSeconds);
+        if (alternative && alternative.token !== tokenEntry.token && attemptCount < 10) {
           console.log(
             `[WanTokenPool] Queue quota detected on ${tokenEntry.source}; retrying with ${alternative.source}.`,
           );
+          const remainingClientTokens = parseHfTokenList(params.hfToken).filter(
+            (t) => t !== tokenEntry.token,
+          );
           return startWanVideo({
             ...params,
-            hfToken: alternative.token,
+            hfToken:
+              remainingClientTokens.length > 0
+                ? remainingClientTokens.join(",")
+                : alternative.token,
             _attemptCount: attemptCount,
           });
         }
@@ -1459,24 +1625,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     const { event_id } = (await joinRes.json()) as { event_id?: string };
     const operationName = `wan_${event_id || sessionHash}`;
 
-    const audioPromise = cleanSpeechText
-      ? synthesizeSpeechAudio({
-          text: cleanSpeechText,
-          voice: params.voice || "auto",
-          style: params.voiceStyle,
-          dialectMode: params.dialectMode || "auto",
-          imageBase64: imageBuffer.toString("base64"),
-          mimeType: mime,
-          userPrompt: params.userPrompt,
-        }).catch((ttsErr) => {
-          console.warn(
-            `[WanVideoService] TTS synthesis failed for ${operationName}:`,
-            (ttsErr as Error)?.message || ttsErr,
-          );
-          return null;
-        })
-      : undefined;
-
     const safeParams = sanitizeParams(params);
     const job: WanVideoJob = {
       id: operationName,
@@ -1490,13 +1638,26 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       provider: "primary",
       params: safeParams,
       tokenSource: tokenEntry.source,
-      hasAudio: false,
-      ...(audioPromise ? { audioPromise } : {}),
     };
     activeJobs.set(operationName, job);
 
-    // Start background SSE listener on queue/data
-    monitorWanQueueStream(sessionHash, operationName, reqHeaders, tokenEntry).catch((err) => {
+    const triedTokens = new Set<string>(
+      Array.isArray(params._triedTokens) ? (params._triedTokens as string[]) : [],
+    );
+    if (tokenEntry.token) {
+      triedTokens.add(tokenEntry.token);
+    }
+
+    // Start background SSE listener on queue/data with automatic cross-token failover
+    monitorWanQueueStream(sessionHash, operationName, reqHeaders, tokenEntry, {
+      imageBuffer,
+      mime,
+      ext,
+      params,
+      promptToSend,
+      requiredSeconds,
+      triedTokens,
+    }).catch((err) => {
       console.warn(`[WanVideoService] Stream monitor error for ${operationName}:`, err);
       if (job.status !== "done") {
         job.status = "failed";
@@ -1545,11 +1706,155 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
  * QUEUE STREAM
  * ========================================================= */
 
+interface WanRetryContext {
+  imageBuffer: Buffer;
+  mime: string;
+  ext: string;
+  params: WanVideoParams;
+  promptToSend: string;
+  requiredSeconds: number;
+  triedTokens: Set<string>;
+}
+
+async function tryFailoverWanJobInStream(
+  operationName: string,
+  failedTokenEntry: TokenEntry,
+  retryCtx: WanRetryContext,
+): Promise<boolean> {
+  const job = activeJobs.get(operationName);
+  if (!job || retryCtx.triedTokens.size >= 12) return false;
+
+  const remainingClientTokens = parseHfTokenList(retryCtx.params.hfToken).filter(
+    (t) => !retryCtx.triedTokens.has(t),
+  );
+
+  // Pick next untried token (client remaining first, then server pool)
+  let nextEntry: TokenEntry | null = null;
+  if (remainingClientTokens.length > 0) {
+    nextEntry = getNextToken(remainingClientTokens.join(","), retryCtx.requiredSeconds);
+  }
+  if (!nextEntry || retryCtx.triedTokens.has(nextEntry.token)) {
+    refreshTokenPool();
+    const now = Date.now();
+    const untriedServer = tokenPool.find(
+      (p) => !retryCtx.triedTokens.has(p.token) && p.cooldownUntil <= now,
+    );
+    if (untriedServer) {
+      nextEntry = untriedServer;
+    }
+  }
+
+  if (!nextEntry || retryCtx.triedTokens.has(nextEntry.token)) {
+    return false;
+  }
+
+  retryCtx.triedTokens.add(nextEntry.token);
+  console.log(
+    `[WanTokenPool] SSE quota hit on ${failedTokenEntry.source}; seamlessly switching ${operationName} to ${nextEntry.source}.`,
+  );
+
+  job.tokenSource = nextEntry.source;
+  job.progress = Math.max(job.progress, 12);
+
+  try {
+    const form = new FormData();
+    form.append(
+      "files",
+      new Blob([new Uint8Array(retryCtx.imageBuffer)], { type: retryCtx.mime }),
+      `reference_input.${retryCtx.ext}`,
+    );
+
+    const uploadHeaders: Record<string, string> = {};
+    if (nextEntry.token) {
+      uploadHeaders["Authorization"] = `Bearer ${nextEntry.token}`;
+    }
+
+    const uploadRes = await fetch(`${GRADIO_BASE}/gradio_api/upload`, {
+      method: "POST",
+      headers: uploadHeaders,
+      body: form,
+    });
+
+    if (!uploadRes.ok) {
+      const errText = await uploadRes.text();
+      if (isQuotaExhaustedError(errText, uploadRes.status)) {
+        markTokenQuotaExhausted(nextEntry, errText);
+        return tryFailoverWanJobInStream(operationName, nextEntry, retryCtx);
+      }
+      return false;
+    }
+
+    const uploadData = (await uploadRes.json()) as string[];
+    const uploadedPath = uploadData?.[0];
+    if (!uploadedPath) return false;
+
+    const steps = 6;
+    const duration = Math.min(
+      5.0,
+      Math.max(1.0, retryCtx.params.durationSeconds || retryCtx.params.duration || 3.5),
+    );
+    const negativePrompt =
+      retryCtx.params.negativePrompt ||
+      "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, 最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, 杂乱的背景, 三条腿, 背景人很多, 倒着走";
+
+    const nextSessionHash = Math.random().toString(36).substring(2, 13);
+    const postPayload = {
+      data: [
+        { path: uploadedPath, meta: { _type: "gradio.FileData" } },
+        retryCtx.promptToSend,
+        steps,
+        negativePrompt,
+        duration,
+        1.0,
+        1.0,
+        retryCtx.params.seed ?? Math.floor(Math.random() * 1000000),
+        true,
+        null,
+      ],
+      event_data: null,
+      fn_index: 0,
+      api_name: "/generate_video",
+      session_hash: nextSessionHash,
+      trigger_id: null,
+    };
+
+    const reqHeaders: Record<string, string> = { "Content-Type": "application/json" };
+    if (nextEntry.token) {
+      reqHeaders["Authorization"] = `Bearer ${nextEntry.token}`;
+    }
+
+    const joinRes = await fetch(`${GRADIO_BASE}/gradio_api/queue/join`, {
+      method: "POST",
+      headers: reqHeaders,
+      body: JSON.stringify(postPayload),
+    });
+
+    if (!joinRes.ok) {
+      const errText = await joinRes.text();
+      if (isQuotaExhaustedError(errText, joinRes.status)) {
+        markTokenQuotaExhausted(nextEntry, errText);
+        return tryFailoverWanJobInStream(operationName, nextEntry, retryCtx);
+      }
+      return false;
+    }
+
+    await monitorWanQueueStream(nextSessionHash, operationName, reqHeaders, nextEntry, retryCtx);
+    return true;
+  } catch (err) {
+    if (isQuotaExhaustedError(err)) {
+      markTokenQuotaExhausted(nextEntry, String(err));
+      return tryFailoverWanJobInStream(operationName, nextEntry, retryCtx);
+    }
+    return false;
+  }
+}
+
 async function monitorWanQueueStream(
   sessionHash: string,
   operationName: string,
   headers: Record<string, string>,
   tokenEntry: TokenEntry,
+  retryCtx?: WanRetryContext,
 ) {
   const job = activeJobs.get(operationName);
   if (!job) return;
@@ -1564,6 +1869,9 @@ async function monitorWanQueueStream(
     const isQuota = isQuotaExhaustedError(null, response.status);
     if (isQuota) {
       markTokenQuotaExhausted(tokenEntry);
+      if (retryCtx && (await tryFailoverWanJobInStream(operationName, tokenEntry, retryCtx))) {
+        return;
+      }
       logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
       job.status = "failed";
       job.isQuota = true;
@@ -1619,6 +1927,12 @@ async function monitorWanQueueStream(
             if (isQuota) {
               console.log(`[WanVideoService] ZeroGPU quota detected during processing.`);
               markTokenQuotaExhausted(tokenEntry, errStr);
+              if (
+                retryCtx &&
+                (await tryFailoverWanJobInStream(operationName, tokenEntry, retryCtx))
+              ) {
+                return;
+              }
               logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
               job.status = "failed";
               job.isQuota = true;
@@ -1657,73 +1971,7 @@ async function monitorWanQueueStream(
             const videoFetch = await fetch(remoteVideoUrl, { headers });
             if (videoFetch.ok) {
               const arrayBuf = await videoFetch.arrayBuffer();
-              let finalVideoBuffer = Buffer.from(arrayBuf);
-
-              if (job.audioPromise) {
-                job.progress = 93;
-                const audioRes = await job.audioPromise;
-                if (audioRes) {
-                  let syncedVideoApplied = false;
-                  try {
-                    refreshTokenPool();
-                    const now = Date.now();
-                    const candidateTokens = [
-                      ...(tokenEntry.token ? [tokenEntry.token] : []),
-                      ...tokenPool
-                        .filter((entry) => entry.cooldownUntil <= now)
-                        .map((entry) => entry.token),
-                    ];
-                    const lipSynced = await syncLipsOnVideo({
-                      videoBuffer: finalVideoBuffer,
-                      audioBuffer: audioRes.buffer,
-                      audioExt: audioRes.ext,
-                      hfTokens: candidateTokens,
-                      onTokenQuotaExhausted: (tok, errText, remSec) => {
-                        const matched = tokenPool.find((entry) => entry.token === tok);
-                        if (matched) {
-                          markTokenQuotaExhausted(matched, errText, remSec);
-                        }
-                      },
-                    });
-                    if (lipSynced) {
-                      finalVideoBuffer = lipSynced.buffer;
-                      job.hasAudio = true;
-                      job.ttsProvider = `${audioRes.provider}+${lipSynced.engine}`;
-                      syncedVideoApplied = true;
-                      console.log(
-                        `[WanVideoService] Applied Video-to-Video lip-sync (${lipSynced.engine}) onto Wan 2.2 video ${operationName}`,
-                      );
-                    }
-                  } catch (syncErr) {
-                    console.log(
-                      `[WanVideoService] Video lip-sync pass skipped for ${operationName}:`,
-                      (syncErr as Error)?.message || syncErr,
-                    );
-                  }
-
-                  if (!syncedVideoApplied) {
-                    try {
-                      finalVideoBuffer = await muxAudioIntoMp4({
-                        videoBuffer: finalVideoBuffer,
-                        audioBuffer: audioRes.buffer,
-                        audioExt: audioRes.ext,
-                      });
-                      job.hasAudio = true;
-                      job.ttsProvider = audioRes.provider;
-                      console.log(
-                        `[WanVideoService] Merged TTS audio (${audioRes.provider}) into real Wan 2.2 video ${operationName}`,
-                      );
-                    } catch (muxErr) {
-                      console.warn(
-                        `[WanVideoService] FFmpeg audio muxing failed for ${operationName}, serving silent video:`,
-                        (muxErr as Error)?.message || muxErr,
-                      );
-                    }
-                  }
-                }
-              }
-
-              job.videoBuffer = finalVideoBuffer;
+              job.videoBuffer = Buffer.from(arrayBuf);
               job.videoUrl = remoteVideoUrl;
               job.status = "done";
               job.progress = 100;
@@ -1735,7 +1983,7 @@ async function monitorWanQueueStream(
               }
 
               console.log(
-                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes, hasAudio=${Boolean(job.hasAudio)})`,
+                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes)`,
               );
               logVideoEvent("PRIMARY_COMPLETED");
               return;

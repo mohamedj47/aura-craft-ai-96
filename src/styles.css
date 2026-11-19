@@ -61,6 +61,7 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-editor-canvas: var(--editor-canvas);
   --color-editor-stage: var(--editor-stage);
+  --font-classical: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
 }
 
 :root {

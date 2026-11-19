@@ -41,6 +41,7 @@ import {
   downloadGeneratedVideo,
   type SavedVideo,
 } from "@/lib/gallery-store";
+import { isSupportedImageFile, normalizeImageFileToDataUrl } from "@/lib/image-normalize";
 
 export default function ImageToVideo() {
   // Image State
@@ -94,7 +95,7 @@ export default function ImageToVideo() {
   const handleHfTokenChange = (val: string) => {
     setHfToken(val);
     try {
-      localStorage.setItem("auracraft_hf_token", val.trim());
+      localStorage.setItem("auracraft_hf_token", val);
     } catch {
       // ignore
     }
@@ -127,8 +128,8 @@ export default function ImageToVideo() {
   // Handle file selection
   const handleFile = (file?: File) => {
     if (!file) return;
-    if (!file.type.match(/^image\/(jpeg|jpg|png|webp)/i)) {
-      setErrorMessage("الصيغ المدعومة هي: JPG, JPEG, PNG, WEBP فقط");
+    if (!isSupportedImageFile(file)) {
+      setErrorMessage("يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP)");
       return;
     }
     setErrorMessage(null);
@@ -188,77 +189,10 @@ export default function ImageToVideo() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  // Convert image file to base64 (normalizing mislabeled/non-standard formats via canvas)
+  // Convert and normalize any uploaded image file via canvas into clean PNG/JPEG Data URL
   const fileToBase64 = async (file: File): Promise<string> => {
-    let isStandard = false;
-    try {
-      const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
-      const isPng =
-        header.length >= 8 &&
-        header[0] === 0x89 &&
-        header[1] === 0x50 &&
-        header[2] === 0x4e &&
-        header[3] === 0x47;
-      const isJpeg =
-        header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
-      const isWebp =
-        header.length >= 12 &&
-        header[0] === 0x52 &&
-        header[1] === 0x49 &&
-        header[2] === 0x46 &&
-        header[3] === 0x46 &&
-        header[8] === 0x57 &&
-        header[9] === 0x45 &&
-        header[10] === 0x42 &&
-        header[11] === 0x50;
-      isStandard = isPng || isJpeg || isWebp;
-    } catch {
-      isStandard = false;
-    }
-
-    if (!isStandard) {
-      try {
-        const blobUrl = URL.createObjectURL(file);
-        const pngDataUrl = await new Promise<string>((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
-            try {
-              const canvas = document.createElement("canvas");
-              canvas.width = img.naturalWidth || 1024;
-              canvas.height = img.naturalHeight || 1024;
-              const ctx = canvas.getContext("2d");
-              if (!ctx) {
-                reject(new Error("Canvas context unavailable"));
-                return;
-              }
-              ctx.fillStyle = "#ffffff";
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
-              ctx.drawImage(img, 0, 0);
-              resolve(canvas.toDataURL("image/png"));
-            } catch (e) {
-              reject(e);
-            } finally {
-              URL.revokeObjectURL(blobUrl);
-            }
-          };
-          img.onerror = () => {
-            URL.revokeObjectURL(blobUrl);
-            reject(new Error("Image decode failed"));
-          };
-          img.src = blobUrl;
-        });
-        return pngDataUrl;
-      } catch {
-        // Fallback to raw FileReader
-      }
-    }
-
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+    const normalized = await normalizeImageFileToDataUrl(file);
+    return normalized.dataUrl;
   };
 
   // Main Generation Handler
@@ -342,9 +276,26 @@ export default function ImageToVideo() {
       setProgress(15);
       setUsedProvider(null);
 
+      let effectiveHfToken = hfToken.trim();
+      if (!effectiveHfToken) {
+        try {
+          effectiveHfToken = (localStorage.getItem("auracraft_hf_token") || "").trim();
+        } catch {
+          // ignore
+        }
+      }
+      const normalizedTokenHeader = effectiveHfToken
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 8)
+        .join(",");
+
       const startRes = await fetch("/api/video/start", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+        },
         body: JSON.stringify({
           imageBase64: base64Data,
           mimeType: selectedFile.type,
@@ -356,7 +307,7 @@ export default function ImageToVideo() {
           durationSeconds: activeDuration,
           aspectRatio,
           analysis: activeAnalysis,
-          hfToken: hfToken.trim() || undefined,
+          hfToken: effectiveHfToken || undefined,
         }),
       });
 
@@ -874,7 +825,7 @@ export default function ImageToVideo() {
                   >
                     <span className="flex items-center gap-1.5 font-medium">
                       <span>🔑</span>
-                      <span>إعدادات مفتاح Hugging Face (اختياري)</span>
+                      <span>إعدادات مفاتيح Hugging Face (دعم تعدد الحسابات - اختياري)</span>
                     </span>
                     <span className="text-[10px] text-indigo-400 font-semibold">
                       {showHfTokenSettings ? "إخفاء ▲" : "توسيع ▼"}
@@ -883,17 +834,22 @@ export default function ImageToVideo() {
 
                   {showHfTokenSettings && (
                     <div className="mt-2 space-y-1.5 p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/80">
-                      <p className="text-[10px] text-slate-400">
+                      <p className="text-[10px] text-slate-400 leading-relaxed">
                         التطبيق يعمل بشكل مجاني وتلقائي عبر المحرك السينمائي المتكيف عند نفاد الحصة
-                        العامة. إذا كان لديك حساب Hugging Face (مجاني أو Pro)، يمكنك وضع Token خاص
-                        بك هنا لتشغيل خوادم Wan 2.2 بحصتك الشخصية:
+                        العامة. يمكنك إدخال مفتاح أو{" "}
+                        <span className="text-emerald-400 font-semibold">
+                          عدة مفاتيح من حسابات Hugging Face مختلفة
+                        </span>{" "}
+                        (مفتاح في كل سطر أو مفصولة بفاصلة) ليتم التبديل بينها تلقائياً عند نفاد حصة
+                        أي حساب:
                       </p>
-                      <input
-                        type="password"
+                      <textarea
+                        rows={2}
+                        dir="ltr"
                         value={hfToken}
                         onChange={(e) => handleHfTokenChange(e.target.value)}
-                        placeholder="hf_..."
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono"
+                        placeholder={"hf_account1...\nhf_account2..."}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 font-mono leading-relaxed"
                       />
                     </div>
                   )}

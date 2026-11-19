@@ -1,0 +1,1055 @@
+5
+11
+203
+18:09:02.826
+System
+Build
+ Render Start 
+18:09:03.313
+Backend
+Log
+ Starting build...
+  $ NODE_ENV=production vite build
+  The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+  The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+  The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+  vite v8.3.0 building client environment for production...
+  transforming... 
+18:09:03.399
+Backend
+Log
+ CONNECTED 
+18:09:04.910
+System
+Build
+ Render End 
+18:09:04.936
+App
+Debug
+ [vite] connecting... 
+18:09:05.893
+App
+Debug
+ [vite] connected. 
+18:09:06.579
+Backend
+Log
+ ✓ 2376 modules transformed. 
+18:09:06.906
+Backend
+Log
+ rendering chunks... 
+18:09:07.316
+Backend
+Log
+ computing gzip size... 
+18:09:07.316
+Backend
+Log
+ dist/client/assets/artifact-texture-CZZSACNT.jpg                        63.97 kB 
+18:09:07.316
+Backend
+Log
+ dist/client/assets/artifact-hands-Ca0cP_qe.jpg                          65.30 kB 
+18:09:07.316
+Backend
+Log
+ dist/client/assets/editor-portrait-CKyAXp92.jpg                         79.74 kB 
+18:09:07.316
+Backend
+Log
+ dist/client/assets/artifact-noise-BG9WxuNd.jpg                         130.51 kB 
+18:09:07.316
+Backend
+Log
+ dist/client/assets/humanist_elegy_main_1794935325139-Cj9KD6Ho.jpg      815.96 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/humanist_vanitas_motif_1794935326198-BjPNBOqH.jpg   835.64 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/humanist_drapery_detail_1794935326116-DO5blju1.jpg  897.14 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/styles-BThs9sQw.css                                 133.72 kB │ gzip:  20.52 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/check-DeN2Azsx.js                                     0.12 kB │ gzip:   0.14 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/chevron-down-DzmXNn6s.js                              0.12 kB │ gzip:   0.14 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/loader-circle-Cr87eNLM.js                             0.14 kB │ gzip:   0.15 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/plus-BT-ISXlW.js                                      0.36 kB │ gzip:   0.26 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/layers-DTt6VB6s.js                                    0.42 kB │ gzip:   0.24 kB 
+18:09:07.368
+Backend
+Log
+ dist/client/assets/sliders-horizontal-B56s-VXO.js                        0.42 kB │ gzip:   0.24 kB 
+18:09:07.368
+Backend
+Log
+ [plugin builtin:vite-reporter] 
+18:09:07.368
+Backend
+Log
+ (!) Some chunks are larger than 500 kB after minification. Consider: 
+18:09:07.368
+Backend
+Log
+ - Using dynamic import() to code-split the application 
+18:09:07.368
+Backend
+Log
+ - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting 
+18:09:07.368
+Backend
+Log
+ - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit. 
+18:09:07.368
+Backend
+Log
+ ✓ built in 5.03s 
+18:09:07.368
+Backend
+Log
+ [33m[PLUGIN_TIMINGS] [0mPlugin hooks ran for 4.1s of this 5.0s build (82%). 
+18:09:07.368
+Backend
+Log
+ The slowest hooks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included): 
+18:09:07.368
+Backend
+Log
+ - tanstack-router:code-splitter:compile-reference-file transform (23%, 1.2s, 11 calls) 
+18:09:07.368
+Backend
+Log
+ Additional hook time came from the hooks below and from hooks under 1s. 
+18:09:07.368
+Backend
+Log
+ 3 hooks are listed without a time. Their calls overlapped, so the time inside one call includes work from other calls. To find their cost, profile the build with `node --cpu-prof`: 
+18:09:07.368
+Backend
+Log
+ - tanstack-start-core:import-protection resolveId (6927 calls) 
+18:09:07.368
+Backend
+Log
+ - vite:asset load (7 calls) 
+18:09:07.368
+Backend
+Log
+ - tanstack-start-core::server-fn:client transform (17 calls) 
+18:09:07.368
+Backend
+Log
+ See https://rolldown.rs/reference/InputOptions.checks#plugintimings for more details. 
+18:09:07.368
+Backend
+Log
+ vite v8.3.0 building ssr environment for production... 
+18:09:07.368
+Backend
+Log
+ transforming... 
+18:09:10.280
+Backend
+Log
+ ✓ 112 modules transformed. 
+18:09:10.281
+Backend
+Log
+ rendering chunks... 
+18:09:10.331
+Backend
+Log
+ computing gzip size... 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/empty-plugin-adapters-D9UWiqvJ.js         0.22 kB │ gzip:  0.16 kB 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/backup-video.functions-CA1lmjuH.js        0.98 kB │ gzip:  0.54 kB 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/start-DQk_LZEP.js                         1.99 kB │ gzip:  0.88 kB 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/architect-BnyvQ7W8.js                     2.16 kB │ gzip:  0.86 kB 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/anatomy-store-CvLgPQJM.js                 3.22 kB │ gzip:  1.02 kB 
+18:09:10.395
+Backend
+Log
+ dist/server/assets/_tanstack-start-manifest_v-DTnorhBs.js    4.17 kB │ gzip:  1.00 kB 
+18:09:10.450
+Backend
+Log
+ dist/server/assets/backup-video.functions-DuobTSHM.js        4.33 kB │ gzip:  1.63 kB 
+18:09:10.450
+Backend
+Log
+ dist/server/assets/client-B9Fyew-Q.js                        7.69 kB │ gzip:  2.55 kB 
+18:09:10.450
+Backend
+Log
+ dist/server/assets/router-DkEZcFgW.js                       13.49 kB │ gzip:  3.57 kB 
+18:09:10.450
+Backend
+Log
+ dist/server/assets/enhance-DStUqEIT.js                      16.45 kB │ gzip:  4.67 kB 
+18:09:10.450
+Backend
+Log
+ dist/server/assets/workspace-CJpf35ZO.js                    17.10 kB │ gzip:  4.35 kB 
+18:09:10.450
+Backend
+Log
+ ✓ built in 3.05s 
+18:09:10.450
+Backend
+Log
+ Build successful. 
+18:09:10.960
+App
+Error
+ Uncaught Error: Hydration failed because the server rendered HTML didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:
+
+- A server/client branch `if (typeof window !== 'undefined')`.
+- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.
+- Date formatting in a user's locale which doesn't match the server.
+- External changing data without sending a snapshot of it along with the HTML.
+- Invalid HTML tag nesting.
+
+It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.
+
+https://react.dev/link/hydration-mismatch
+
+  ...
+    <Suspense fallback={null}>
+      <MatchImpl routeId="/">
+        <MatchView router={{...}} match={{id:"//",ssr:true, ...}}>
+          <MatchInnerImpl match={{id:"//",ssr:true, ...}}>
+            <Lazy>
+              <Index>
+                <div className="bg-slate-9..." data-tsd-source="/src/route...">
+                  <header>
+                  <main className="max-w-6xl ..." data-tsd-source="/src/route...">
+                    <section>
+                    <div>
+                    <section className="grid grid-..." data-tsd-source="/src/route...">
+                      <aside className="p-6 rounde..." data-tsd-source="/src/route...">
+                        <h3>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <button>
+                        <div className="pt-3 borde..." data-tsd-source="/src/route...">
+                          <button type="button" onClick={function onClick} className="w-full fle..." ...>
+                            <span>
+                            <span className="flex items..." data-tsd-source="/src/route...">
++                             <span
++                               className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/30"
++                               data-tsd-source="/src/routes/index.tsx:1428:23"
++                             >
+-                             <svg
+-                               xmlns="http://www.w3.org/2000/svg"
+-                               width="24"
+-                               height="24"
+-                               viewBox="0 0 24 24"
+-                               fill="none"
+-                               stroke="currentColor"
+-                               stroke-width="2"
+-                               stroke-linecap="round"
+-                               stroke-linejoin="round"
+-                               className="lucide lucide-chevron-down w-3.5 h-3.5"
+-                               aria-hidden="true"
+-                               data-tsd-source="/src/routes/index.tsx:1436:23"
+-                             >
+                              ...
+                      ...
+                    ...
+ 
+18:09:29.405
+Backend
+Error
+ [PromptArchitect] Model gemini-3.1-flash-lite unavailable ({"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand a), trying next candidate... 
+18:09:31.863
+Backend
+Error
+ [PromptArchitect] Model gemini-4-hydrogen unavailable ({"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand a), trying next candidate... 
+18:09:38.642
+Backend
+Log
+ [ImageService] Generating with enhanced prompt: "To provide you with the most effective prompt, please provide the specific subject for **[الـ Concept بتاعك]**. 
+18:09:38.642
+Backend
+Log
+ Assumi..." 
+18:09:47.802
+App
+Warning
+ [AuraCraft Storage] Image upload error to bucket:
+  StorageApiError: Bucket not found
+    at https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/node_modules/.vite/deps/@supabase_supabase-js.js?v=41ffd532:9082:11 
+18:09:48.164
+App
+Warning
+ [AuraCraft DB] Image record insert error:
+  {
+  "code": "PGRST205",
+  "details": null,
+  "hint": null,
+  "message": "Could not find the table 'public.generated_images' in the schema cache"
+} 
+18:11:20.606
+Backend
+Log
+ [ImageService] Generating with enhanced prompt: "A captivating, hyper-realistic cinematic portrait of a woman with an idealized physique reclining gracefully on silk bed..." 
+18:11:26.384
+App
+Warning
+ [AuraCraft Storage] Image upload error to bucket:
+  StorageApiError: Bucket not found
+    at https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/node_modules/.vite/deps/@supabase_supabase-js.js?v=41ffd532:9082:11 
+18:11:26.693
+App
+Warning
+ [AuraCraft DB] Image record insert error:
+  {
+  "code": "PGRST205",
+  "details": null,
+  "hint": null,
+  "message": "Could not find the table 'public.generated_images' in the schema cache"
+} 
+18:12:06.351
+Backend
+Log
+ [ImageService] Generating with enhanced prompt: "Generate a high-fidelity cinematic render of a conceptual art piece exploring [A beautiful woman lies naked on her bed, ..." 
+18:12:13.379
+App
+Warning
+ [AuraCraft Storage] Image upload error to bucket:
+  StorageApiError: Bucket not found
+    at https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/node_modules/.vite/deps/@supabase_supabase-js.js?v=41ffd532:9082:11 
+18:12:13.682
+App
+Warning
+ [AuraCraft DB] Image record insert error:
+  {
+  "code": "PGRST205",
+  "details": null,
+  "hint": null,
+  "message": "Could not find the table 'public.generated_images' in the schema cache"
+} 
+18:16:18.314
+Backend
+Log
+ CONNECTED 
+18:19:53.973
+Backend
+Log
+ CONNECTED 
+18:20:58.079
+Backend
+Log
+ [ImageService] Generating with enhanced prompt: "A breathtaking cinematic portrait of a stunning woman reclining gracefully on a velvet-draped bed, her posture radiating..." 
+18:21:06.538
+App
+Warning
+ [AuraCraft Storage] Image upload error to bucket:
+  StorageApiError: Bucket not found
+    at https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/node_modules/.vite/deps/@supabase_supabase-js.js?v=41ffd532:9082:11 
+18:21:06.958
+App
+Warning
+ [AuraCraft DB] Image record insert error:
+  {
+  "code": "PGRST205",
+  "details": null,
+  "hint": null,
+  "message": "Could not find the table 'public.generated_images' in the schema cache"
+} 
+18:21:14.917
+Backend
+Log
+ [ImageService] Generating with enhanced prompt: "A hyper-realistic cinematic portrait of a stunning woman with an idealized physique reclining gracefully on silk bedding..." 
+18:21:21.258
+App
+Warning
+ [AuraCraft Storage] Image upload error to bucket:
+  StorageApiError: Bucket not found
+    at https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/node_modules/.vite/deps/@supabase_supabase-js.js?v=41ffd532:9082:11 
+18:21:21.456
+App
+Warning
+ [AuraCraft DB] Image record insert error:
+  {
+  "code": "PGRST205",
+  "details": null,
+  "hint": null,
+  "message": "Could not find the table 'public.generated_images' in the schema cache"
+} 
+18:22:14.980
+Backend
+Log
+ Source image received: true 
+18:22:14.980
+Backend
+Log
+ [ImageEdit] Source image received: true 
+18:22:14.980
+Backend
+Log
+ [ImageEdit] MIME type: image/jpeg 
+18:22:14.980
+Backend
+Log
+ [ImageEdit] Edit prompt: وضح ملامحها مسام جلدها حولها الى انسانه طبيعيه 
+18:22:14.980
+Backend
+Log
+ [ImageEdit] Provider: prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast 
+18:22:27.158
+Backend
+Log
+ [ImageEdit] Trying FLUX.1-Kontext-dev Image-to-Image provider... 
+18:22:30.917
+Backend
+Log
+ [HfTokenPool] Client token (hf_R...fYJc) marked exhausted. 
+18:22:31.746
+Backend
+Log
+ [HfTokenPool] Token from HF_TOKEN (hf_Z...BoZh) marked exhausted. 
+18:22:32.649
+Backend
+Log
+ [HfTokenPool] Token from HF_TOKEN_1 (hf_V...NBSg) marked exhausted. 
+18:22:35.046
+Backend
+Log
+ [ImageEdit] Trying secondary Image-to-Image provider: Qwen/Qwen-Image-Edit... 
+18:22:35.046
+Backend
+Log
+ [ImageEdit] Trying Qwen/Qwen-Image-Edit-2509 Image-to-Image provider... 
+18:22:35.109
+Backend
+Log
+ [ImageEdit] Trying tertiary Image-to-Image provider: timbrooks/instruct-pix2pix... 
+18:22:35.109
+Backend
+Error
+ [ImageEdit] Result: ERROR 
+18:32:26.478
+Backend
+Log
+ CONNECTED 
+18:34:00.052
+App
+Log
+ [vite] server connection lost. Polling for restart... 
+18:34:00.089
+Backend
+Log
+ Installing node_modules... 
+18:34:00.089
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+18:34:00.089
+Backend
+Log
+ Checked 551 installs across 658 packages (no changes) [38.00ms] 
+18:34:00.089
+Backend
+Log
+ Dependency installation finished. 
+18:34:00.089
+Backend
+Log
+ Server restarting... 
+18:34:00.089
+Backend
+Log
+ Server stopped. 
+18:34:00.140
+Backend
+Log
+ Server started on port 3000. 
+18:34:00.140
+Backend
+Log
+ Pre-warming 1 paths... 
+18:34:00.435
+Backend
+Log
+ > dev 
+18:34:00.435
+Backend
+Log
+ > vite dev --host 0.0.0.0 --port 3000 --port 3000 --host 0.0.0.0 
+18:34:01.632
+Backend
+Log
+ The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead. 
+18:34:02.150
+Backend
+Log
+ VITE v8.3.0  ready in 1662 ms 
+18:34:02.150
+Backend
+Log
+ ➜  Local:   http://localhost:3000/ 
+18:34:02.150
+Backend
+Log
+ ➜  Network: http://169.254.8.1:3000/    eth1 
+18:34:02.150
+Backend
+Log
+ ➜  Network: http://169.254.9.1:3000/    eth2 
+18:34:02.150
+Backend
+Log
+ ➜  Network: http://169.254.169.1:3000/  eth2 
+18:34:02.150
+Backend
+Log
+ 4:35:48 PM [vite] (ssr) connected. 
+18:34:07.003
+Backend
+Log
+ Pre-warming completed. 
+18:34:08.259
+App
+Debug
+ [vite] connecting... 
+18:34:08.793
+App
+Debug
+ [vite] connected. 
+18:34:08.986
+Backend
+Log
+ Starting build... 
+18:34:08.986
+Backend
+Log
+ $ NODE_ENV=production vite build 
+18:34:11.320
+Backend
+Log
+ The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead. 
+18:34:12.160
+Backend
+Log
+ The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead. 
+18:34:12.376
+Backend
+Log
+ The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead. 
+18:34:12.518
+Backend
+Log
+ vite v8.3.0 building client environment for production... 
+18:34:12.518
+Backend
+Log
+ transforming... 
+18:34:14.708
+App
+Error
+ Uncaught Error: Hydration failed because the server rendered HTML didn't match the client. As a result this tree will be regenerated on the client. This can happen if a SSR-ed Client Component used:
+
+- A server/client branch `if (typeof window !== 'undefined')`.
+- Variable input such as `Date.now()` or `Math.random()` which changes each time it's called.
+- Date formatting in a user's locale which doesn't match the server.
+- External changing data without sending a snapshot of it along with the HTML.
+- Invalid HTML tag nesting.
+
+It can also happen if the client has a browser extension installed which messes with the HTML before React loaded.
+
+https://react.dev/link/hydration-mismatch
+
+  ...
+    <Suspense fallback={null}>
+      <MatchImpl routeId="/">
+        <MatchView router={{...}} match={{id:"//",ssr:true, ...}}>
+          <MatchInnerImpl match={{id:"//",ssr:true, ...}}>
+            <Lazy>
+              <Index>
+                <div className="bg-slate-9..." data-tsd-source="/src/route...">
+                  <header>
+                  <main className="max-w-6xl ..." data-tsd-source="/src/route...">
+                    <section>
+                    <div>
+                    <section className="grid grid-..." data-tsd-source="/src/route...">
+                      <aside className="p-6 rounde..." data-tsd-source="/src/route...">
+                        <h3>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <div>
+                        <button>
+                        <div className="pt-3 borde..." data-tsd-source="/src/route...">
+                          <button type="button" onClick={function onClick} className="w-full fle..." ...>
+                            <span>
+                            <span className="flex items..." data-tsd-source="/src/route...">
++                             <span
++                               className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/30"
++                               data-tsd-source="/src/routes/index.tsx:1428:23"
++                             >
+-                             <svg
+-                               xmlns="http://www.w3.org/2000/svg"
+-                               width="24"
+-                               height="24"
+-                               viewBox="0 0 24 24"
+-                               fill="none"
+-                               stroke="currentColor"
+-                               stroke-width="2"
+-                               stroke-linecap="round"
+-                               stroke-linejoin="round"
+-                               className="lucide lucide-chevron-down w-3.5 h-3.5"
+-                               aria-hidden="true"
+-                               data-tsd-source="/src/routes/index.tsx:1436:23"
+-                             >
+                              ...
+                      ...
+                    ...
+ 
+18:34:16.890
+Backend
+Log
+ ✓ 2376 modules transformed. 
+18:34:17.091
+Backend
+Log
+ rendering chunks... 
+18:34:17.359
+Backend
+Log
+ computing gzip size... 
+18:34:17.359
+Backend
+Log
+ dist/client/assets/artifact-texture-CZZSACNT.jpg                        63.97 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/artifact-hands-Ca0cP_qe.jpg                          65.30 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/editor-portrait-CKyAXp92.jpg                         79.74 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/artifact-noise-BG9WxuNd.jpg                         130.51 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/humanist_elegy_main_1794935325139-Cj9KD6Ho.jpg      815.96 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/humanist_vanitas_motif_1794935326198-BjPNBOqH.jpg   835.64 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/humanist_drapery_detail_1794935326116-DO5blju1.jpg  897.14 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/styles-BThs9sQw.css                                 133.72 kB │ gzip:  20.52 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/check-DeN2Azsx.js                                     0.12 kB │ gzip:   0.14 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/chevron-down-DzmXNn6s.js                              0.12 kB │ gzip:   0.14 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/loader-circle-Cr87eNLM.js                             0.14 kB │ gzip:   0.15 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/eye--xtMZyib.js                                       0.25 kB │ gzip:   0.20 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/zap-Cu2ipLzr.js                                       0.26 kB │ gzip:   0.21 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/scan-line-CLCvY3OV.js                                 0.33 kB │ gzip:   0.22 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/plus-BT-ISXlW.js                                      0.36 kB │ gzip:   0.26 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/layers-DTt6VB6s.js                                    0.42 kB │ gzip:   0.24 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/sliders-horizontal-B56s-VXO.js                        0.42 kB │ gzip:   0.24 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/sparkles-BNFHgVse.js                                  0.49 kB │ gzip:   0.28 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/sliders-vertical-DHJxJzwQ.js                          0.87 kB │ gzip:   0.47 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/createLucideIcon-CSzy4J_W.js                          1.18 kB │ gzip:   0.68 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/anatomy-store-BleNdka3.js                             1.46 kB │ gzip:   0.66 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/architect-BrMpFdRC.js                                 1.57 kB │ gzip:   0.71 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/backup-video.functions-BbZ7ZZdv.js                    4.64 kB │ gzip:   2.00 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/enhance-B9F3ih-H.js                                  10.65 kB │ gzip:   3.84 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/gallery-store-DOff_7iO.js                            11.32 kB │ gzip:   3.48 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/sandbox-cKqlh5aE.js                                  11.61 kB │ gzip:   4.52 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/workspace--tuaqfMn.js                                12.73 kB │ gzip:   4.01 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/anatomy-D9BoRM89.js                                  14.01 kB │ gzip:   3.95 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/PromptArchitect-C8X8JIRh.js                          19.60 kB │ gzip:   5.41 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/humanist-studies-BzeOeULW.js                         25.07 kB │ gzip:   8.17 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/gallery-D1hbX0wq.js                                  62.49 kB │ gzip:  13.93 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/routes-BaGzUrcp.js                                  199.28 kB │ gzip:  60.34 kB 
+18:34:17.412
+Backend
+Log
+ dist/client/assets/index-CzZztReM.js                                   594.90 kB │ gzip: 175.67 kB 
+18:34:17.412
+Backend
+Log
+ [plugin builtin:vite-reporter] 
+18:34:17.412
+Backend
+Log
+ (!) Some chunks are larger than 500 kB after minification. Consider: 
+18:34:17.412
+Backend
+Log
+ - Using dynamic import() to code-split the application 
+18:34:17.412
+Backend
+Log
+ - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting 
+18:34:17.412
+Backend
+Log
+ - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit. 
+18:34:17.412
+Backend
+Log
+ ✓ built in 4.91s 
+18:34:17.412
+Backend
+Log
+ [33m[PLUGIN_TIMINGS] [0mPlugin hooks ran for 4.2s of this 4.8s build (87%). 
+18:34:17.412
+Backend
+Log
+ The slowest hooks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included): 
+18:34:17.412
+Backend
+Log
+ - tanstack-router:code-splitter:compile-reference-file transform (39%, 1.9s, 11 calls) 
+18:34:17.412
+Backend
+Log
+ Additional hook time came from the hooks below and from hooks under 1s. 
+18:34:17.412
+Backend
+Log
+ 3 hooks are listed without a time. Their calls overlapped, so the time inside one call includes work from other calls. To find their cost, profile the build with `node --cpu-prof`: 
+18:34:17.412
+Backend
+Log
+ - tanstack-start-core:import-protection resolveId (6927 calls) 
+18:34:17.412
+Backend
+Log
+ - vite:asset load (7 calls) 
+18:34:17.412
+Backend
+Log
+ - tanstack-start-core::server-fn:client transform (17 calls) 
+18:34:17.412
+Backend
+Log
+ See https://rolldown.rs/reference/InputOptions.checks#plugintimings for more details. 
+18:34:17.412
+Backend
+Log
+ vite v8.3.0 building ssr environment for production... 
+18:34:17.412
+Backend
+Log
+ transforming... 
+18:34:19.318
+Backend
+Log
+ ✓ 112 modules transformed. 
+18:34:19.318
+Backend
+Log
+ rendering chunks... 
+18:34:19.381
+Backend
+Log
+ computing gzip size... 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/empty-plugin-adapters-D9UWiqvJ.js         0.22 kB │ gzip:  0.16 kB 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/backup-video.functions-CA1lmjuH.js        0.98 kB │ gzip:  0.54 kB 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/start-DQk_LZEP.js                         1.99 kB │ gzip:  0.88 kB 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/architect-BnyvQ7W8.js                     2.16 kB │ gzip:  0.86 kB 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/anatomy-store-CvLgPQJM.js                 3.22 kB │ gzip:  1.02 kB 
+18:34:19.433
+Backend
+Log
+ dist/server/assets/_tanstack-start-manifest_v-DTnorhBs.js    4.17 kB │ gzip:  1.00 kB 
+18:34:19.485
+Backend
+Log
+ dist/server/assets/backup-video.functions-DuobTSHM.js        4.33 kB │ gzip:  1.63 kB 
+18:34:19.485
+Backend
+Log
+ dist/server/assets/client-B9Fyew-Q.js                        7.69 kB │ gzip:  2.55 kB 
+18:34:19.485
+Backend
+Log
+ dist/server/assets/router-DkEZcFgW.js                       13.49 kB │ gzip:  3.57 kB 
+18:34:19.485
+Backend
+Log
+ dist/server/assets/enhance-DStUqEIT.js                      16.45 kB │ gzip:  4.67 kB 
+18:34:19.485
+Backend
+Log
+ dist/server/assets/workspace-CJpf35ZO.js                    17.10 kB │ gzip:  4.35 kB 
+18:34:19.485
+Backend
+Log
+ ✓ built in 2.02s 
+18:34:19.485
+Backend
+Log
+ Build successful. 
+18:43:05.282
+Backend
+Log
+ CONNECTED 
+18:43:11.972
+Backend
+Log
+ ======================================== 
+18:43:11.972
+Backend
+Log
+ USER PROMPT: 
+18:43:11.972
+Backend
+Log
+ (None) 
+18:43:11.972
+Backend
+Log
+ FINAL VIDEO PROMPT: 
+18:43:11.972
+Backend
+Log
+ Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing. 
+18:43:11.972
+Backend
+Log
+ PRIMARY ENGINE: Hugging Face / Wan 2.2 I2V 
+18:43:11.972
+Backend
+Log
+ ======================================== 
+18:43:11.972
+Backend
+Log
+ VIDEO PROVIDER: PRIMARY (Wan 2.2) 
+18:43:11.973
+Backend
+Log
+ VIDEO STATUS: STARTED 
+18:43:11.973
+Backend
+Log
+ [WanVideoService] IMAGE_PREFLIGHT: detectedFormat=png, inputBytes=395175 
+18:43:11.973
+Backend
+Log
+ [WanVideoService] IMAGE_NORMALIZED: format=png, outputBytes=528745, dimensions=768x768 
+18:43:11.973
+Backend
+Log
+ [WanTokenPool] Loaded 3 server-side credential(s): HF_TOKEN_1, HF_TOKEN_2, HF_TOKEN 
+18:43:11.973
+Backend
+Log
+ [WanVideoService] TOKEN_SELECTED source=HF_TOKEN_1 
+18:43:11.973
+Backend
+Log
+ [WanPreflight] Starting ZeroGPU diagnostic using HF_TOKEN_1 
+18:43:11.973
+Backend
+Log
+ [WanPreflight] Token present: true 
+18:43:11.973
+Backend
+Log
+ [WanPreflight] Space: https://upsampler-wan-2-2-14b-image-to-video.hf.space 
+18:43:12.558
+Backend
+Log
+ [WanPreflight] Quota status: AVAILABLE 
+18:43:12.558
+Backend
+Log
+ [WanPreflight] Remaining seconds: 300 
+18:43:12.559
+Backend
+Log
+ [WanPreflight] Reset time: unknown 
+18:43:12.559
+Backend
+Log
+ [WanVideoService] UPLOAD_AUTH source=HF_TOKEN_1 
+18:43:13.119
+Backend
+Log
+ [WanVideoService] USER PROMPT: (None) 
+18:43:13.119
+Backend
+Log
+ [WanVideoService] FINAL VIDEO PROMPT: Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing. 
+18:43:13.119
+Backend
+Log
+ [WanVideoService] QUEUE_AUTH source=HF_TOKEN_1 
+18:43:13.119
+Backend
+Log
+ [WanVideoService] Submitting job using HF_TOKEN_1 (session: wfl04pb8d9)... 
+18:43:13.307
+Backend
+Log
+ [WanVideoService] Connecting to Queue SSE for wan_a0700cd1232c4cf3a7bc8620c5396f85 using HF_TOKEN_1... 
+18:43:13.308
+Backend
+Log
+ [VideoService] Dispatched Wan 2.2 job: wan_a0700cd1232c4cf3a7bc8620c5396f85 
+18:44:18.667
+Backend
+Log
+ [WanVideoService] Job wan_a0700cd1232c4cf3a7bc8620c5396f85 completed. Downloading video. 
+18:44:19.071
+Backend
+Log
+ [WanVideoService] Cached MP4 for wan_a0700cd1232c4cf3a7bc8620c5396f85 (105819 bytes) 
+18:44:19.071
+Backend
+Log
+ VIDEO PROVIDER: PRIMARY (Wan 2.2) 
+18:44:19.134
+Backend
+Log
+ VIDEO STATUS: COMPLETED 
+18:44:19.477
+App
+Warning
+ LocalStorage video save error:
+  QuotaExceededError: Failed to execute 'setItem' on 'Storage': Setting the value of 'auracraft_cached_videos' exceeded the quota.
+    at saveVideoToLocalStorage (https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/src/lib/gallery-store.ts:484:16)
+    at autoSaveGeneratedVideo (https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/src/lib/gallery-store.ts:558:2)
+    at async handleGenerateVideo (https://ais-dev-kwpkip6scddyoyioafxtzx-186692945225.europe-west1.run.app/src/components/LivingPortrait.tsx:361:8) 

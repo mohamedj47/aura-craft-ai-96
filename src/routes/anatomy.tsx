@@ -178,13 +178,19 @@ function AnatomyStudio() {
         <div className="flex items-center gap-2">
           <Link
             to="/workspace"
-            className="px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 text-xs font-semibold hover:bg-slate-700 transition"
+            className="px-3.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 text-xs font-semibold hover:bg-slate-700 transition whitespace-nowrap shrink-0"
           >
             Workspace
           </Link>
           <Link
+            to="/humanist-studies"
+            className="px-3.5 py-1.5 rounded-lg border border-stone-700 bg-stone-900 text-stone-200 text-xs font-semibold hover:bg-stone-800 transition whitespace-nowrap shrink-0"
+          >
+            Humanist Studies
+          </Link>
+          <Link
             to="/enhance"
-            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition shadow-sm"
+            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition shadow-sm whitespace-nowrap shrink-0"
           >
             4K Enhance
           </Link>

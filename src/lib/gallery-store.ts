@@ -629,17 +629,38 @@ function saveVideoToLocalStorage(record: SavedVideo) {
     const list: SavedVideo[] = existingRaw ? JSON.parse(existingRaw) : [];
     const filtered = list.filter((item) => item.id !== record.id);
     const itemToStore = { ...record };
-    // Omit heavy data URL and Blob from localStorage to protect quota
+    // Omit heavy data URLs and Blobs from localStorage to protect quota (IndexedDB preserves full binaries)
     delete itemToStore.local_data_url;
     delete itemToStore.video_blob;
-    // Omit dead ephemeral blob: and heavy data: URLs from localStorage
     if (itemToStore.video_url.startsWith("blob:") || itemToStore.video_url.startsWith("data:")) {
       itemToStore.video_url = "";
     }
-    filtered.unshift(itemToStore);
-    localStorage.setItem(LOCAL_STORAGE_VIDEOS_KEY, JSON.stringify(filtered.slice(0, 30)));
-  } catch (e) {
-    console.warn("LocalStorage video save error:", e);
+    if (itemToStore.source_image_url?.startsWith("data:")) {
+      delete itemToStore.source_image_url;
+    }
+    // Strip any legacy heavy fields from existing items as well
+    const sanitized = [itemToStore, ...filtered]
+      .map((item) => {
+        const clean = { ...item };
+        delete clean.local_data_url;
+        delete clean.video_blob;
+        if (clean.source_image_url?.startsWith("data:")) {
+          delete clean.source_image_url;
+        }
+        return clean;
+      })
+      .slice(0, 15);
+
+    for (let cap = sanitized.length; cap >= 1; cap -= 3) {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_VIDEOS_KEY, JSON.stringify(sanitized.slice(0, cap)));
+        return;
+      } catch {
+        // Retry with fewer entries if localStorage quota is tight
+      }
+    }
+  } catch {
+    // IndexedDB remains the primary durable store for videos
   }
 }
 

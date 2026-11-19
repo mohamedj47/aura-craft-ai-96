@@ -69,18 +69,7 @@ const customLogger = (() => {
 })();
 
 export default defineConfig({
-  nitro: {
-    preset: process.env["VERCEL"] ? "vercel" : "node-server",
-    ...(process.env["VERCEL"]
-      ? {}
-      : {
-          output: {
-            dir: "dist",
-            serverDir: "dist/server",
-            publicDir: "dist/public",
-          },
-        }),
-  },
+  nitro: false,
   tanstackStart: {
     // Explicit client and server entries in src/
     client: { entry: "client" },

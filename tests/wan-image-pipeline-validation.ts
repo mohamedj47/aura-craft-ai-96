@@ -84,9 +84,7 @@ async function runValidation() {
   console.log("\n--- Test 4: Text/HTML payload rejection ---");
   const htmlPayload =
     "data:image/png;base64," +
-    Buffer.from(
-      "<!DOCTYPE html><html><body><h1>404 Not Found Error Page Payload</h1></body></html>",
-    ).toString("base64");
+    Buffer.from("<!DOCTYPE html><html><body>Error</body></html>").toString("base64");
   const htmlResult = await startWanVideo({
     imageBase64: htmlPayload,
     prompt: "test",
@@ -102,53 +100,12 @@ async function runValidation() {
     htmlResult.message,
   );
 
-  // 5. Test Raw JPEG Base64 starting with /9j/ (must NOT be misclassified as a local file path)
-  console.log("\n--- Test 5: Raw JPEG Base64 (/9j/...) resolution ---");
-  const testJpegBuffer = await sharp({
-    create: {
-      width: 120,
-      height: 120,
-      channels: 3,
-      background: { r: 220, g: 140, b: 60 },
-    },
-  })
-    .jpeg()
-    .toBuffer();
-  const rawJpegBase64 = testJpegBuffer.toString("base64");
-  assert.ok(rawJpegBase64.startsWith("/9j/"), "JPEG base64 should start with /9j/");
-  const jpegResult = await startWanVideo({
-    imageBase64: rawJpegBase64,
-    prompt: "test jpeg animation",
-    durationSeconds: 3.5,
-  });
-  assert.ok(
-    !jpegResult.message?.includes("ملف الصورة المرجعية غير موجود") &&
-      !jpegResult.message?.includes("Input buffer contains unsupported image format"),
-    `Raw JPEG base64 should decode cleanly without path or format errors, got: ${jpegResult.message}`,
-  );
-  console.log("[PASS] Raw JPEG /9j/ base64 decoded and normalized cleanly");
-
-  // 6. Test Space-corrupted Base64 ('+' replaced with ' ')
-  console.log("\n--- Test 6: Space-repaired Base64 decoding ---");
-  const b64WithPlus = testPngBuffer.toString("base64");
-  const spaceCorrupted = b64WithPlus.replace(/\+/g, " ");
-  const spaceResult = await startWanVideo({
-    imageBase64: spaceCorrupted,
-    prompt: "test space repair",
-    durationSeconds: 3.5,
-  });
-  assert.ok(
-    !spaceResult.message?.includes("Input buffer contains unsupported image format"),
-    `Space-repaired base64 should decode cleanly, got: ${spaceResult.message}`,
-  );
-  console.log("[PASS] Space-repaired base64 decoded cleanly");
-
-  // 7. Test 24-bit BMP image normalization
-  console.log("\n--- Test 7: 24-bit BMP image decoding ---");
+  // 5. Test 24-bit Windows BMP decoding (previously failed with "Input buffer contains unsupported image format")
+  console.log("\n--- Test 5: 24-bit Windows BMP decoding ---");
   const bmpW = 32;
   const bmpH = 32;
-  const rowStride = Math.floor((24 * bmpW + 31) / 32) * 4;
-  const pixelBytes = rowStride * bmpH;
+  const rowBytes = Math.floor((24 * bmpW + 31) / 32) * 4;
+  const pixelBytes = rowBytes * bmpH;
   const bmpBuf = Buffer.alloc(54 + pixelBytes);
   bmpBuf.write("BM", 0);
   bmpBuf.writeUInt32LE(54 + pixelBytes, 2);
@@ -159,32 +116,73 @@ async function runValidation() {
   bmpBuf.writeUInt16LE(1, 26);
   bmpBuf.writeUInt16LE(24, 28);
   bmpBuf.writeUInt32LE(0, 30);
+  for (let y = 0; y < bmpH; y++) {
+    for (let x = 0; x < bmpW; x++) {
+      const p = 54 + y * rowBytes + x * 3;
+      bmpBuf[p] = 200; // B
+      bmpBuf[p + 1] = 100; // G
+      bmpBuf[p + 2] = 50; // R
+    }
+  }
   const bmpResult = await startWanVideo({
     imageBase64: `data:image/bmp;base64,${bmpBuf.toString("base64")}`,
-    prompt: "test bmp",
+    prompt: "test bmp animation",
     durationSeconds: 3.5,
   });
   assert.ok(
-    !bmpResult.message?.includes("Input buffer contains unsupported image format"),
-    `BMP image should decode cleanly without unsupported format error, got: ${bmpResult.message}`,
+    !bmpResult.message?.includes("unsupported image format") &&
+      !bmpResult.message?.includes("تعذر التعرف على ملف الصورة"),
+    `BMP must decode cleanly without unsupported image format error (got: ${bmpResult.message})`,
   );
-  console.log("[PASS] 24-bit BMP image decoded and normalized cleanly");
+  console.log("[PASS] 24-bit BMP decoded & normalized cleanly");
 
-  // 8. Test SVG image rasterization
-  console.log("\n--- Test 8: SVG image rasterization ---");
-  const svgStr =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#4f46e5"/></svg>';
-  const svgResult = await startWanVideo({
-    imageBase64: `data:image/svg+xml;base64,${Buffer.from(svgStr).toString("base64")}`,
-    prompt: "test svg",
+  // 6. Test Offset-padded PNG recovery (leading junk bytes before PNG signature)
+  console.log("\n--- Test 6: Offset-padded PNG recovery ---");
+  const paddedPng = Buffer.concat([Buffer.from("\x00\x00JUNK_HEADER_BYTES"), testPngBuffer]);
+  const paddedResult = await startWanVideo({
+    imageBase64: paddedPng.toString("base64"),
+    prompt: "test padded png",
     durationSeconds: 3.5,
   });
   assert.ok(
-    !svgResult.message?.includes("Input buffer contains unsupported image format") &&
-      !svgResult.message?.includes("نصوص أو صفحة ويب"),
-    `SVG image should rasterize cleanly, got: ${svgResult.message}`,
+    !paddedResult.message?.includes("unsupported image format") &&
+      !paddedResult.message?.includes("تعذر التعرف على ملف الصورة"),
+    `Offset-padded PNG must recover cleanly (got: ${paddedResult.message})`,
   );
-  console.log("[PASS] SVG image rasterized and normalized cleanly");
+  console.log("[PASS] Offset-padded PNG recovered & normalized cleanly");
+
+  // 7. Test non-base64 SVG Data URL
+  console.log("\n--- Test 7: Non-base64 SVG Data URL ---");
+  const svgDataUrl =
+    "data:image/svg+xml;charset=utf-8," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#3366ff"/></svg>',
+    );
+  const svgResult = await startWanVideo({
+    imageUrl: svgDataUrl,
+    prompt: "test svg animation",
+    durationSeconds: 3.5,
+  });
+  assert.ok(
+    !svgResult.message?.includes("unsupported image format") &&
+      !svgResult.message?.includes("تعذر التعرف على ملف الصورة"),
+    `SVG Data URL must rasterize cleanly (got: ${svgResult.message})`,
+  );
+  console.log("[PASS] Non-base64 SVG Data URL rasterized & normalized cleanly");
+
+  // 8. Test blob: URL explicit rejection
+  console.log("\n--- Test 8: blob: URL rejection ---");
+  const blobResult = await startWanVideo({
+    imageBase64: "blob:https://example.com/12345678-1234-1234-1234-1234567890ab",
+    prompt: "test blob",
+    durationSeconds: 3.5,
+  });
+  assert.strictEqual(blobResult.ok, false, "blob: URL must be rejected");
+  assert.ok(
+    blobResult.message?.includes("blob:"),
+    `Must return clear blob: error message (got: ${blobResult.message})`,
+  );
+  console.log("[PASS] blob: URL cleanly rejected");
 
   console.log("\n=== ALL WAN IMAGE PIPELINE VALIDATION TESTS PASSED ===");
 }

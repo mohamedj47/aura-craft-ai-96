@@ -51,7 +51,8 @@ import {
   analyzeImageForVideo,
 } from "./server/video-service";
 import { generateImage, editImage } from "./server/image-service";
-import { diagnoseZeroGpuQuota, CACHE_DIR } from "./server/wan-video-service";
+import { parseHfTokenList } from "./server/hf-token-pool";
+import { diagnoseZeroGpuPoolSummary, CACHE_DIR } from "./server/wan-video-service";
 import { synthesizeSpeechAudio } from "./server/tts-service";
 import { analyzeCharacterVoiceAndDialect } from "./server/voice-director";
 import {
@@ -67,6 +68,8 @@ import {
 } from "./server/credit-manager";
 import { architectPrompt } from "./server/prompt-architect";
 import { stitchEpisodeClips } from "./server/episode-stitcher";
+import { generateEpisodePlan } from "./server/episode-director";
+import { postProduceVideo } from "./server/post-production";
 import path from "path";
 import fs from "fs";
 
@@ -183,7 +186,11 @@ export default {
       if (url.pathname === "/api/image/generate" && request.method === "POST") {
         try {
           const body = await request.json();
-          const result = await generateImage(body);
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await generateImage({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
           return new Response(JSON.stringify(result), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -228,25 +235,74 @@ export default {
         }
       }
 
-      // Hugging Face Token Verification Endpoint
+      // Hugging Face Token Verification Endpoint (supports single or multiple tokens)
       if (url.pathname === "/api/hf/verify" && request.method === "POST") {
         try {
           const body = await request.json();
-          const token = (body.token || request.headers.get("x-hf-token") || "").trim();
-          if (!token) {
+          const rawToken = (body.token || request.headers.get("x-hf-token") || "").trim();
+          const tokenList = parseHfTokenList(rawToken);
+          if (tokenList.length === 0) {
             return new Response(JSON.stringify({ ok: false, error: "Token is required" }), {
               status: 400,
               headers: { "Content-Type": "application/json" },
             });
           }
 
-          const hfRes = await fetch("https://huggingface.co/api/whoami-v2", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
+          const results = await Promise.all(
+            tokenList.map(async (tok, idx) => {
+              const masked = tok.length > 8 ? `${tok.slice(0, 4)}...${tok.slice(-4)}` : "***";
+              try {
+                const hfRes = await fetch("https://huggingface.co/api/whoami-v2", {
+                  headers: { Authorization: `Bearer ${tok}` },
+                });
+                if (!hfRes.ok) {
+                  return {
+                    index: idx + 1,
+                    masked,
+                    ok: false,
+                    error: "Invalid token",
+                  };
+                }
+                const hfData = (await hfRes.json()) as {
+                  name?: string;
+                  isPro?: boolean;
+                  type?: string;
+                };
+                return {
+                  index: idx + 1,
+                  masked,
+                  ok: true,
+                  name: hfData.name || "User",
+                  isPro: Boolean(hfData.isPro),
+                  type: hfData.type,
+                };
+              } catch {
+                return {
+                  index: idx + 1,
+                  masked,
+                  ok: false,
+                  error: "Verification request failed",
+                };
+              }
+            }),
+          );
 
-          if (!hfRes.ok) {
+          const validResults = results.filter((r) => r.ok);
+          const firstValid = validResults[0];
+          const distinctAccounts = new Set(
+            validResults.map((r) => (r.name || "").trim().toLowerCase()).filter(Boolean),
+          );
+
+          if (validResults.length === 0) {
             return new Response(
-              JSON.stringify({ ok: false, error: "Invalid Hugging Face Token" }),
+              JSON.stringify({
+                ok: false,
+                error: "Invalid Hugging Face Token",
+                totalCount: tokenList.length,
+                validCount: 0,
+                accountCount: 0,
+                results,
+              }),
               {
                 status: 200,
                 headers: { "Content-Type": "application/json" },
@@ -254,13 +310,16 @@ export default {
             );
           }
 
-          const hfData = (await hfRes.json()) as { name?: string; isPro?: boolean; type?: string };
           return new Response(
             JSON.stringify({
               ok: true,
-              name: hfData.name || "User",
-              isPro: Boolean(hfData.isPro),
-              type: hfData.type,
+              name: firstValid?.name || "User",
+              isPro: validResults.some((r) => Boolean(r.isPro)),
+              type: firstValid?.type,
+              totalCount: tokenList.length,
+              validCount: validResults.length,
+              accountCount: distinctAccounts.size || validResults.length,
+              results,
             }),
             {
               status: 200,
@@ -366,11 +425,11 @@ export default {
           const audio = await synthesizeSpeechAudio({
             text: text.slice(0, 220),
             voice: body.voice || "auto",
-            style: body.style,
             dialectMode: body.dialectMode || "auto",
-            imageBase64: body.imageBase64,
-            mimeType: body.mimeType,
-            userPrompt: body.userPrompt,
+            ...(body.style !== undefined ? { style: body.style } : {}),
+            ...(body.imageBase64 !== undefined ? { imageBase64: body.imageBase64 } : {}),
+            ...(body.mimeType !== undefined ? { mimeType: body.mimeType } : {}),
+            ...(body.userPrompt !== undefined ? { userPrompt: body.userPrompt } : {}),
           });
           return new Response(
             JSON.stringify({
@@ -401,11 +460,22 @@ export default {
         }
       }
 
-      // ZeroGPU Quota Diagnostic Endpoint
-      if (url.pathname === "/api/video/quota" && request.method === "GET") {
+      // ZeroGPU Quota Diagnostic Endpoint (supports GET + POST with client multi-token inspection)
+      if (
+        url.pathname === "/api/video/quota" &&
+        (request.method === "GET" || request.method === "POST")
+      ) {
         try {
-          const clientToken = request.headers.get("x-hf-token") || undefined;
-          const diag = await diagnoseZeroGpuQuota(clientToken);
+          let bodyToken: string | undefined;
+          if (request.method === "POST") {
+            const body = (await request.json().catch(() => ({}))) as {
+              token?: string;
+              hfToken?: string;
+            };
+            bodyToken = body.token || body.hfToken;
+          }
+          const clientToken = bodyToken || request.headers.get("x-hf-token") || undefined;
+          const diag = await diagnoseZeroGpuPoolSummary(clientToken);
           return new Response(JSON.stringify(diag), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -504,6 +574,57 @@ export default {
             JSON.stringify({
               ok: false,
               error: (e as Error)?.message || "تعذر دمج مقاطع الحلقة.",
+            }),
+            {
+              status: 400,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/episode/director" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await generateEpisodePlan(body);
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: (e as Error)?.message || "تعذر تشغيل مخرج الحلقات الذكي.",
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/episode/post-produce" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await postProduceVideo(body);
+          return new Response(new Uint8Array(result.buffer), {
+            status: 200,
+            headers: {
+              "Content-Type": "video/mp4",
+              "Content-Length": String(result.buffer.byteLength),
+              "X-Produced-Duration": result.duration.toFixed(2),
+              "X-Produced-Width": String(result.width),
+              "X-Produced-Height": String(result.height),
+              "Cache-Control": "no-store",
+            },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: (e as Error)?.message || "تعذر تنفيذ المونتاج والتصدير.",
             }),
             {
               status: 400,

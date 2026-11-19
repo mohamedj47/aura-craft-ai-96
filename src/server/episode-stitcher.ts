@@ -115,8 +115,9 @@ export async function stitchEpisodeClips(params: {
       probes.push(info);
     }
 
-    const targetWidth = makeEvenDimension(probes[0].width, 720);
-    const targetHeight = makeEvenDimension(probes[0].height, 720);
+    const firstProbe = probes[0]!;
+    const targetWidth = makeEvenDimension(firstProbe.width, 720);
+    const targetHeight = makeEvenDimension(firstProbe.height, 720);
     const useFade =
       params.transition === "fade" && probes.every((p) => p.duration >= 1.1) && probes.length >= 2;
     const fadeDur = 0.35;
@@ -131,12 +132,13 @@ export async function stitchEpisodeClips(params: {
 
     const filterParts: string[] = [];
     for (let i = 0; i < clipPaths.length; i++) {
-      const dur = probes[i].duration.toFixed(3);
+      const probeItem = probes[i]!;
+      const dur = probeItem.duration.toFixed(3);
       filterParts.push(
         `[${i}:v]scale=${targetWidth}:${targetHeight}:force_original_aspect_ratio=decrease,` +
           `pad=${targetWidth}:${targetHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`,
       );
-      if (probes[i].hasAudio) {
+      if (probeItem.hasAudio) {
         filterParts.push(
           `[${i}:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
             `asetpts=PTS-STARTPTS,atrim=0:${dur}[a${i}]`,
@@ -149,9 +151,10 @@ export async function stitchEpisodeClips(params: {
     if (useFade) {
       let currentV = "v0";
       let currentA = "a0";
-      let cumulativeOffset = probes[0].duration - fadeDur;
+      let cumulativeOffset = firstProbe.duration - fadeDur;
 
       for (let i = 1; i < clipPaths.length; i++) {
+        const probeItem = probes[i]!;
         const nextV = i === clipPaths.length - 1 ? "outv" : `xv${i}`;
         const nextA = i === clipPaths.length - 1 ? "outa" : `xa${i}`;
         const offsetStr = Math.max(0.1, cumulativeOffset).toFixed(3);
@@ -161,7 +164,7 @@ export async function stitchEpisodeClips(params: {
         filterParts.push(`[${currentA}][a${i}]acrossfade=d=${fadeDur}[${nextA}]`);
         currentV = nextV;
         currentA = nextA;
-        cumulativeOffset += probes[i].duration - fadeDur;
+        cumulativeOffset += probeItem.duration - fadeDur;
       }
     } else {
       const concatInputs = clipPaths.map((_, i) => `[v${i}][a${i}]`).join("");

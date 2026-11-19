@@ -35,13 +35,13 @@ export interface VoiceDirectionResult {
 }
 
 export interface AnalyzeVoiceContextInput {
-  imageBase64?: string;
-  imageUrl?: string;
-  mimeType?: string;
-  userPrompt?: string;
-  speechText?: string;
-  voicePreference?: string;
-  dialectMode?: string;
+  imageBase64?: string | undefined;
+  imageUrl?: string | undefined;
+  mimeType?: string | undefined;
+  userPrompt?: string | undefined;
+  speechText?: string | undefined;
+  voicePreference?: string | undefined;
+  dialectMode?: string | undefined;
 }
 
 const ARCHETYPE_PROFILES: Record<
@@ -511,25 +511,35 @@ Return STRICTLY valid JSON with keys:
       }
       parts.push({ text: promptText });
 
-      const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite", "gemini-flash-latest"];
+      const models = ["gemini-3.1-flash-lite", "gemini-4-hydrogen"] as const;
       let responseText = "";
 
       for (const model of models) {
-        try {
-          const res = await ai.models.generateContent({
-            model,
-            contents: { parts },
-            config: {
-              responseMimeType: "application/json",
-            },
-          });
-          if (res.text?.trim()) {
-            responseText = res.text.trim();
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await ai.models.generateContent({
+              model,
+              contents: { parts },
+              config: {
+                responseMimeType: "application/json",
+              },
+            });
+            if (res.text?.trim()) {
+              responseText = res.text.trim();
+              break;
+            }
+          } catch (err) {
+            const msg = (err as Error)?.message || String(err);
+            const isTransient =
+              msg.includes("503") || msg.includes("UNAVAILABLE") || msg.includes("high demand");
+            if (isTransient && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 300));
+              continue;
+            }
             break;
           }
-        } catch {
-          continue;
         }
+        if (responseText) break;
       }
 
       if (responseText) {
@@ -595,7 +605,7 @@ Return STRICTLY valid JSON with keys:
             : buildVoiceStylePrompt({
                 archetype: finalArchetype,
                 dialect: resolvedDialect,
-                customDirection: parsed.voiceStylePrompt,
+                ...(parsed.voiceStylePrompt ? { customDirection: parsed.voiceStylePrompt } : {}),
               });
 
         const suggestedSpeechText =

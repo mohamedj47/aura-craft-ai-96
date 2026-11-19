@@ -13,6 +13,7 @@ import {
   Layers,
   Ratio,
   Camera,
+  Clapperboard,
 } from "lucide-react";
 import {
   getGalleryImages,
@@ -25,6 +26,7 @@ import {
   type SavedVideo,
 } from "@/lib/gallery-store";
 import EpisodeStitcherPanel from "@/components/EpisodeStitcherPanel";
+import EpisodeStudioHub from "@/components/EpisodeStudioHub";
 import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
 
 export const Route = createFileRoute("/gallery")({
@@ -45,15 +47,8 @@ export const Route = createFileRoute("/gallery")({
 });
 
 function GalleryPage() {
-  const [activeTab, setActiveTab] = useState<"images" | "videos" | "episodes">(() => {
-    if (typeof window !== "undefined") {
-      const tabParam = new URLSearchParams(window.location.search).get("tab");
-      if (tabParam === "episodes" || tabParam === "videos" || tabParam === "images") {
-        return tabParam;
-      }
-    }
-    return "images";
-  });
+  const [activeTab, setActiveTab] = useState<"images" | "videos" | "episodes" | "studio">("images");
+  const [tabHydrated, setTabHydrated] = useState(false);
   const [images, setImages] = useState<SavedImage[]>([]);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -75,6 +70,32 @@ function GalleryPage() {
   };
 
   useEffect(() => {
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (
+        tabParam === "episodes" ||
+        tabParam === "videos" ||
+        tabParam === "images" ||
+        tabParam === "studio"
+      ) {
+        setActiveTab(tabParam);
+      } else {
+        const savedTab = localStorage.getItem("auracraft_gallery_active_tab_v1");
+        if (
+          savedTab === "episodes" ||
+          savedTab === "videos" ||
+          savedTab === "images" ||
+          savedTab === "studio"
+        ) {
+          setActiveTab(savedTab);
+        }
+      }
+    } catch {
+      // ignore storage/url errors
+    } finally {
+      setTabHydrated(true);
+    }
+
     loadMedia();
 
     const handleImageSaved = () => loadMedia();
@@ -88,6 +109,15 @@ function GalleryPage() {
       window.removeEventListener("auracraft:video-saved", handleVideoSaved);
     };
   }, []);
+
+  useEffect(() => {
+    if (!tabHydrated) return;
+    try {
+      localStorage.setItem("auracraft_gallery_active_tab_v1", activeTab);
+    } catch {
+      // ignore
+    }
+  }, [activeTab, tabHydrated]);
 
   const handleDeleteImage = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -196,6 +226,19 @@ function GalleryPage() {
               <Film className="w-4 h-4" />
               <span>مجمّع الحلقات</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("studio")}
+              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                activeTab === "studio"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Clapperboard className="w-4 h-4" />
+              <span>المخرج والمونتاج</span>
+            </button>
           </div>
 
           <span className="text-xs text-slate-500 font-mono hidden sm:inline">
@@ -295,6 +338,8 @@ function GalleryPage() {
           )
         ) : activeTab === "episodes" ? (
           <EpisodeStitcherPanel videos={videos} onRefreshGallery={loadMedia} />
+        ) : activeTab === "studio" ? (
+          <EpisodeStudioHub videos={videos} onRefreshGallery={loadMedia} />
         ) : videos.length === 0 ? (
           <div className="text-center py-24 rounded-3xl border border-dashed border-slate-800 bg-slate-900/30 p-8 space-y-4">
             <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mx-auto">

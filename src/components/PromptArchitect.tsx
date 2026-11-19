@@ -224,10 +224,25 @@ export default function PromptArchitect({
           ? { width: 576, height: 1024 }
           : { width: 1024, height: 1024 };
 
+    let userHfToken = "";
+    try {
+      userHfToken = localStorage.getItem("auracraft_hf_token") || "";
+    } catch {
+      // ignore
+    }
+    const normalizedTokenHeader = userHfToken
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 8)
+      .join(",");
+
     try {
       const res = await fetch("/api/image/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+        },
         body: JSON.stringify({
           prompt: result.architectedPrompt,
           width: dims.width,
@@ -235,6 +250,7 @@ export default function PromptArchitect({
           ratio: aspectRatio,
           style: "photo",
           direct: true,
+          ...(userHfToken.trim() ? { hfToken: userHfToken.trim() } : {}),
         }),
       });
 
