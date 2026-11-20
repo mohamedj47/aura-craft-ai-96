@@ -41,6 +41,10 @@ export interface StartVideoRequest {
   cameraMotion?: string | undefined;
   motionLevel?: string | undefined;
   style?: string | undefined;
+  speechText?: string | undefined;
+  voice?: string | undefined;
+  voiceStyle?: string | undefined;
+  dialectMode?: string | undefined;
   hfToken?: string | undefined;
 }
 
@@ -120,7 +124,7 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
     let response;
     try {
       response = await ai.models.generateContent({
-        model: "gemini-3.1-flash-lite",
+        model: "gemini-4-hydrogen",
         contents: { parts: [imagePart, promptPart] },
         config: {
           responseMimeType: "application/json",
@@ -128,7 +132,7 @@ Return strictly valid JSON with keys: hasPerson, hasMultiplePeople, pose, isLook
       });
     } catch {
       response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+        model: "gemini-3.1-flash-lite",
         contents: { parts: [imagePart, promptPart] },
         config: {
           responseMimeType: "application/json",
@@ -199,6 +203,10 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     cameraMotion: req.cameraMotion,
     motionLevel: req.motionLevel,
     style: req.style,
+    speechText: req.speechText?.trim() || undefined,
+    voice: req.voice,
+    voiceStyle: req.voiceStyle,
+    dialectMode: req.dialectMode,
     hfToken: req.hfToken,
   };
 
@@ -323,6 +331,7 @@ export async function checkVideoStatus(operationName: string) {
         return {
           ok: true,
           done: true,
+          hasAudio: Boolean(job.hasAudio),
           videoUri: `/api/video/stream?uri=${encodeURIComponent(job.id)}`,
         };
       }

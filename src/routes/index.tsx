@@ -20,9 +20,12 @@ import {
   KeyRound,
   ChevronDown,
   ChevronUp,
+  Layers,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import PromptArchitect from "@/components/PromptArchitect";
+import DualSceneComposer from "@/components/DualSceneComposer";
+import HfTokenManagerModal from "@/components/HfTokenManagerModal";
 import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 import { getAppliedEngineImage, type AnatomyData } from "@/lib/anatomy-store";
 
@@ -485,8 +488,11 @@ function Index() {
   const [isUsingRootOriginal, setIsUsingRootOriginal] = useState<boolean>(false);
 
   // Prompt Architect states
-  const [activeTab, setActiveTab] = useState<"studio" | "architect">("studio");
+  const [activeTab, setActiveTab] = useState<"studio" | "dual" | "architect">("studio");
   const [architectingPrompt, setArchitectingPrompt] = useState<boolean>(false);
+  const [showHfModal, setShowHfModal] = useState<boolean>(false);
+
+  const savedHfCount = editHfToken.split(/[\s,;]+/).filter((s) => s.trim().length >= 8).length;
 
   // Hydrate persisted client-only state safely after mount (prevents SSR hydration mismatch)
   useEffect(() => {
@@ -510,6 +516,15 @@ function Index() {
     } catch {
       // ignore
     }
+
+    const handleHfUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string") {
+        setEditHfToken(detail);
+      }
+    };
+    window.addEventListener("auracraft:hf-tokens-updated", handleHfUpdated);
+    return () => window.removeEventListener("auracraft:hf-tokens-updated", handleHfUpdated);
   }, []);
 
   const handleQuickArchitect = async () => {
@@ -1051,14 +1066,22 @@ function Index() {
         <div className="flex items-center gap-3">
           <div
             data-testid="token-balance"
-            className="px-3.5 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-mono font-bold flex items-center gap-1.5"
+            className="px-3.5 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-mono font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Zap className="w-3.5 h-3.5" />
             <span>{tokens} ⚡ tokens</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowHfModal(true)}
+            className="px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-950/40 text-emerald-300 font-bold text-xs hover:bg-emerald-900/50 hover:text-white transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>إضافة HF{savedHfCount > 0 ? ` (${savedHfCount})` : ""}</span>
+          </button>
           <Link
             to="/gallery"
-            className="px-4 py-2 rounded-xl border border-indigo-500/40 bg-indigo-950/40 text-indigo-300 font-bold text-xs hover:bg-indigo-900/50 hover:text-white transition flex items-center gap-1.5 shadow-sm"
+            className="px-4 py-2 rounded-xl border border-indigo-500/40 bg-indigo-950/40 text-indigo-300 font-bold text-xs hover:bg-indigo-900/50 hover:text-white transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
           >
             <span>🖼️ معرض الصور</span>
           </Link>
@@ -1115,11 +1138,11 @@ function Index() {
 
         {/* Studio Mode Switcher */}
         <div className="flex items-center justify-center">
-          <div className="p-1 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-1 shadow-sm">
+          <div className="p-1 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-center gap-1 shadow-sm">
             <button
               type="button"
               onClick={() => setActiveTab("studio")}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === "studio"
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "text-slate-400 hover:text-slate-200"
@@ -1130,8 +1153,20 @@ function Index() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("dual")}
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                activeTab === "dual"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>دمج صورتين بمشهد واحد</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("architect")}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === "architect"
                   ? "bg-amber-500 text-slate-950 shadow-sm"
                   : "text-slate-400 hover:text-slate-200"
@@ -1150,6 +1185,37 @@ function Index() {
             onApplyToStudio={(newPrompt) => {
               setPrompt(newPrompt);
               setActiveTab("studio");
+            }}
+          />
+        ) : activeTab === "dual" ? (
+          <DualSceneComposer
+            sessionCreations={creations}
+            onSceneComposed={(item) => {
+              setCreations((prev) => [
+                {
+                  id: item.id,
+                  url: item.url,
+                  prompt: item.prompt,
+                  ratio: item.ratio,
+                  rootImageId: item.id,
+                  rootImageUrl: item.url,
+                  editVersion: 0,
+                },
+                ...prev,
+              ]);
+            }}
+            onEditResult={(item) => {
+              const creationObj: Creation = {
+                id: item.id,
+                url: item.url,
+                prompt: item.prompt,
+                ratio: item.ratio,
+                rootImageId: item.id,
+                rootImageUrl: item.url,
+                editVersion: 0,
+              };
+              setActiveTab("studio");
+              handleOpenEdit(creationObj);
             }}
           />
         ) : (
@@ -2002,6 +2068,16 @@ function Index() {
           </div>
         </section>
       </main>
+
+      <HfTokenManagerModal
+        open={showHfModal}
+        onClose={() => setShowHfModal(false)}
+        value={editHfToken}
+        onChange={(nextVal) => {
+          setEditHfToken(nextVal);
+          setHfVerifyStatus(null);
+        }}
+      />
     </div>
   );
 }

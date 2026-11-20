@@ -485,8 +485,31 @@ export function describeKinematicStep(stepText: string): string {
   // If in Arabic, map faithfully without inventing unrequested adjectives
   const s = cleaned;
 
-  if (s.includes("يقف") || s.includes("تقف") || s.includes("وقوف")) {
-    return "stands up";
+  if (
+    s.includes("يقف") ||
+    s.includes("تقف") ||
+    s.includes("وقوف") ||
+    s.includes("تقوم") ||
+    s.includes("يقوم") ||
+    s.includes("تنهض") ||
+    s.includes("ينهض")
+  ) {
+    return "pushes up and stands up upright";
+  }
+  if (
+    s.includes("تبدل") ||
+    s.includes("يبدل") ||
+    s.includes("تغير") ||
+    s.includes("يغير") ||
+    s.includes("ترتدي") ||
+    s.includes("يرتدي") ||
+    s.includes("تلبس") ||
+    s.includes("يلبس")
+  ) {
+    return "smoothly puts on and changes into a stylish new outfit cleanly";
+  }
+  if (s.includes("امام الكاميرا") || s.includes("أمام الكاميرا")) {
+    return "facing directly in front of the camera";
   }
   if (s.includes("يجلس") || s.includes("تجلس") || s.includes("جلوس")) {
     return "sits down";
@@ -769,9 +792,13 @@ export function buildVideoPrompt(
   sections.push(`[STYLE]\n${styleParts.join(" ")}`);
 
   // 6. [CONTINUITY]
+  const wantsClothingChange =
+    /(?:تبدل|يبدل|تغير|يغير|ترتدي|يرتدي|تلبس|يلبس|change\s+(?:clothes|outfit|attire|dress)|swap\s+outfit|put\s+on)/i.test(
+      userPromptText,
+    );
   sections.push(
     `[CONTINUITY]\n` +
-      `Preserve the exact identity, facial structure, hairstyle, clothing, body proportions, skin tone, and overall appearance of the character from the source image. No morphing artifacts, no facial distortion, no unnatural joints, and no unwanted changes in identity. Duration: ${settings.duration}s. Aspect Ratio: ${settings.aspectRatio}.`,
+      `Preserve the exact identity, facial structure, hairstyle,${wantsClothingChange ? "" : " clothing,"} body proportions, skin tone, and overall appearance of the character from the source image. No morphing artifacts, no facial distortion, no unnatural joints, and no unwanted changes in identity. Duration: ${settings.duration}s. Aspect Ratio: ${settings.aspectRatio}.`,
   );
 
   return sections.join("\n\n");

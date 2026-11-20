@@ -511,7 +511,7 @@ Return STRICTLY valid JSON with keys:
       }
       parts.push({ text: promptText });
 
-      const models = ["gemini-3.1-flash-lite", "gemini-4-hydrogen"] as const;
+      const models = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] as const;
       let responseText = "";
 
       for (const model of models) {
@@ -632,11 +632,8 @@ Return STRICTLY valid JSON with keys:
           analysisSource: "gemini-vision",
         };
       }
-    } catch (err) {
-      console.warn(
-        "[VoiceDirector] Gemini Vision analysis unavailable, using heuristic fallback:",
-        (err as Error)?.message || err,
-      );
+    } catch {
+      console.info("[VoiceDirector] Advancing to heuristic voice direction.");
     }
   }
 

@@ -20,6 +20,9 @@ import {
   extractQuotaDetails,
 } from "./video-quota";
 import { parseHfTokenList } from "./hf-token-pool";
+import { translateAndEnrichWanMotionPrompt } from "./wan-prompt-translator";
+import { synthesizeSpeechAudio, muxAudioIntoMp4, type SynthesizeSpeechResult } from "./tts-service";
+import { syncLipsOnVideo } from "./lipsync-service";
 
 type SharpInstance = {
   metadata: () => Promise<{ width?: number; height?: number }>;
@@ -59,6 +62,10 @@ export interface WanVideoParams {
   style?: string | undefined;
   seed?: number | undefined;
   negativePrompt?: string | undefined;
+  speechText?: string | undefined;
+  voice?: string | undefined;
+  voiceStyle?: string | undefined;
+  dialectMode?: string | undefined;
   hfToken?: string | undefined;
   _attemptCount?: number | undefined;
   [key: string]: unknown;
@@ -105,6 +112,7 @@ export interface WanVideoJob {
   prompt: string;
   provider?: "primary";
   params?: Omit<WanVideoParams, "hfToken">;
+  hasAudio?: boolean;
   isQuota?: boolean;
   errorCode?: string;
   tokenSource?: string;
@@ -1518,15 +1526,33 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       throw new Error("Wan 2.2 upload did not return a valid server file path");
     }
 
-    // 2. Format final prompt ensuring user prompt is foremost
+    // 2. Translate Arabic/complex user instructions & speech context into a crisp Wan 2.2 English motion prompt
     const userPrompt = (params.userPrompt || "").trim();
-    let promptToSend = (params.prompt || "").trim();
-    if (userPrompt && !promptToSend.includes(userPrompt)) {
-      promptToSend = `User Instruction: "${userPrompt}"\n\n${promptToSend}`;
+    const speechTextClean = (params.speechText || "").trim();
+    const rawFallbackPrompt = (params.prompt || "").trim();
+    let promptToSend = await translateAndEnrichWanMotionPrompt({
+      imageBuffer,
+      mimeType: mime,
+      userPrompt,
+      prompt: rawFallbackPrompt,
+      speechText: speechTextClean || undefined,
+      cameraMotion: params.cameraMotion,
+      motionLevel: params.motionLevel,
+      style: params.style,
+      durationSeconds: params.durationSeconds || params.duration,
+    });
+
+    if (!promptToSend) {
+      promptToSend =
+        rawFallbackPrompt ||
+        "The subject performs natural lifelike motion, smooth cinematic animation.";
     }
 
     console.log(`[WanVideoService] USER PROMPT: ${userPrompt || "(None)"}`);
-    console.log(`[WanVideoService] FINAL VIDEO PROMPT: ${promptToSend}`);
+    if (speechTextClean) {
+      console.log(`[WanVideoService] SPEECH TEXT: ${speechTextClean}`);
+    }
+    console.log(`[WanVideoService] FINAL WAN 2.2 ENGLISH PROMPT: ${promptToSend}`);
 
     // 3. Prepare parameters for distilled Lightning LoRA Wan 2.2
     const steps = 6;
@@ -1648,6 +1674,34 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       triedTokens.add(tokenEntry.token);
     }
 
+    // Start speech synthesis concurrently while Wan 2.2 generates motion on ZeroGPU
+    let speechTask: Promise<SynthesizeSpeechResult | null> | undefined;
+    if (speechTextClean) {
+      const ttsInput = {
+        text: speechTextClean.slice(0, 220),
+        voice: params.voice || "auto",
+        dialectMode: params.dialectMode || "auto",
+        imageBase64: imageBuffer.toString("base64"),
+        mimeType: mime,
+        ...(params.voiceStyle !== undefined ? { style: params.voiceStyle } : {}),
+        ...(userPrompt ? { userPrompt } : {}),
+      };
+      speechTask = synthesizeSpeechAudio(ttsInput).catch((ttsErr) => {
+        console.warn(
+          "[WanVideoService] Speech synthesis note:",
+          (ttsErr as Error)?.message || ttsErr,
+        );
+        return null;
+      });
+    }
+
+    const lipSyncTokens = Array.from(
+      new Set([
+        ...parseHfTokenList(params.hfToken),
+        ...tokenPool.map((t) => t.token).filter(Boolean),
+      ]),
+    );
+
     // Start background SSE listener on queue/data with automatic cross-token failover
     monitorWanQueueStream(sessionHash, operationName, reqHeaders, tokenEntry, {
       imageBuffer,
@@ -1657,6 +1711,8 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       promptToSend,
       requiredSeconds,
       triedTokens,
+      ...(speechTask ? { speechTask } : {}),
+      lipSyncTokens,
     }).catch((err) => {
       console.warn(`[WanVideoService] Stream monitor error for ${operationName}:`, err);
       if (job.status !== "done") {
@@ -1714,6 +1770,8 @@ interface WanRetryContext {
   promptToSend: string;
   requiredSeconds: number;
   triedTokens: Set<string>;
+  speechTask?: Promise<SynthesizeSpeechResult | null>;
+  lipSyncTokens?: string[];
 }
 
 async function tryFailoverWanJobInStream(
@@ -1971,7 +2029,63 @@ async function monitorWanQueueStream(
             const videoFetch = await fetch(remoteVideoUrl, { headers });
             if (videoFetch.ok) {
               const arrayBuf = await videoFetch.arrayBuffer();
-              job.videoBuffer = Buffer.from(arrayBuf);
+              let finalVideoBuffer: Buffer = Buffer.from(arrayBuf);
+
+              // If user entered dialogue (speechText), attach real Arabic/Egyptian voice + optional MuseTalk lip-sync
+              if (retryCtx?.speechTask) {
+                job.progress = 93;
+                const speechResult = await retryCtx.speechTask;
+                if (speechResult && speechResult.buffer.byteLength > 100) {
+                  let audioAttached = false;
+                  try {
+                    const synced = await syncLipsOnVideo({
+                      videoBuffer: finalVideoBuffer,
+                      audioBuffer: speechResult.buffer,
+                      audioExt: speechResult.ext,
+                      hfTokens: retryCtx.lipSyncTokens || [],
+                      onTokenQuotaExhausted: (tok, errText, rem) => {
+                        const match = tokenPool.find((p) => p.token === tok);
+                        if (match) markTokenQuotaExhausted(match, errText, rem);
+                      },
+                    });
+                    if (synced && synced.buffer.byteLength > 1024) {
+                      finalVideoBuffer = synced.buffer;
+                      audioAttached = true;
+                      console.log(
+                        `[WanVideoService] Applied ${synced.engine} lip-sync + speech onto Wan 2.2 video (${operationName}).`,
+                      );
+                    }
+                  } catch (lsErr) {
+                    console.info(
+                      "[WanVideoService] Optional video lip-sync skipped cleanly; falling back to direct audio muxing:",
+                      (lsErr as Error)?.message || lsErr,
+                    );
+                  }
+
+                  if (!audioAttached) {
+                    try {
+                      finalVideoBuffer = await muxAudioIntoMp4({
+                        videoBuffer: finalVideoBuffer,
+                        audioBuffer: speechResult.buffer,
+                        audioExt: speechResult.ext,
+                      });
+                      audioAttached = true;
+                      console.log(
+                        `[WanVideoService] Muxed TTS audio (${speechResult.voiceName}) directly into Wan 2.2 MP4 (${operationName}).`,
+                      );
+                    } catch (muxErr) {
+                      console.warn(
+                        "[WanVideoService] Audio muxing note:",
+                        (muxErr as Error)?.message || muxErr,
+                      );
+                    }
+                  }
+
+                  job.hasAudio = audioAttached;
+                }
+              }
+
+              job.videoBuffer = finalVideoBuffer;
               job.videoUrl = remoteVideoUrl;
               job.status = "done";
               job.progress = 100;
@@ -1983,7 +2097,7 @@ async function monitorWanQueueStream(
               }
 
               console.log(
-                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes)`,
+                `[WanVideoService] Cached MP4 for ${operationName} (${job.videoBuffer.byteLength} bytes, hasAudio=${Boolean(job.hasAudio)})`,
               );
               logVideoEvent("PRIMARY_COMPLETED");
               return;

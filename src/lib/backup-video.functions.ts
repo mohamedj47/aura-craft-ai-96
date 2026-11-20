@@ -20,6 +20,7 @@ export interface StartBackupVideoResult {
   id?: string;
   error?: string;
   isQuota?: boolean;
+  isZeroGpuUnavailable?: boolean;
   fallbackAvailable?: boolean;
   requestedDuration?: number;
   requestedGpuSeconds?: number;
@@ -30,9 +31,12 @@ export interface StartBackupVideoResult {
 
 export interface CheckBackupVideoResult {
   status: "pending" | "processing" | "completed" | "failed";
+  progress?: number;
   videoUrl?: string;
   hasAudio?: boolean;
   error?: string;
+  isQuota?: boolean;
+  isZeroGpuUnavailable?: boolean;
 }
 
 export const startBackupVideo = createServerFn({ method: "POST" })
@@ -102,6 +106,7 @@ export const startBackupVideo = createServerFn({ method: "POST" })
           ok: false,
           error: startRes.message || startRes.error || "Failed to start video generation",
           isQuota: startRes.isQuota,
+          isZeroGpuUnavailable: startRes.isZeroGpuUnavailable,
           fallbackAvailable: startRes.fallbackAvailable,
           requestedDuration: startRes.requestedDuration,
           requestedGpuSeconds: startRes.requestedGpuSeconds,
@@ -127,27 +132,22 @@ export const checkBackupVideo = createServerFn({ method: "POST" })
   .validator((data: { id: string }) => data)
   .handler(async ({ data }): Promise<CheckBackupVideoResult> => {
     try {
-      const { checkVideoStatus, getWanVideoBuffer } = await import("@/server/video-service");
+      const { checkVideoStatus } = await import("@/server/video-service");
       const status = await checkVideoStatus(data.id);
 
       if (status.error) {
         return {
           status: "failed",
           error: status.error,
+          isQuota: Boolean(status.isQuota),
+          isZeroGpuUnavailable: Boolean(status.isZeroGpuUnavailable),
         };
       }
 
       if (status.done && status.videoUri) {
-        const buf = getWanVideoBuffer(data.id);
-        if (buf) {
-          return {
-            status: "completed",
-            hasAudio: Boolean(status.hasAudio),
-            videoUrl: `data:video/mp4;base64,${buf.toString("base64")}`,
-          };
-        }
         return {
           status: "completed",
+          progress: 100,
           hasAudio: Boolean(status.hasAudio),
           videoUrl: status.videoUri,
         };
@@ -155,6 +155,7 @@ export const checkBackupVideo = createServerFn({ method: "POST" })
 
       return {
         status: "processing",
+        progress: typeof status.progress === "number" ? status.progress : undefined,
       };
     } catch (err) {
       return {

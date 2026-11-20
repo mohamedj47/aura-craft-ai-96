@@ -50,7 +50,7 @@ import {
   streamVideoFromUri,
   analyzeImageForVideo,
 } from "./server/video-service";
-import { generateImage, editImage } from "./server/image-service";
+import { generateImage, editImage, composeDualSceneImage } from "./server/image-service";
 import { parseHfTokenList } from "./server/hf-token-pool";
 import { diagnoseZeroGpuPoolSummary, CACHE_DIR } from "./server/wan-video-service";
 import { synthesizeSpeechAudio } from "./server/tts-service";
@@ -226,6 +226,35 @@ export default {
               imageUrl: "",
               source: "qwen-image-edit",
               error: `Image edit failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Dual-Image Multi-Subject Scene Composer Endpoint (Gemini Vision + Multi-Image Diffusion + Compositor fallback)
+      if (url.pathname === "/api/image/compose-dual" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await composeDualSceneImage({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              imageUrl: "",
+              source: "gemini-dual-compose",
+              error: `Dual scene composition failed: ${String(e)}`,
             }),
             {
               status: 500,

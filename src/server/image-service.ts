@@ -9,6 +9,13 @@ import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import { getRotatedHfTokens, markHfTokenExhausted, parseHfTokenList } from "./hf-token-pool";
+import {
+  analyzeDualSceneWithGemini,
+  computeIsolatedHeadCropRegions,
+  locateDualFacesWithGemini,
+  runGeminiDirectedDualComposition,
+  verifyDualResultWithGemini,
+} from "./dual-compositor";
 
 export interface ImageGenerateRequest {
   prompt: string;
@@ -45,6 +52,45 @@ export interface ImageEditResponse {
   imageUrl: string;
   source: "qwen-image-edit";
   enhancedPrompt?: string;
+  isQuotaError?: boolean;
+  error?: string;
+}
+
+export type DualBackgroundMode = "custom" | "from_image1" | "from_image2";
+
+export type DualInteractionPreset =
+  | "standing_together"
+  | "handshake"
+  | "talking"
+  | "walking_together"
+  | "sitting_cafe"
+  | "dramatic_duo"
+  | "custom";
+
+export interface DualComposeRequest {
+  image1Base64?: string;
+  image1Url?: string;
+  mimeType1?: string;
+  image2Base64?: string;
+  image2Url?: string;
+  mimeType2?: string;
+  person1Pose?: string;
+  person2Pose?: string;
+  interactionPreset?: DualInteractionPreset | string;
+  backgroundMode?: DualBackgroundMode;
+  scenePrompt?: string;
+  aspectRatio?: "1:1" | "16:9" | "9:16";
+  strictIdentityLock?: boolean;
+  hfToken?: string;
+}
+
+export interface DualComposeResponse {
+  ok: boolean;
+  imageUrl: string;
+  source: "gemini-dual-compose" | "qwen-dual-compose";
+  provider?: string;
+  enhancedPrompt?: string;
+  suggestedVideoPrompt?: string;
   isQuotaError?: boolean;
   error?: string;
 }
@@ -2170,4 +2216,1108 @@ function refineEditPromptLocally(
   const clean = editInstruction.trim();
   const context = originalPrompt ? `in the image depicting ${originalPrompt.trim()}` : "";
   return `Modify the image: ${clean} ${context}. Maintain identical composition, character identity, and scene elements for all other parts, photorealistic, seamless natural lighting, high detail, sharp focus`;
+}
+
+// ============================================================================
+// Dual-Image Multi-Subject Scene Composition & Pose Control
+// ============================================================================
+
+async function resolveImageInputToDataUrl(
+  base64OrDataUrl?: string,
+  imageUrl?: string,
+  preferredMime?: string,
+): Promise<{ dataUrl: string; mimeType: string } | null> {
+  let cleanBase64 = "";
+  let mimeType = preferredMime || "";
+
+  if (base64OrDataUrl && base64OrDataUrl.trim().length > 0) {
+    const raw = base64OrDataUrl.trim();
+    if (raw.startsWith("data:image/")) {
+      const match = raw.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
+      if (match && match[1] && match[2]) {
+        mimeType = match[1];
+        cleanBase64 = match[2];
+      } else {
+        const parts = raw.split("base64,");
+        cleanBase64 = parts[1] || "";
+        const m = raw.split(";")[0]?.replace("data:", "");
+        if (m) mimeType = m;
+      }
+    } else {
+      cleanBase64 = raw;
+    }
+  } else if (imageUrl && imageUrl.trim().length > 0) {
+    const rawUrl = imageUrl.trim();
+    if (rawUrl.startsWith("data:image/")) {
+      const match = rawUrl.match(/^data:(image\/[a-zA-Z0-9.-]+);base64,(.+)$/);
+      if (match && match[1] && match[2]) {
+        mimeType = match[1];
+        cleanBase64 = match[2];
+      } else {
+        const parts = rawUrl.split("base64,");
+        cleanBase64 = parts[1] || "";
+        const m = rawUrl.split(";")[0]?.replace("data:", "");
+        if (m) mimeType = m;
+      }
+    } else if (rawUrl.startsWith("/")) {
+      const cleanRel = rawUrl.slice(1);
+      const candidatePaths = [
+        path.join(process.cwd(), "public", cleanRel),
+        path.join(process.cwd(), cleanRel),
+        path.join("/tmp", "auracraft_wan_cache", "uploads", path.basename(rawUrl)),
+      ];
+      for (const candidate of candidatePaths) {
+        try {
+          if (fs.existsSync(candidate)) {
+            const buf = fs.readFileSync(candidate);
+            if (buf.length > 50) {
+              const ext = path.extname(candidate).toLowerCase();
+              if (!mimeType) {
+                mimeType =
+                  ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+              }
+              cleanBase64 = buf.toString("base64");
+              break;
+            }
+          }
+        } catch {
+          // try next path
+        }
+      }
+    } else if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+      try {
+        const fetchRes = await fetch(rawUrl, { signal: AbortSignal.timeout(12000) });
+        if (fetchRes.ok) {
+          const contentType = fetchRes.headers.get("content-type")?.split(";")[0] || "";
+          if (contentType.startsWith("image/")) {
+            mimeType = contentType;
+          }
+          const buf = await fetchRes.arrayBuffer();
+          cleanBase64 = Buffer.from(buf).toString("base64");
+        }
+      } catch {
+        // ignore fetch failure
+      }
+    }
+  }
+
+  if (!cleanBase64 || cleanBase64.length < 50) return null;
+  if (!mimeType) mimeType = "image/png";
+  const normalizedMime = mimeType.toLowerCase().trim();
+  return {
+    dataUrl: `data:${normalizedMime};base64,${cleanBase64}`,
+    mimeType: normalizedMime,
+  };
+}
+
+const INTERACTION_PRESET_DESCRIPTIONS: Record<string, string> = {
+  standing_together:
+    "standing naturally side by side in balanced shoulder-to-shoulder posture looking toward the camera",
+  handshake:
+    "turning gently toward one another and shaking hands warmly with natural eye contact and genuine relaxed expressions",
+  talking:
+    "engaged in an authentic, natural conversation facing slightly toward each other with expressive hand gestures and attentive eye contact",
+  walking_together:
+    "walking side by side smoothly through the scene with natural coordinated stride and relaxed posture",
+  sitting_cafe:
+    "seated comfortably together at a table at an inviting three-quarter angle toward the camera",
+  dramatic_duo:
+    "positioned in a cinematic dual-character framing with complementary hero postures and dramatic directional rim light",
+  custom: "",
+};
+
+const ARABIC_POSE_PHRASES: Array<[RegExp, string]> = [
+  [/يصافح|تصافح|مصافحة|يسلم على/i, "reaching out for a warm natural handshake greeting"],
+  [/يبتسم|تبتسم|ابتسامة/i, "with a warm natural smile"],
+  [/ينظر للكاميرا|تنظر للكاميرا|ينظران للكاميرا/i, "looking directly toward the camera"],
+  [/يتحدث|تتحدث|يتكلم|تتكلم|يحكي|تحكي|حوار/i, "speaking naturally with expressive gestures"],
+  [/ينظر إلى|تنظر إلى|ينظران لبعضهما/i, "looking attentively toward the companion"],
+  [/يمشي|تمشي|يسير|تسير|يمشيان/i, "walking smoothly with a natural stride"],
+  [/يجلس|تجلس|جالس|جالسة|يجلسان/i, "seated comfortably with natural posture"],
+  [/يقف|تقف|واقف|واقفة|يقفان/i, "standing confidently in natural relaxed posture"],
+  [/يلوح|تلوح|يشير بيده/i, "waving gently toward the camera"],
+  [/يعانق|تعانق|يحتضن|تحتضن/i, "sharing a warm gentle shoulder embrace"],
+  [/مقهى|كافيه|مطعم/i, "at a cozy realistic cafe with warm ambient light"],
+  [/شارع|المدينة|كورنيش|حديقة/i, "on a realistic sunlit outdoor street promenade"],
+  [/شاطئ|بحر/i, "on a scenic sandy beach with soft coastal light"],
+  [/مكتب|استوديو|غرفة/i, "in a clean well-lit interior studio setting"],
+  [/غروب/i, "during golden hour sunset light"],
+  [/ليل|ليلي/i, "under atmospheric evening cinematic lighting"],
+];
+
+function translateSimpleArabicFragment(text: string): string {
+  const clean = text.trim();
+  if (!clean) return "";
+  if (!/[\u0600-\u06FF]/.test(clean)) return clean;
+
+  const matched: string[] = [];
+  for (const [pattern, eng] of ARABIC_POSE_PHRASES) {
+    if (pattern.test(clean) && !matched.includes(eng)) {
+      matched.push(eng);
+    }
+  }
+  if (matched.length > 0) {
+    return matched.join(", ");
+  }
+  return clean;
+}
+
+export function buildDeterministicDualComposePrompt(req: {
+  person1Pose?: string;
+  person2Pose?: string;
+  interactionPreset?: string;
+  backgroundMode?: DualBackgroundMode;
+  scenePrompt?: string;
+}): { composePrompt: string; suggestedVideoPrompt: string } {
+  const p1Raw = (req.person1Pose || "").trim();
+  const p2Raw = (req.person2Pose || "").trim();
+  const sceneRaw = (req.scenePrompt || "").trim();
+  const presetDesc = INTERACTION_PRESET_DESCRIPTIONS[req.interactionPreset || ""] || "";
+
+  const p1Eng =
+    translateSimpleArabicFragment(p1Raw) ||
+    "standing naturally on the left side facing forward with relaxed posture";
+  const p2Eng =
+    translateSimpleArabicFragment(p2Raw) ||
+    "standing naturally on the right side facing forward with relaxed posture";
+  const sceneEng = translateSimpleArabicFragment(sceneRaw);
+
+  let bgDirective = "";
+  if (req.backgroundMode === "from_image1") {
+    bgDirective = sceneEng
+      ? `Place both subjects seamlessly inside the environment and background of Image 1 (${sceneEng}), adapting Person 2 lighting and shadows to match Image 1.`
+      : `Place both subjects seamlessly inside the exact environment and background of Image 1, adapting lighting, shadows, and perspective to match Image 1.`;
+  } else if (req.backgroundMode === "from_image2") {
+    bgDirective = sceneEng
+      ? `Place both subjects seamlessly inside the environment and background of Image 2 (${sceneEng}), adapting Person 1 lighting and shadows to match Image 2.`
+      : `Place both subjects seamlessly inside the exact environment and background of Image 2, adapting lighting, shadows, and perspective to match Image 2.`;
+  } else {
+    bgDirective = sceneEng
+      ? `Place both people together in a unified realistic setting: ${sceneEng}, with consistent natural perspective, unified directional lighting, and accurate ground shadows.`
+      : `Place both people together in a unified photorealistic environment with consistent perspective, matched skin lighting, and natural depth of field.`;
+  }
+
+  const interactionLine = presetDesc ? ` Interaction: both subjects are ${presetDesc}.` : "";
+
+  const composePrompt = [
+    "Combine the person from Image 1 and the person from Image 2 into ONE single cohesive photorealistic scene.",
+    `Strictly preserve the exact identity, facial features, eyes, nose, mouth, skin tone, hair, and recognizable appearance of BOTH people (Person 1 from Image 1 on the left, Person 2 from Image 2 on the right).`,
+    `Person 1 (from Image 1, left): ${p1Eng}.`,
+    `Person 2 (from Image 2, right): ${p2Eng}.`,
+    interactionLine.trim(),
+    bgDirective,
+    "Ensure realistic human proportions, unified color grading, coherent cast shadows, sharp focus on both faces, 35mm candid photorealistic photography, zero split screen, zero collage border.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const videoParts: string[] = [];
+  if (p1Raw) videoParts.push(`الشخص الأول: ${p1Raw}`);
+  if (p2Raw) videoParts.push(`الشخص الثاني: ${p2Raw}`);
+  if (!p1Raw && !p2Raw && presetDesc) {
+    videoParts.push("الشخصان يتفاعلان معاً بحركة طبيعية وتنفس وحركة عيون واقعية");
+  }
+  if (sceneRaw) videoParts.push(`المشهد: ${sceneRaw}`);
+
+  const suggestedVideoPrompt =
+    videoParts.length > 0
+      ? videoParts.join(" — ")
+      : "حركة طبيعية واقعية لكلا الشخصين في نفس المشهد مع تواصل بصري وتعبيرات وجه حية";
+
+  return { composePrompt, suggestedVideoPrompt };
+}
+
+export async function buildSideBySideCompositeDataUrl(
+  buf1: Buffer,
+  buf2: Buffer,
+): Promise<string | null> {
+  try {
+    const sharpMod = await import("sharp");
+    const sharpFn =
+      (sharpMod as unknown as { default?: typeof import("sharp") }).default || sharpMod;
+    const panelW = 512;
+    const panelH = 640;
+
+    const leftBuf = await sharpFn(buf1)
+      .rotate()
+      .resize(panelW, panelH, { fit: "cover", position: "attention" })
+      .png()
+      .toBuffer();
+    const rightBuf = await sharpFn(buf2)
+      .rotate()
+      .resize(panelW, panelH, { fit: "cover", position: "attention" })
+      .png()
+      .toBuffer();
+
+    const stitched = await sharpFn({
+      create: {
+        width: panelW * 2,
+        height: panelH,
+        channels: 3,
+        background: { r: 24, g: 24, b: 28 },
+      },
+    })
+      .composite([
+        { input: leftBuf, left: 0, top: 0 },
+        { input: rightBuf, left: panelW, top: 0 },
+      ])
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+
+    return `data:image/png;base64,${stitched.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchResultUrlAsDataUrl(
+  spaceUrl: string,
+  resultPathOrUrl: string,
+  authHeaders: Record<string, string>,
+): Promise<string> {
+  if (resultPathOrUrl.startsWith("data:image/")) return resultPathOrUrl;
+  const fullUrl = resultPathOrUrl.startsWith("http")
+    ? resultPathOrUrl
+    : `${spaceUrl}/gradio_api/file=${resultPathOrUrl}`;
+  const fRes = await fetch(fullUrl, {
+    signal: AbortSignal.timeout(15000),
+    headers: authHeaders,
+  });
+  if (!fRes.ok) return resultPathOrUrl;
+  const buf = await fRes.arrayBuffer();
+  const mime = fRes.headers.get("content-type")?.split(";")[0] || "image/png";
+  return `data:${mime};base64,${Buffer.from(buf).toString("base64")}`;
+}
+
+async function callMultiImageQwenGallery(params: {
+  spaceUrl: string;
+  buf1: Buffer;
+  buf2: Buffer;
+  prompt: string;
+  width: number;
+  height: number;
+  steps?: number;
+  token?: string;
+}): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  const authHeaders: Record<string, string> = params.token
+    ? { Authorization: `Bearer ${params.token}` }
+    : {};
+  try {
+    const fd = new FormData();
+    fd.append(
+      "files",
+      new Blob([new Uint8Array(params.buf1)], { type: "image/png" }),
+      "person1.png",
+    );
+    fd.append(
+      "files",
+      new Blob([new Uint8Array(params.buf2)], { type: "image/png" }),
+      "person2.png",
+    );
+
+    const upRes = await fetch(`${params.spaceUrl}/gradio_api/upload`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: authHeaders,
+      body: fd,
+    });
+    if (!upRes.ok) {
+      return { ok: false, error: `Multi-image upload failed (${upRes.status})` };
+    }
+    const paths = (await upRes.json()) as unknown;
+    if (!Array.isArray(paths) || paths.length < 2) {
+      return { ok: false, error: "Multi-image upload did not return two file paths." };
+    }
+
+    const safeW = Math.max(256, Math.min(1152, Math.round(params.width / 16) * 16));
+    const safeH = Math.max(256, Math.min(1152, Math.round(params.height / 16) * 16));
+
+    const callRes = await fetch(`${params.spaceUrl}/gradio_api/call/infer`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        data: [
+          [
+            { image: { path: String(paths[0]), meta: { _type: "gradio.FileData" } } },
+            { image: { path: String(paths[1]), meta: { _type: "gradio.FileData" } } },
+          ],
+          params.prompt,
+          Math.floor(Math.random() * 1000000),
+          true,
+          4.0,
+          params.steps ?? 24,
+          safeH,
+          safeW,
+          false,
+        ],
+      }),
+    });
+    if (!callRes.ok) {
+      return { ok: false, error: `Qwen multi-image call rejected (${callRes.status})` };
+    }
+    const { event_id } = (await callRes.json()) as { event_id?: string };
+    if (!event_id) return { ok: false, error: "Qwen multi-image missing event_id." };
+
+    const streamRes = await fetch(`${params.spaceUrl}/gradio_api/call/infer/${event_id}`, {
+      signal: AbortSignal.timeout(85000),
+      headers: authHeaders,
+    });
+    if (!streamRes.ok) {
+      return { ok: false, error: `Qwen multi-image stream rejected (${streamRes.status})` };
+    }
+
+    const sseText = await streamRes.text();
+    let resultPathOrUrl = "";
+    let providerError = "";
+
+    for (const line of sseText.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (!raw || raw === "null") continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+          providerError = String((parsed as { error: unknown }).error);
+        }
+        if (Array.isArray(parsed) && parsed[0]) {
+          const first = Array.isArray(parsed[0]) ? parsed[0][0] : parsed[0];
+          if (first && typeof first === "object") {
+            const galleryItem = first as {
+              image?: { url?: string; path?: string };
+              url?: string;
+              path?: string;
+            };
+            resultPathOrUrl =
+              galleryItem.image?.url ||
+              galleryItem.image?.path ||
+              galleryItem.url ||
+              galleryItem.path ||
+              "";
+          }
+        }
+      } catch {
+        // ignore partial JSON line
+      }
+    }
+
+    if (providerError) return { ok: false, error: providerError };
+    if (!resultPathOrUrl) return { ok: false, error: "Qwen multi-image completed without output." };
+
+    const finalDataUrl = await fetchResultUrlAsDataUrl(
+      params.spaceUrl,
+      resultPathOrUrl,
+      authHeaders,
+    );
+    return { ok: true, imageUrl: finalDataUrl };
+  } catch (e) {
+    return { ok: false, error: `Qwen multi-image exception: ${String(e)}` };
+  }
+}
+
+async function callDreamODualComposition(params: {
+  buf1: Buffer;
+  buf2: Buffer;
+  prompt: string;
+  width: number;
+  height: number;
+  token?: string;
+}): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  const spaceUrl = "https://bytedance-dreamo.hf.space";
+  const authHeaders: Record<string, string> = params.token
+    ? { Authorization: `Bearer ${params.token}` }
+    : {};
+  try {
+    const fd = new FormData();
+    fd.append("files", new Blob([new Uint8Array(params.buf1)], { type: "image/png" }), "ref1.png");
+    fd.append("files", new Blob([new Uint8Array(params.buf2)], { type: "image/png" }), "ref2.png");
+
+    const upRes = await fetch(`${spaceUrl}/gradio_api/upload`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: authHeaders,
+      body: fd,
+    });
+    if (!upRes.ok) {
+      return { ok: false, error: `DreamO upload failed (${upRes.status})` };
+    }
+    const paths = (await upRes.json()) as unknown;
+    if (!Array.isArray(paths) || paths.length < 2) {
+      return { ok: false, error: "DreamO upload did not return two file paths." };
+    }
+
+    const safeW = Math.max(512, Math.min(1280, Math.round(params.width / 16) * 16));
+    const safeH = Math.max(512, Math.min(1280, Math.round(params.height / 16) * 16));
+
+    const callRes = await fetch(`${spaceUrl}/gradio_api/call/generate_image`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        data: [
+          { path: String(paths[0]), meta: { _type: "gradio.FileData" } },
+          { path: String(paths[1]), meta: { _type: "gradio.FileData" } },
+          "id",
+          "id",
+          params.prompt,
+          "-1",
+          safeW,
+          safeH,
+          512,
+          12,
+          4.5,
+          1,
+          0,
+          0,
+          "split screen, collage, border, grayscale, monochrome, cut out, deformed face, extra limbs, blurry",
+          3.5,
+          0,
+        ],
+      }),
+    });
+    if (!callRes.ok) {
+      return { ok: false, error: `DreamO call rejected (${callRes.status})` };
+    }
+    const { event_id } = (await callRes.json()) as { event_id?: string };
+    if (!event_id) return { ok: false, error: "DreamO missing event_id." };
+
+    const streamRes = await fetch(`${spaceUrl}/gradio_api/call/generate_image/${event_id}`, {
+      signal: AbortSignal.timeout(75000),
+      headers: authHeaders,
+    });
+    if (!streamRes.ok) {
+      return { ok: false, error: `DreamO stream rejected (${streamRes.status})` };
+    }
+
+    const sseText = await streamRes.text();
+    let resultPathOrUrl = "";
+    let providerError = "";
+
+    for (const line of sseText.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (!raw || raw === "null") continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+          providerError = String((parsed as { error: unknown }).error);
+        }
+        if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+          const item = parsed[0] as { url?: string; path?: string };
+          resultPathOrUrl = item.url || item.path || "";
+        }
+      } catch {
+        // ignore partial JSON line
+      }
+    }
+
+    if (providerError) return { ok: false, error: providerError };
+    if (!resultPathOrUrl) return { ok: false, error: "DreamO completed without output image." };
+
+    const finalDataUrl = await fetchResultUrlAsDataUrl(spaceUrl, resultPathOrUrl, authHeaders);
+    return { ok: true, imageUrl: finalDataUrl };
+  } catch (e) {
+    return { ok: false, error: `DreamO exception: ${String(e)}` };
+  }
+}
+
+async function callTonyAssiFaceSwap(
+  sourceImgBuf: Buffer,
+  targetCropBuf: Buffer,
+  token?: string,
+): Promise<Buffer | null> {
+  const spaceUrl = "https://tonyassi-face-swap.hf.space";
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  try {
+    const fd = new FormData();
+    fd.append(
+      "files",
+      new Blob([new Uint8Array(sourceImgBuf)], { type: "image/png" }),
+      "source.png",
+    );
+    fd.append(
+      "files",
+      new Blob([new Uint8Array(targetCropBuf)], { type: "image/png" }),
+      "target.png",
+    );
+
+    const upRes = await fetch(`${spaceUrl}/gradio_api/upload`, {
+      method: "POST",
+      signal: AbortSignal.timeout(14000),
+      headers: authHeaders,
+      body: fd,
+    });
+    if (!upRes.ok) return null;
+    const paths = (await upRes.json()) as unknown;
+    if (!Array.isArray(paths) || paths.length < 2) return null;
+
+    const callRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces`, {
+      method: "POST",
+      signal: AbortSignal.timeout(14000),
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        data: [
+          { path: String(paths[0]), meta: { _type: "gradio.FileData" } },
+          { path: String(paths[1]), meta: { _type: "gradio.FileData" } },
+        ],
+      }),
+    });
+    if (!callRes.ok) return null;
+    const { event_id } = (await callRes.json()) as { event_id?: string };
+    if (!event_id) return null;
+
+    const sseRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces/${event_id}`, {
+      signal: AbortSignal.timeout(35000),
+      headers: authHeaders,
+    });
+    if (!sseRes.ok) return null;
+    const sseText = await sseRes.text();
+
+    let resultUrl = "";
+    for (const line of sseText.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (!raw || raw === "null") continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+          const item = parsed[0] as { url?: string; path?: string };
+          resultUrl = item.url || (item.path ? `${spaceUrl}/gradio_api/file=${item.path}` : "");
+        }
+      } catch {
+        // ignore partial JSON line
+      }
+    }
+
+    if (!resultUrl) return null;
+    const imgRes = await fetch(resultUrl, {
+      signal: AbortSignal.timeout(15000),
+      headers: authHeaders,
+    });
+    if (!imgRes.ok) return null;
+    const outBuf = Buffer.from(await imgRes.arrayBuffer());
+    return outBuf.length > 500 ? outBuf : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function applyDualFaceIdentityLock(params: {
+  stage1DataUrl: string;
+  cleanDataUrl1: string;
+  cleanDataUrl2: string;
+  buf1: Buffer;
+  buf2: Buffer;
+  token?: string;
+}): Promise<{ dataUrl: string; swappedCount: number }> {
+  try {
+    const idx = params.stage1DataUrl.indexOf(",");
+    if (idx === -1) return { dataUrl: params.stage1DataUrl, swappedCount: 0 };
+    const stage1Buf = Buffer.from(params.stage1DataUrl.slice(idx + 1), "base64");
+
+    const sharpMod = await import("sharp");
+    const sharpFn =
+      (sharpMod as unknown as { default?: typeof import("sharp") }).default || sharpMod;
+
+    const meta = await sharpFn(stage1Buf).metadata();
+    const imgW = meta.width || 1024;
+    const imgH = meta.height || 1024;
+    if (imgW < 128 || imgH < 128) {
+      return { dataUrl: params.stage1DataUrl, swappedCount: 0 };
+    }
+
+    const regions = await locateDualFacesWithGemini({
+      image1DataUrl: params.cleanDataUrl1,
+      image2DataUrl: params.cleanDataUrl2,
+      mergedDataUrl: params.stage1DataUrl,
+    });
+
+    const { crop1, crop2 } = computeIsolatedHeadCropRegions(
+      imgW,
+      imgH,
+      regions.person1Box,
+      regions.person2Box,
+    );
+
+    const extractUpscaledCrop = async (crop: {
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    }): Promise<Buffer> => {
+      const extracted = await sharpFn(stage1Buf)
+        .extract({ left: crop.left, top: crop.top, width: crop.width, height: crop.height })
+        .png()
+        .toBuffer();
+      if (Math.max(crop.width, crop.height) < 512) {
+        return sharpFn(extracted)
+          .resize(512, 512, { fit: "inside", withoutEnlargement: false, kernel: "lanczos3" })
+          .png()
+          .toBuffer();
+      }
+      return extracted;
+    };
+
+    const [crop1Buf, crop2Buf] = await Promise.all([
+      extractUpscaledCrop(crop1),
+      extractUpscaledCrop(crop2),
+    ]);
+
+    const [swapped1, swapped2] = await Promise.all([
+      callTonyAssiFaceSwap(params.buf1, crop1Buf, params.token),
+      callTonyAssiFaceSwap(params.buf2, crop2Buf, params.token),
+    ]);
+
+    const overlays: Array<{ input: Buffer; left: number; top: number }> = [];
+
+    const buildFeatheredPatch = async (
+      swappedBuf: Buffer,
+      crop: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+        faceCxRatio: number;
+        faceCyRatio: number;
+      },
+    ): Promise<{ input: Buffer; left: number; top: number }> => {
+      const resized = await sharpFn(swappedBuf)
+        .resize(crop.width, crop.height, { fit: "fill", kernel: "lanczos3" })
+        .sharpen({ sigma: 0.65, m1: 0.35, m2: 1.0 })
+        .ensureAlpha()
+        .png()
+        .toBuffer();
+
+      const cxPct = `${Math.round(crop.faceCxRatio * 100)}%`;
+      const cyPct = `${Math.round(crop.faceCyRatio * 100)}%`;
+      const maskSvg = `<svg width="${crop.width}" height="${crop.height}" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="faceBlend" cx="${cxPct}" cy="${cyPct}" r="45%">
+            <stop offset="0%" stop-color="white" stop-opacity="1"/>
+            <stop offset="56%" stop-color="white" stop-opacity="1"/>
+            <stop offset="82%" stop-color="white" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="white" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect x="0" y="0" width="${crop.width}" height="${crop.height}" fill="url(#faceBlend)"/>
+      </svg>`;
+
+      const masked = await sharpFn(resized)
+        .composite([{ input: Buffer.from(maskSvg), blend: "dest-in" }])
+        .png()
+        .toBuffer();
+
+      return { input: masked, left: crop.left, top: crop.top };
+    };
+
+    if (swapped1) {
+      overlays.push(await buildFeatheredPatch(swapped1, crop1));
+    }
+    if (swapped2) {
+      overlays.push(await buildFeatheredPatch(swapped2, crop2));
+    }
+
+    if (overlays.length === 0) {
+      return { dataUrl: params.stage1DataUrl, swappedCount: 0 };
+    }
+
+    const finalBuf = await sharpFn(stage1Buf)
+      .composite(overlays)
+      .png({ compressionLevel: 6 })
+      .toBuffer();
+
+    console.log(
+      `[DualCompose] Stage-2 Face-Lock applied cleanly (${overlays.length}/2 faces locked via ${regions.source})`,
+    );
+
+    return {
+      dataUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+      swappedCount: overlays.length,
+    };
+  } catch (err) {
+    console.warn("[DualCompose] Stage-2 Face-Lock skipped gracefully:", (err as Error)?.message);
+    return { dataUrl: params.stage1DataUrl, swappedCount: 0 };
+  }
+}
+
+async function callMultiImageQwenFast(params: {
+  dataUrl1: string;
+  dataUrl2: string;
+  prompt: string;
+  loraAdapter: string;
+  token?: string;
+}): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  const spaceUrl = "https://prithivmlmods-qwen-image-edit-2511-loras-fast.hf.space";
+  const authHeaders: Record<string, string> = params.token
+    ? { Authorization: `Bearer ${params.token}` }
+    : {};
+  try {
+    const callRes = await fetch(`${spaceUrl}/gradio_api/call/edit_image`, {
+      method: "POST",
+      signal: AbortSignal.timeout(15000),
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({
+        data: [
+          JSON.stringify([params.dataUrl1, params.dataUrl2]),
+          params.prompt,
+          params.loraAdapter,
+          Math.floor(Math.random() * 1000000),
+          true,
+          1.0,
+          8,
+        ],
+      }),
+    });
+    if (!callRes.ok) {
+      return { ok: false, error: `Qwen-2511-Fast call rejected (${callRes.status})` };
+    }
+    const { event_id } = (await callRes.json()) as { event_id?: string };
+    if (!event_id) return { ok: false, error: "Qwen-2511-Fast missing event_id." };
+
+    const streamRes = await fetch(`${spaceUrl}/gradio_api/call/edit_image/${event_id}`, {
+      signal: AbortSignal.timeout(65000),
+      headers: authHeaders,
+    });
+    if (!streamRes.ok) {
+      return { ok: false, error: `Qwen-2511-Fast stream rejected (${streamRes.status})` };
+    }
+
+    const sseText = await streamRes.text();
+    let resultUrl = "";
+    let providerError = "";
+
+    for (const line of sseText.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const raw = line.slice(5).trim();
+      if (!raw || raw === "null") continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+          providerError = String((parsed as { error: unknown }).error);
+        }
+        if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+          const obj = parsed[0] as {
+            image?: string;
+            image_base64?: string;
+            url?: string;
+            path?: string;
+            status?: string;
+            message?: string;
+          };
+          if (obj.status === "blocked") {
+            providerError = obj.message || "Blocked by Qwen-2511-Fast safety filter.";
+          } else if (obj.image) {
+            resultUrl = obj.image.startsWith("data:")
+              ? obj.image
+              : obj.image.startsWith("http") || obj.image.startsWith("/")
+                ? obj.image
+                : `data:image/png;base64,${obj.image}`;
+          } else if (obj.image_base64) {
+            resultUrl = obj.image_base64.startsWith("data:")
+              ? obj.image_base64
+              : `data:image/png;base64,${obj.image_base64}`;
+          } else {
+            resultUrl = obj.url || obj.path || "";
+          }
+        }
+      } catch {
+        // ignore partial line
+      }
+    }
+
+    if (providerError) return { ok: false, error: providerError };
+    if (!resultUrl) return { ok: false, error: "Qwen-2511-Fast completed without output." };
+
+    const finalDataUrl = await fetchResultUrlAsDataUrl(spaceUrl, resultUrl, authHeaders);
+    return { ok: true, imageUrl: finalDataUrl };
+  } catch (e) {
+    return { ok: false, error: `Qwen-2511-Fast exception: ${String(e)}` };
+  }
+}
+
+export async function composeDualSceneImage(req: DualComposeRequest): Promise<DualComposeResponse> {
+  const img1 = await resolveImageInputToDataUrl(req.image1Base64, req.image1Url, req.mimeType1);
+  const img2 = await resolveImageInputToDataUrl(req.image2Base64, req.image2Url, req.mimeType2);
+
+  if (!img1 || !img2) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "gemini-dual-compose",
+      error: "يرجى توفير الصورتين الأولى والثانية لدمجهما في مشهد واحد.",
+    };
+  }
+
+  const [norm1, norm2] = await Promise.all([
+    normalizeImageForEditing(img1.dataUrl),
+    normalizeImageForEditing(img2.dataUrl),
+  ]);
+  const cleanDataUrl1 = norm1?.dataUrl || img1.dataUrl;
+  const cleanDataUrl2 = norm2?.dataUrl || img2.dataUrl;
+
+  const toBuffer = (dataUrl: string, fallbackBuf?: Buffer): Buffer => {
+    if (fallbackBuf) return fallbackBuf;
+    const idx = dataUrl.indexOf(",");
+    return Buffer.from(idx > -1 ? dataUrl.slice(idx + 1) : dataUrl, "base64");
+  };
+
+  const buf1 = toBuffer(cleanDataUrl1, norm1?.buffer);
+  const buf2 = toBuffer(cleanDataUrl2, norm2?.buffer);
+
+  const ratio = req.aspectRatio || "1:1";
+  const targetWidth = ratio === "16:9" ? 1152 : ratio === "9:16" ? 640 : 1024;
+  const targetHeight = ratio === "16:9" ? 640 : ratio === "9:16" ? 1152 : 1024;
+
+  const strictLock = req.strictIdentityLock !== false;
+
+  // 1. Always have Gemini Vision analyze both images (gender, age, hair, body build, exact outfit, exact backgrounds)
+  const plan = await analyzeDualSceneWithGemini({
+    image1DataUrl: cleanDataUrl1,
+    image2DataUrl: cleanDataUrl2,
+    person1Pose: req.person1Pose,
+    person2Pose: req.person2Pose,
+    interactionPreset: req.interactionPreset,
+    backgroundMode: req.backgroundMode,
+    scenePrompt: req.scenePrompt,
+    strictIdentityLock: strictLock,
+  });
+
+  // 2. If HF tokens exist, execute Real Multi-Image AI Diffusion with Identity Audit + Stage-2 Face-Lock
+  const authTokens = getRotatedHfTokens(req.hfToken)
+    .map((t) => t.token)
+    .filter((t, idx, arr): t is string => Boolean(t) && arr.indexOf(t) === idx);
+
+  const finalizeWithFaceLock = async (
+    rawUrl: string,
+    baseProvider: string,
+    token?: string,
+  ): Promise<{ imageUrl: string; provider: string }> => {
+    if (!strictLock) {
+      return { imageUrl: rawUrl, provider: baseProvider };
+    }
+    const locked = await applyDualFaceIdentityLock({
+      stage1DataUrl: rawUrl,
+      cleanDataUrl1,
+      cleanDataUrl2,
+      buf1,
+      buf2,
+      token,
+    });
+    const lockTag =
+      locked.swappedCount === 2
+        ? " + Identity-Lock (1:1 Faces)"
+        : locked.swappedCount === 1
+          ? " + Identity-Lock (Partial)"
+          : "";
+    return {
+      imageUrl: locked.dataUrl,
+      provider: `${baseProvider}${lockTag}`,
+    };
+  };
+
+  if (authTokens.length > 0) {
+    const zeroSecondTokens = new Set<string>();
+    const adaptiveLora = "Studio-DeLight";
+
+    console.log(
+      `[DualCompose] Running Gemini Vision + Multi-Image AI Diffusion + Identity-Lock (${authTokens.length} pool tokens)...`,
+    );
+
+    const acceptIfVerified = async (candidateUrl: string, label: string): Promise<boolean> => {
+      const audit = await verifyDualResultWithGemini({
+        image1DataUrl: cleanDataUrl1,
+        image2DataUrl: cleanDataUrl2,
+        resultDataUrl: candidateUrl,
+      });
+      if (!audit.passed) {
+        console.warn(`[DualCompose] Rejected ${label} output (${audit.reason})`);
+        return false;
+      }
+      return true;
+    };
+
+    // Tier A (Primary): prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast (~8 steps, cfg 1.0, native 2-image Qwen-2511)
+    for (const token of authTokens) {
+      if (zeroSecondTokens.has(token)) continue;
+      const res = await callMultiImageQwenFast({
+        dataUrl1: cleanDataUrl1,
+        dataUrl2: cleanDataUrl2,
+        prompt: plan.multiImageDiffusionPrompt,
+        loraAdapter: adaptiveLora,
+        token,
+      });
+      if (res.ok && res.imageUrl) {
+        if (await acceptIfVerified(res.imageUrl, "Qwen-2511-Fast")) {
+          const lockedOut = await finalizeWithFaceLock(
+            res.imageUrl,
+            `${plan.engineNotes} + Qwen-Image-Edit-2511`,
+            token,
+          );
+          return {
+            ok: true,
+            imageUrl: lockedOut.imageUrl,
+            source: "qwen-dual-compose",
+            provider: lockedOut.provider,
+            enhancedPrompt: plan.multiImageDiffusionPrompt,
+            suggestedVideoPrompt: plan.suggestedVideoPrompt,
+          };
+        }
+        break;
+      }
+      if (res.error) {
+        console.warn("[DualCompose] Qwen-2511-Fast attempt:", res.error);
+        if (isZeroSecondsQuotaError(res.error)) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        }
+      }
+    }
+
+    // Tier B: black-forest-labs/FLUX.1-Kontext-dev on seamless side-by-side layout
+    const sideBySideUrl = await buildSideBySideCompositeDataUrl(buf1, buf2);
+    if (sideBySideUrl) {
+      for (const token of authTokens) {
+        if (zeroSecondTokens.has(token)) continue;
+        const res = await callFluxKontextSpace(sideBySideUrl, plan.kontextDualPrompt, token);
+        if (res.ok && res.imageUrl) {
+          if (await acceptIfVerified(res.imageUrl, "FLUX.1-Kontext")) {
+            const lockedOut = await finalizeWithFaceLock(
+              res.imageUrl,
+              `${plan.engineNotes} + FLUX.1-Kontext Dual`,
+              token,
+            );
+            return {
+              ok: true,
+              imageUrl: lockedOut.imageUrl,
+              source: "qwen-dual-compose",
+              provider: lockedOut.provider,
+              enhancedPrompt: plan.kontextDualPrompt,
+              suggestedVideoPrompt: plan.suggestedVideoPrompt,
+            };
+          }
+          break;
+        }
+        if (res.error) {
+          console.warn("[DualCompose] FLUX-Kontext-Dual attempt:", res.error);
+          if (isZeroSecondsQuotaError(res.error)) {
+            zeroSecondTokens.add(token);
+            markHfTokenExhausted(token);
+          }
+        }
+      }
+    }
+
+    // Tier C: Official Qwen/Qwen-Image-Edit-2511 Gallery
+    for (const token of authTokens.slice(0, 2)) {
+      if (zeroSecondTokens.has(token)) continue;
+      const res = await callMultiImageQwenGallery({
+        spaceUrl: "https://qwen-qwen-image-edit-2511.hf.space",
+        buf1,
+        buf2,
+        prompt: plan.multiImageDiffusionPrompt,
+        width: targetWidth,
+        height: targetHeight,
+        steps: 24,
+        token,
+      });
+      if (res.ok && res.imageUrl) {
+        if (await acceptIfVerified(res.imageUrl, "Qwen-2511-Official")) {
+          const lockedOut = await finalizeWithFaceLock(
+            res.imageUrl,
+            `${plan.engineNotes} + Qwen-Image-Edit-2511`,
+            token,
+          );
+          return {
+            ok: true,
+            imageUrl: lockedOut.imageUrl,
+            source: "qwen-dual-compose",
+            provider: lockedOut.provider,
+            enhancedPrompt: plan.multiImageDiffusionPrompt,
+            suggestedVideoPrompt: plan.suggestedVideoPrompt,
+          };
+        }
+        break;
+      }
+      if (res.error) {
+        console.warn("[DualCompose] Qwen-2511-Official attempt:", res.error);
+        if (isZeroSecondsQuotaError(res.error)) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        }
+      }
+    }
+
+    // Tier D: ByteDance/DreamO (strictly gated by Identity & Gender Audit + Stage-2 Face-Lock)
+    for (const token of authTokens.slice(0, 2)) {
+      if (zeroSecondTokens.has(token)) continue;
+      const res = await callDreamODualComposition({
+        buf1,
+        buf2,
+        prompt: plan.dreamoPrompt,
+        width: targetWidth,
+        height: targetHeight,
+        token,
+      });
+      if (res.ok && res.imageUrl) {
+        if (await acceptIfVerified(res.imageUrl, "DreamO")) {
+          const lockedOut = await finalizeWithFaceLock(
+            res.imageUrl,
+            `${plan.engineNotes} + ByteDance DreamO Dual-ID`,
+            token,
+          );
+          return {
+            ok: true,
+            imageUrl: lockedOut.imageUrl,
+            source: "qwen-dual-compose",
+            provider: lockedOut.provider,
+            enhancedPrompt: plan.dreamoPrompt,
+            suggestedVideoPrompt: plan.suggestedVideoPrompt,
+          };
+        }
+        break;
+      }
+      if (res.error) {
+        console.warn("[DualCompose] DreamO attempt:", res.error);
+        if (isZeroSecondsQuotaError(res.error)) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        }
+      }
+    }
+  }
+
+  // 3. Zero-key / exhausted-token fallback: Full-color, strict-alpha-gated Gemini Vision Compositor
+  try {
+    console.log("[DualCompose] Running full-color Gemini Vision fallback compositor...");
+    const composed = await runGeminiDirectedDualComposition({
+      image1DataUrl: cleanDataUrl1,
+      image2DataUrl: cleanDataUrl2,
+      img1Buf: buf1,
+      img2Buf: buf2,
+      person1Pose: req.person1Pose,
+      person2Pose: req.person2Pose,
+      interactionPreset: req.interactionPreset,
+      backgroundMode: req.backgroundMode,
+      scenePrompt: req.scenePrompt,
+      aspectRatio: req.aspectRatio,
+      hfToken: authTokens[0],
+      precomputedPlan: plan,
+    });
+
+    return {
+      ok: true,
+      imageUrl: composed.imageUrl,
+      source: "gemini-dual-compose",
+      provider: composed.provider,
+      enhancedPrompt: composed.enhancedPrompt,
+      suggestedVideoPrompt: composed.suggestedVideoPrompt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "gemini-dual-compose",
+      error: (err as Error)?.message || "تعذر دمج الصورتين في مشهد واحد.",
+    };
+  }
 }

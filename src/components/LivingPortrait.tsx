@@ -37,7 +37,11 @@ export default function LivingPortrait() {
   const [style, setStyle] = useState<VideoStyle>("cinematic");
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16">("1:1");
 
+  const [stagedVoice, setStagedVoice] = useState<string>("auto");
+  const [stagedDialectMode, setStagedDialectMode] = useState<string>("auto");
   const [generating, setGenerating] = useState(false);
+  const [progressPct, setProgressPct] = useState<number>(0);
+  const [hasAudioTrack, setHasAudioTrack] = useState<boolean>(false);
   const [generatedVideoUrl, setGeneratedVideoUrl] = useState<string | null>(null);
   const [generatedVideoBlob, setGeneratedVideoBlob] = useState<Blob | null>(null);
   const [savingToGallery, setSavingToGallery] = useState(false);
@@ -53,31 +57,52 @@ export default function LivingPortrait() {
   } | null>(null);
 
   useEffect(() => {
-    const staged = consumePendingStudioScene();
-    if (!staged) return;
-    if (staged.userPrompt) setUserPrompt(staged.userPrompt);
-    if (staged.speechText) setSpeechText(staged.speechText);
-    if (staged.duration) setDuration(staged.duration);
-    if (staged.cameraMotion) setCameraMotion(staged.cameraMotion as CameraMotion);
-    if (staged.style) setStyle(staged.style as VideoStyle);
-    if (staged.aspectRatio) setAspectRatio(staged.aspectRatio);
-    if (staged.portraitDataUrl) {
-      const dataUrl = staged.portraitDataUrl;
-      const img = new Image();
-      img.onload = () => {
-        imageRef.current = img;
-        setImageBase64(dataUrl);
-        setImageSrc(dataUrl);
-      };
-      img.onerror = () => {
-        setImageBase64(dataUrl);
-        setImageSrc(dataUrl);
-      };
-      img.src = dataUrl;
-    }
-    setStatusMessage(
-      `تم تحميل تفاصيل ${staged.sceneLabel || "المشهد"} من المخرج الذكي — القصة محفوظة في "المخرج والمونتاج" ✓`,
-    );
+    const applyStagedScene = (staged: ReturnType<typeof consumePendingStudioScene>) => {
+      if (!staged) return;
+      if (staged.userPrompt !== undefined) setUserPrompt(staged.userPrompt);
+      if (staged.speechText !== undefined) setSpeechText(staged.speechText);
+      if (staged.voice) setStagedVoice(staged.voice);
+      if (staged.dialectMode) setStagedDialectMode(staged.dialectMode);
+      if (staged.duration) setDuration(staged.duration);
+      if (staged.cameraMotion) setCameraMotion(staged.cameraMotion as CameraMotion);
+      if (staged.style) setStyle(staged.style as VideoStyle);
+      if (staged.aspectRatio) setAspectRatio(staged.aspectRatio);
+      setGeneratedVideoUrl(null);
+      setGeneratedVideoBlob(null);
+      setIsSavedToGallery(false);
+      setIsQuotaExhausted(false);
+      setFallbackOffer(null);
+
+      if (staged.portraitDataUrl) {
+        const dataUrl = staged.portraitDataUrl;
+        const img = new Image();
+        img.onload = () => {
+          imageRef.current = img;
+          setImageBase64(dataUrl);
+          setImageSrc(dataUrl);
+        };
+        img.onerror = () => {
+          setImageBase64(dataUrl);
+          setImageSrc(dataUrl);
+        };
+        img.src = dataUrl;
+      }
+      setStatusMessage(
+        staged.sceneLabel
+          ? `تم تحميل ${staged.sceneLabel} في محرك تحريك الفيديو Wan 2.2 ✓`
+          : `تم تحميل تفاصيل المشهد في محرك الفيديو — جاهز للتحريك ✓`,
+      );
+    };
+
+    applyStagedScene(consumePendingStudioScene());
+
+    const handleSceneEvent = () => {
+      applyStagedScene(consumePendingStudioScene());
+    };
+    window.addEventListener("auracraft:studio-scene-staged", handleSceneEvent);
+    return () => {
+      window.removeEventListener("auracraft:studio-scene-staged", handleSceneEvent);
+    };
   }, []);
 
   // --- File loading ---
@@ -238,6 +263,8 @@ export default function LivingPortrait() {
     if (!imageBase64 && !imageSrc) return;
     const activeDuration = durationOverride ?? duration;
     setGenerating(true);
+    setProgressPct(5);
+    setHasAudioTrack(false);
     setStatusMessage(null);
     setIsQuotaExhausted(false);
     setFallbackOffer(null);
@@ -292,9 +319,21 @@ export default function LivingPortrait() {
         userPrompt?.trim() ||
         "Animate this portrait with subtle lifelike motion, natural blinking and gentle breathing.";
 
-      // If speechText is provided, route via talking-portrait audio-capable gateway (per AGENTS.md)
+      let userHfToken = "";
+      try {
+        userHfToken = localStorage.getItem("auracraft_hf_token") || "";
+      } catch {
+        // ignore
+      }
+      const normalizedTokenHeader = userHfToken
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 8)
+        .join(",");
+
+      // If speechText is provided, route via talking-portrait audio-capable gateway with full HF token & motion settings
       if (speechText.trim()) {
-        setStatusMessage("جاري إنشاء فيديو متحدث مع نطق متزامن...");
+        setStatusMessage("جاري ترجمة التعليمات وتوليد الحركة والنطق المتزامن...");
         const normalizedImageForBackup = cleanBase64
           ? `data:${mimeType};base64,${cleanBase64}`
           : targetImage;
@@ -305,21 +344,52 @@ export default function LivingPortrait() {
             duration: activeDuration,
             aspectRatio,
             speechText: speechText.trim(),
+            voice: stagedVoice || "auto",
+            dialectMode: stagedDialectMode || "auto",
+            cameraMotion,
+            motionLevel,
+            style,
+            ...(normalizedTokenHeader ? { hfToken: normalizedTokenHeader } : {}),
           },
         });
 
         if (!backupStart.ok || !backupStart.id) {
-          setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
+          if (backupStart.fallbackAvailable) {
+            setFallbackOffer({
+              requestedDuration: backupStart.requestedDuration || activeDuration,
+              requestedGpuSeconds: backupStart.requestedGpuSeconds || 150,
+              availableGpuSeconds: backupStart.availableGpuSeconds || 0,
+              fallbackDuration: backupStart.fallbackDuration || 3,
+              fallbackGpuSeconds: backupStart.fallbackGpuSeconds || 85,
+            });
+            setGenerating(false);
+            setIsQuotaExhausted(false);
+            setStatusMessage(null);
+            return;
+          }
+          if (backupStart.isQuota) {
+            setIsQuotaExhausted(true);
+            setStatusMessage(
+              "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+            );
+          } else if (backupStart.isZeroGpuUnavailable) {
+            setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
+          } else {
+            setStatusMessage(backupStart.error || "تعذر بدء توليد الفيديو الصوتي.");
+          }
           setGenerating(false);
           return;
         }
 
         let attempts = 0;
-        const maxAttempts = 60;
+        const maxAttempts = 90;
         while (attempts < maxAttempts) {
           await new Promise((r) => setTimeout(r, 3000));
           attempts++;
           const st = await checkBackupVideo({ data: { id: backupStart.id } });
+          if (typeof st.progress === "number") {
+            setProgressPct(st.progress);
+          }
           if (st.status === "completed" && st.videoUrl) {
             let videoBlob: Blob | undefined;
             let finalVideoUrl = st.videoUrl;
@@ -333,8 +403,14 @@ export default function LivingPortrait() {
               // Ignore
             }
             if (videoBlob) setGeneratedVideoBlob(videoBlob);
+            setHasAudioTrack(Boolean(st.hasAudio));
             setGeneratedVideoUrl(finalVideoUrl);
-            setStatusMessage("تم توليد الفيديو المتحدث بنجاح!");
+            setProgressPct(100);
+            setStatusMessage(
+              st.hasAudio
+                ? "تم توليد الفيديو المتحدث بالصوت والحركة بنجاح ✓"
+                : "تم توليد الفيديو بنجاح ✓",
+            );
             try {
               await saveGeneratedVideo({
                 video_url: finalVideoUrl,
@@ -355,6 +431,7 @@ export default function LivingPortrait() {
             return;
           }
           if (st.status === "failed") {
+            if (st.isQuota) setIsQuotaExhausted(true);
             setStatusMessage(st.error || "تعذر إكمال توليد الفيديو المتحدث.");
             setGenerating(false);
             return;
@@ -366,18 +443,6 @@ export default function LivingPortrait() {
       }
 
       // 1. Start job asynchronously via /api/video/start
-      let userHfToken = "";
-      try {
-        userHfToken = localStorage.getItem("auracraft_hf_token") || "";
-      } catch {
-        // ignore
-      }
-      const normalizedTokenHeader = userHfToken
-        .split(/[\s,;]+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length >= 8)
-        .join(",");
-
       const startRes = await fetch("/api/video/start", {
         method: "POST",
         headers: {
@@ -436,9 +501,9 @@ export default function LivingPortrait() {
 
       const operationName = startData.operationName;
 
-      // 2. Poll /api/video/status up to 60 attempts * 3000ms = 180s
+      // 2. Poll /api/video/status up to 90 attempts * 3000ms = 270s
       let attempts = 0;
-      const maxAttempts = 60;
+      const maxAttempts = 90;
       let videoSuccess = false;
 
       while (attempts < maxAttempts) {
@@ -452,6 +517,9 @@ export default function LivingPortrait() {
         });
 
         const statusData = await statusRes.json();
+        if (typeof statusData.progress === "number") {
+          setProgressPct(statusData.progress);
+        }
 
         if (statusData.error) {
           const isQuota = statusData.isQuota || statusData.errorCode === "QUOTA_EXHAUSTED";
@@ -480,6 +548,7 @@ export default function LivingPortrait() {
             const finalVideoUrl = URL.createObjectURL(videoBlob);
             setGeneratedVideoBlob(videoBlob);
             setGeneratedVideoUrl(finalVideoUrl);
+            setProgressPct(100);
             setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
             videoSuccess = true;
 
@@ -595,8 +664,15 @@ export default function LivingPortrait() {
                 playsInline
                 className="h-full w-full object-contain"
               />
-              <div className="absolute top-4 left-4 flex items-center gap-2 rounded-lg bg-emerald-950/80 px-3 py-1.5 font-mono text-xs text-emerald-400 border border-emerald-500/30">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Wan 2.2 AI Video
+              <div className="absolute top-4 left-4 flex items-center gap-2">
+                <div className="flex items-center gap-2 rounded-lg bg-emerald-950/80 px-3 py-1.5 font-mono text-xs text-emerald-400 border border-emerald-500/30">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Wan 2.2 AI Video
+                </div>
+                {hasAudioTrack && (
+                  <div className="flex items-center gap-1.5 rounded-lg bg-indigo-950/85 px-2.5 py-1.5 text-[11px] font-bold text-indigo-300 border border-indigo-500/40">
+                    <span>🔊 نطق وصوت مدمج</span>
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -621,10 +697,20 @@ export default function LivingPortrait() {
             <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-20">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-400" />
               <p className="text-xs font-mono font-bold text-slate-200">
-                Generating authentic video via Wan 2.2...
+                {progressPct >= 92 && speechText.trim()
+                  ? `دمج الصوت والنطق المتزامن... ${progressPct}%`
+                  : `Generating authentic video via Wan 2.2... ${progressPct}%`}
               </p>
+              <div className="w-48 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-indigo-500 transition-all duration-300"
+                  style={{ width: `${Math.max(5, progressPct)}%` }}
+                />
+              </div>
               <p className="text-[11px] text-slate-400 text-center max-w-xs px-4">
-                Executing diffusion pipeline on Hugging Face ZeroGPU
+                {speechText.trim()
+                  ? "ترجمة الحركة للإنجليزية + تشغيل Wan 2.2 + توليد الصوت ودمج الشفاه"
+                  : "Executing diffusion pipeline on Hugging Face ZeroGPU"}
               </p>
             </div>
           )}
