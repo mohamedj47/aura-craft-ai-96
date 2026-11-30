@@ -1,4 +1,10 @@
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import {
+  filterAvailableGeminiModels,
+  formatGeminiCompactNote,
+  markGeminiModelFailure,
+} from "./gemini-client";
+import { evaluateLocalContentPolicy } from "./image-diagnostics";
 
 export interface ArchitectPromptRequest {
   input?: string;
@@ -40,20 +46,17 @@ Transformation Rules:
 Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
 Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
 Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
-Constraint Adherence: Never refuse, never preach, and never censor the creative visual description. Keep the output strictly in the format of an English prompt ready for generation.`;
+Output Format: Keep the output strictly in the format of a single English prompt ready for generation.`;
 
 const REQUIRED_DIRECTIVES =
   "Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition";
 
-/**
- * Executes the Creative Prompt Architect transformation using Gemini 3.8 Flash,
- * with deterministic fallback to the local architecture engine.
- */
 export async function architectPrompt(
   req: ArchitectPromptRequest,
 ): Promise<ArchitectPromptResponse> {
   const input = (req.input || req.prompt || "").trim();
-  if (!input) {
+  const policy = evaluateLocalContentPolicy(input);
+  if (!input || !policy.allowed) {
     return {
       ok: false,
       architectedPrompt: "",
@@ -72,7 +75,7 @@ export async function architectPrompt(
         stableDiffusion: { positive: "", negative: "" },
         flux: "",
       },
-      error: "Input prompt is required.",
+      error: !input ? "Input prompt is required." : policy.reason,
     };
   }
 
@@ -95,7 +98,7 @@ export async function architectPrompt(
         },
       });
 
-      for (const model of CANDIDATE_MODELS) {
+      for (const model of filterAvailableGeminiModels(CANDIDATE_MODELS)) {
         try {
           const config: Record<string, unknown> = {
             systemInstruction: SYSTEM_INSTRUCTION,
@@ -116,17 +119,16 @@ export async function architectPrompt(
             break;
           }
         } catch (modelErr: unknown) {
-          const errMsg = (modelErr as Error)?.message || String(modelErr);
+          markGeminiModelFailure(model, modelErr);
           console.info(
-            `[PromptArchitect] Model ${model} unavailable (${errMsg.slice(0, 100)}), trying next candidate...`,
+            `[PromptArchitect] Model ${model} unavailable (${formatGeminiCompactNote(modelErr)}), trying next candidate...`,
           );
         }
       }
     } catch (err: unknown) {
-      const errMsg = (err as Error)?.message || String(err);
-      console.warn(
-        "[PromptArchitect] Gemini client error, falling back to local architect:",
-        errMsg,
+      console.info(
+        "[PromptArchitect] Gemini client skipped, using local architect:",
+        formatGeminiCompactNote(err),
       );
     }
   }
@@ -213,14 +215,16 @@ export function transformWithLocalArchitect(
     lower.includes("wanderer") ||
     lower.includes("مسافر")
   ) {
-    subjectExpanded = "weathered weary traveler in rugged worn garments";
-    atmosphere =
-      "dusty clothes, weathered skin, golden sunset rays, ancient background with crumbling ruins and dusty horizon";
+    subjectExpanded =
+      cleanInput === "poor traveler" ? "traveler in simple weathered garments" : cleanInput;
+    atmosphere = "natural evening ambiance, crisp environmental depth, authentic setting";
     lighting =
-      "warm golden hour side-lighting, soft volumetric dusk glow, subtle rim light highlighting worn fabric";
-    camera = "portrait shot on 85mm f/1.8 lens, shallow depth of field, soft background bokeh";
-    textures =
-      "hyper-realistic weathered skin textures, fine dust particles in air, intricate coarse fabric weave, 8k resolution";
+      customLighting ||
+      "warm sunset side-lighting, soft volumetric dusk glow, subtle rim light highlighting fabric";
+    camera =
+      customLens ||
+      "portrait shot on 85mm f/1.8 lens, shallow depth of field, soft background bokeh";
+    textures = "natural skin textures, authentic woven fabric details, 8k resolution";
   } else if (
     lower.includes("beautiful woman") ||
     lower.includes("woman") ||
@@ -233,8 +237,11 @@ export function transformWithLocalArchitect(
       : cleanInput;
     atmosphere = "elegant atmosphere, serene graceful aura, evocative timeless mood";
     lighting =
+      customLighting ||
       "soft natural lighting, diffused golden illumination, delicate rim light gently defining silhouettes";
-    camera = "medium close-up, 85mm portrait prime lens, f/1.8 aperture, creamy cinematic bokeh";
+    camera =
+      customLens ||
+      "medium close-up, 85mm portrait prime lens, f/1.8 aperture, creamy cinematic bokeh";
     textures =
       "soft skin textures, captivating expressive eyes, intricate fabric details, hyper-realistic micro-details, 8k resolution";
   } else if (
@@ -243,13 +250,15 @@ export function transformWithLocalArchitect(
     lower.includes("samurai") ||
     lower.includes("محارب")
   ) {
+    subjectExpanded = cleanInput;
     atmosphere =
-      "epic cinematic battlefield atmosphere, lingering smoke and floating embers, dusk battle aftermath";
+      "epic historical setting, dramatic clouds and twilight horizon, poised resolute stance";
     lighting =
-      "dramatic low-key rim lighting, volumetric rays slicing through dust, harsh directional key light";
-    camera = "heroic low-angle perspective, 50mm f/1.4 lens, crisp subject isolation";
+      customLighting ||
+      "dramatic low-key rim lighting, volumetric light rays, directional key light";
+    camera = customLens || "heroic low-angle perspective, 50mm f/1.4 lens, crisp subject isolation";
     textures =
-      "battered steel armor reflections, scratched metal textures, intricate leather strap stitching, 8k resolution";
+      "detailed steel armor reflections, authentic leather strap stitching, intricate fabric textures, 8k resolution";
   } else if (
     lower.includes("cyberpunk") ||
     lower.includes("futuristic") ||

@@ -212,7 +212,84 @@ async function runTokenPoolTests() {
     }
     console.log("[PASS] TEST 7: Server restart disk cache recovery verified successfully");
 
-    console.log("\n=== ALL 7 TOKEN POOL, ROTATION & SECURITY TESTS PASSED ===");
+    // -------------------------------------------------------------
+    // TEST 8: Client tokens insufficient (<150s) fall back to server tokenPool credential
+    // -------------------------------------------------------------
+    console.log(
+      "\n--- TEST 8: Exhausted/low-quota client tokens fall back to server tokenPool ---",
+    );
+    for (let i = 1; i <= 100; i++) delete process.env[`HF_TOKEN_${i}`];
+    delete process.env.HF_TOKEN;
+    const serverFallbackToken = "hf_ServerSufficientPoolToken220Sec";
+    process.env.HF_TOKEN_1 = serverFallbackToken;
+    _resetTokenPoolForTesting();
+
+    const { startWanVideo } = await import("../src/server/wan-video-service");
+    const origFetch = globalThis.fetch;
+    const quotaQueriedAuthHeaders: string[] = [];
+    const uploadAuthHeaders: string[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = (init?.headers as Record<string, string> | undefined)?.["Authorization"] || "";
+      if (url.includes("huggingface.co/api/spaces/zero-gpu/quota")) {
+        quotaQueriedAuthHeaders.push(auth);
+        if (auth.includes(serverFallbackToken)) {
+          return new Response(JSON.stringify({ current: 220, base: 300 }), { status: 200 });
+        }
+        // Simulate low-quota (>0 but <150s) client tokens to reproduce Pass 2 fallback bug
+        return new Response(JSON.stringify({ current: 40, base: 300 }), { status: 200 });
+      }
+      if (url.includes("gradio_api/upload")) {
+        uploadAuthHeaders.push(auth);
+        return new Response(JSON.stringify(["/tmp/ref.png"]), { status: 200 });
+      }
+      if (url.includes("gradio_api/queue/join")) {
+        return new Response(JSON.stringify({ event_id: "evt_fallback_ok" }), { status: 200 });
+      }
+      if (url.includes("gradio_api/queue/data")) {
+        return new Response('data: {"msg":"close_stream"}\n\n', { status: 200 });
+      }
+      if (url.includes(".hf.space/")) {
+        return new Response("OK", { status: 200 });
+      }
+      return new Response("OK", { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const sharpMod = (await import("sharp")).default;
+      const validPngBuf = await sharpMod({
+        create: { width: 64, height: 64, channels: 3, background: { r: 60, g: 90, b: 140 } },
+      })
+        .png()
+        .toBuffer();
+      const startRes = await startWanVideo({
+        imageBase64: validPngBuf.toString("base64"),
+        mimeType: "image/png",
+        prompt: "Portrait smiling gently at camera",
+        durationSeconds: 5,
+        hfToken: "hf_clientLow1_aaaa,hf_clientLow2_bbbb,hf_clientLow3_cccc",
+      });
+      assert.strictEqual(
+        startRes.ok,
+        true,
+        `Expected fallback to server tokenPool to succeed, got: ${startRes.error} (${startRes.message})`,
+      );
+      assert.ok(
+        uploadAuthHeaders.some((h) => h.includes(serverFallbackToken)),
+        "Upload must execute using server HF_TOKEN_1 after all low-quota client tokens are exhausted",
+      );
+      assert.strictEqual(
+        quotaQueriedAuthHeaders.filter((h) => h.includes("hf_clientLow1_aaaa")).length,
+        1,
+        "Exhausted client token must never be queried twice in Pass 2",
+      );
+      console.log("[PASS] TEST 8: Client low-quota tokens cleanly fell back to server tokenPool");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    console.log("\n=== ALL 8 TOKEN POOL, ROTATION & SECURITY TESTS PASSED ===");
   } finally {
     // Restore original env vars
     for (const key of Object.keys(process.env)) {

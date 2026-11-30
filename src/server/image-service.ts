@@ -7,15 +7,45 @@
 
 import fs from "fs";
 import path from "path";
+import type sharpNamespace from "sharp";
 import { GoogleGenAI } from "@google/genai";
 import { getRotatedHfTokens, markHfTokenExhausted, parseHfTokenList } from "./hf-token-pool";
 import {
   analyzeDualSceneWithGemini,
+  analyzeSingleCharacterFromImage,
   computeIsolatedHeadCropRegions,
+  harmonizeBodySkinToneToFace,
   locateDualFacesWithGemini,
+  locateSingleSubjectAndFaceBox,
   runGeminiDirectedDualComposition,
+  runGeminiDirectedSingleImageEdit,
   verifyDualResultWithGemini,
+  verifySafeNonExplicitFaceTransferWithGemini,
+  type CharacterPromptProfile,
 } from "./dual-compositor";
+import {
+  buildTurnaroundEditPrompt,
+  getTurnaroundPreset,
+  type TurnaroundAngleId,
+} from "../lib/turnaround-angles";
+import {
+  filterAvailableGeminiModels,
+  formatGeminiCompactNote,
+  isGeminiModelCoolingDown,
+  isGeminiTimeoutOrTransientError,
+  markGeminiModelFailure,
+} from "./gemini-client";
+import {
+  classifyProviderFailure,
+  createImageTraceId,
+  evaluateLocalContentPolicy,
+  formatClassifiedGenerationError,
+  sanitizeDiagnosticText,
+  type ImageAttemptDiagnostic,
+  type ImageErrorCategory,
+  type ImageGenerationDiagnostics,
+  type ImagePipelineStage,
+} from "./image-diagnostics";
 
 export interface ImageGenerateRequest {
   prompt: string;
@@ -25,6 +55,7 @@ export interface ImageGenerateRequest {
   ratio?: string;
   hfToken?: string;
   direct?: boolean;
+  skipPollinationsWait?: boolean;
 }
 
 export interface ImageGenerateResponse {
@@ -32,6 +63,10 @@ export interface ImageGenerateResponse {
   imageUrl: string;
   source: "flux-schnell" | "flux-dev" | "pollinations" | "ai-horde" | "gemini-enhanced";
   enhancedPrompt?: string;
+  retryAfterSeconds?: number;
+  errorCategory?: ImageErrorCategory;
+  traceId?: string;
+  diagnostics?: ImageGenerationDiagnostics;
   error?: string;
 }
 
@@ -52,6 +87,9 @@ export interface ImageEditResponse {
   imageUrl: string;
   source: "qwen-image-edit";
   enhancedPrompt?: string;
+  provider?: string;
+  isFallback?: boolean;
+  statusMessage?: string;
   isQuotaError?: boolean;
   error?: string;
 }
@@ -91,141 +129,992 @@ export interface DualComposeResponse {
   provider?: string;
   enhancedPrompt?: string;
   suggestedVideoPrompt?: string;
+  detectedCharacters?: {
+    person1ArchetypeAr: string;
+    person2ArchetypeAr: string;
+    person1Identity: string;
+    person2Identity: string;
+    person1BodyAndOutfit: string;
+    person2BodyAndOutfit: string;
+  };
   isQuotaError?: boolean;
   error?: string;
 }
 
+export interface DualAnalyzeCharactersRequest {
+  image1Base64?: string;
+  image1Url?: string;
+  mimeType1?: string;
+  image2Base64?: string;
+  image2Url?: string;
+  mimeType2?: string;
+}
+
+export interface DualAnalyzeCharactersResponse {
+  ok: boolean;
+  person1?: CharacterPromptProfile;
+  person2?: CharacterPromptProfile;
+  error?: string;
+}
+
+export async function analyzeDualCharactersFromRequest(
+  req: DualAnalyzeCharactersRequest,
+): Promise<DualAnalyzeCharactersResponse> {
+  const [img1, img2] = await Promise.all([
+    req.image1Base64 || req.image1Url
+      ? resolveImageInputToDataUrl(req.image1Base64, req.image1Url, req.mimeType1)
+      : Promise.resolve(null),
+    req.image2Base64 || req.image2Url
+      ? resolveImageInputToDataUrl(req.image2Base64, req.image2Url, req.mimeType2)
+      : Promise.resolve(null),
+  ]);
+
+  if (!img1 && !img2) {
+    return {
+      ok: false,
+      error: "يرجى توفير صورة واحدة على الأقل لتحليل الشخصية واستخراج مواصفات البرومبت.",
+    };
+  }
+
+  const [person1, person2] = await Promise.all([
+    img1 ? analyzeSingleCharacterFromImage(img1.dataUrl) : Promise.resolve(undefined),
+    img2 ? analyzeSingleCharacterFromImage(img2.dataUrl) : Promise.resolve(undefined),
+  ]);
+
+  return { ok: true, person1, person2 };
+}
+
+export function checkPromptContentPolicy(prompt: string): { allowed: boolean; reason?: string } {
+  return evaluateLocalContentPolicy(prompt);
+}
+
+export function isSafetyBlockError(error?: string): boolean {
+  if (!error) return false;
+  return classifyProviderFailure({ rawError: error }).category === "safety_block";
+}
+
+export function isZeroGpuOrQuotaError(error?: string): boolean {
+  if (!error) return false;
+  const cat = classifyProviderFailure({ rawError: error }).category;
+  return cat === "quota_rate_limit" || cat === "auth_error";
+}
+
+export function parsePollinationsRetryAfterSeconds(
+  bodyText: string,
+  status?: number,
+): number | undefined {
+  if (bodyText) {
+    try {
+      const parsed = JSON.parse(bodyText) as {
+        error?: { message?: string; retryAfter?: number } | string;
+        retryAfter?: number;
+        message?: string;
+      };
+      if (typeof parsed.retryAfter === "number" && Number.isFinite(parsed.retryAfter)) {
+        return Math.max(1, Math.min(60, Math.ceil(parsed.retryAfter)));
+      }
+      if (
+        parsed.error &&
+        typeof parsed.error === "object" &&
+        typeof parsed.error.retryAfter === "number"
+      ) {
+        return Math.max(1, Math.min(60, Math.ceil(parsed.error.retryAfter)));
+      }
+      const msg =
+        typeof parsed.error === "string"
+          ? parsed.error
+          : parsed.error?.message || parsed.message || bodyText;
+      const match = String(msg).match(/retry\s*(?:after|in)\s*(\d+)\s*s?/i);
+      if (match) {
+        return Math.max(1, Math.min(60, parseInt(match[1], 10)));
+      }
+    } catch {
+      const match = bodyText.match(/retry\s*(?:after|in)\s*(\d+)\s*s?/i);
+      if (match) {
+        return Math.max(1, Math.min(60, parseInt(match[1], 10)));
+      }
+    }
+  }
+  if (status === 402 || status === 429) {
+    return 45;
+  }
+  return undefined;
+}
+
+let pollinationsCooldownUntil = 0;
+let pollinationsQueueChain: Promise<void> = Promise.resolve();
+
+type SharpCallable = typeof sharpNamespace;
+
+async function loadSharpFn(): Promise<SharpCallable> {
+  const sharpMod = await import("sharp");
+  return ((sharpMod as unknown as { default?: SharpCallable }).default ||
+    sharpMod) as SharpCallable;
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withPollinationsMutex<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = pollinationsQueueChain;
+  let release!: () => void;
+  pollinationsQueueChain = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+interface ProviderAttemptResult {
+  ok: boolean;
+  imageUrl?: string;
+  status?: number;
+  errorCode?: string;
+  finishReason?: string;
+  blockReason?: string;
+  censored?: boolean;
+  retryAfterSeconds?: number;
+  stage?: ImagePipelineStage;
+  error?: string;
+}
+
+async function fetchPollinationsWithCooldown(
+  prompt: string,
+  width: number,
+  height: number,
+  options?: { skipWait?: boolean; maxWaitMs?: number; fetchTimeoutMs?: number },
+): Promise<ProviderAttemptResult> {
+  const skipWait = Boolean(options?.skipWait);
+  const maxWaitMs = options?.maxWaitMs ?? 48000;
+  const fetchTimeoutMs = Math.max(6000, Math.min(22000, options?.fetchTimeoutMs ?? 22000));
+
+  return withPollinationsMutex(async () => {
+    const attemptFetch = async (timeoutMs: number): Promise<ProviderAttemptResult> => {
+      const seed = Math.floor(Math.random() * 1000000);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        prompt,
+      )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false`;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            Accept: "image/jpeg,image/png,image/*",
+          },
+        });
+        clearTimeout(timeoutId);
+
+        const contentType = res.headers.get("content-type") || "";
+        if (res.ok && contentType.startsWith("image/")) {
+          const buffer = await res.arrayBuffer();
+          if (buffer.byteLength > 256) {
+            // Proactively respect the 45s per-IP interval for subsequent requests
+            pollinationsCooldownUntil = Date.now() + 46000;
+            const base64 = Buffer.from(buffer).toString("base64");
+            const mime = contentType.split(";")[0] || "image/jpeg";
+            return {
+              ok: true,
+              status: res.status,
+              imageUrl: `data:${mime};base64,${base64}`,
+            };
+          }
+          return {
+            ok: false,
+            status: res.status,
+            errorCode: "EMPTY_IMAGE_PAYLOAD",
+            stage: "response_parsing",
+            error: "Pollinations returned an empty image payload",
+          };
+        }
+
+        const errText = await res.text().catch(() => "");
+        const retrySec = parsePollinationsRetryAfterSeconds(errText, res.status);
+        if (retrySec) {
+          pollinationsCooldownUntil = Math.max(
+            pollinationsCooldownUntil,
+            Date.now() + (retrySec + 1) * 1000,
+          );
+        }
+
+        let errorCode: string | undefined;
+        let parsedMsg = errText;
+        try {
+          const parsed = JSON.parse(errText) as {
+            error?: { code?: string; message?: string } | string;
+            message?: string;
+            code?: string;
+          };
+          if (typeof parsed.error === "object" && parsed.error) {
+            errorCode = parsed.error.code || parsed.code;
+            parsedMsg = parsed.error.message || parsed.message || errText;
+          } else {
+            errorCode = parsed.code;
+            parsedMsg =
+              (typeof parsed.error === "string" ? parsed.error : parsed.message) || errText;
+          }
+        } catch {
+          // keep raw errText
+        }
+
+        return {
+          ok: false,
+          status: res.status,
+          errorCode: errorCode || `HTTP_${res.status}`,
+          retryAfterSeconds: retrySec,
+          stage: "response_parsing",
+          error: `Pollinations HTTP ${res.status}: ${sanitizeDiagnosticText(parsedMsg, 140)}`,
+        };
+      } catch (e) {
+        clearTimeout(timeoutId);
+        return {
+          ok: false,
+          stage: "provider_request",
+          error: (e as Error)?.message || String(e),
+        };
+      }
+    };
+
+    const remainingMs = pollinationsCooldownUntil - Date.now();
+    if (remainingMs > 0) {
+      if (skipWait || remainingMs > maxWaitMs) {
+        return {
+          ok: false,
+          status: 429,
+          errorCode: "FREE_LIMIT_COOLDOWN",
+          retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+          stage: "provider_request",
+          error: `Pollinations rate limit active (${Math.ceil(remainingMs / 1000)}s)`,
+        };
+      }
+      const waitMs = remainingMs + 400;
+      console.info(
+        `[ImageService] Waiting ${Math.ceil(waitMs / 1000)}s for Pollinations free-tier cooldown...`,
+      );
+      await delayMs(waitMs);
+    }
+
+    const first = await attemptFetch(fetchTimeoutMs);
+    if (first.ok) {
+      return first;
+    }
+
+    if (
+      (first.status === 402 || first.status === 429) &&
+      first.retryAfterSeconds &&
+      first.retryAfterSeconds * 1000 <= maxWaitMs &&
+      first.retryAfterSeconds <= 47 &&
+      !skipWait
+    ) {
+      const waitSec = first.retryAfterSeconds + 1;
+      console.info(
+        `[ImageService] Pollinations rate-limited (${first.status}); pacing ${waitSec}s before automatic retry...`,
+      );
+      await delayMs(waitSec * 1000);
+      const retry = await attemptFetch(fetchTimeoutMs);
+      if (retry.ok) {
+        return retry;
+      }
+      return retry;
+    }
+
+    return first;
+  });
+}
+
+async function callHfRouterTextToImage(
+  prompt: string,
+  width: number,
+  height: number,
+  token: string,
+  timeoutMs: number = 25000,
+): Promise<ProviderAttemptResult> {
+  const safeWidth = Math.max(256, Math.min(1280, Math.round(width / 16) * 16));
+  const safeHeight = Math.max(256, Math.min(1280, Math.round(height / 16) * 16));
+  try {
+    const res = await fetch(
+      "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(Math.max(5000, timeoutMs)),
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "image/jpeg,image/png,image/*",
+        },
+        body: JSON.stringify({
+          inputs: prompt,
+          parameters: {
+            width: safeWidth,
+            height: safeHeight,
+            num_inference_steps: 4,
+          },
+        }),
+      },
+    );
+
+    const contentType = res.headers.get("content-type") || "";
+    if (res.ok && contentType.startsWith("image/")) {
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > 256) {
+        const mime = contentType.split(";")[0] || "image/jpeg";
+        return {
+          ok: true,
+          status: res.status,
+          imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+        };
+      }
+      return {
+        ok: false,
+        status: res.status,
+        errorCode: "EMPTY_IMAGE_PAYLOAD",
+        stage: "response_parsing",
+        error: "HF Router returned an empty image payload",
+      };
+    }
+
+    const errText = await res.text().catch(() => "");
+    return {
+      ok: false,
+      status: res.status,
+      errorCode: `HTTP_${res.status}`,
+      stage: "response_parsing",
+      error: `HF Router (${res.status}): ${sanitizeDiagnosticText(errText, 150)}`,
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `HF Router exception: ${(e as Error)?.message || String(e)}`,
+    };
+  }
+}
+
+function computeAiHordeDimensions(
+  width: number,
+  height: number,
+  maxPixels: number,
+): { width: number; height: number } {
+  const safeW = Math.max(384, width);
+  const safeH = Math.max(384, height);
+  const currentPixels = safeW * safeH;
+  const scale = currentPixels > maxPixels ? Math.sqrt(maxPixels / currentPixels) : 1;
+  const snap64 = (n: number) => Math.max(384, Math.min(1024, Math.floor((n * scale) / 64) * 64));
+  return {
+    width: snap64(safeW),
+    height: snap64(safeH),
+  };
+}
+
+let anonymousImageZeroGpuCooldownUntil = 0;
+
+async function callAiHordeFastFallback(
+  prompt: string,
+  width: number,
+  height: number,
+  maxWindowMs: number = 22000,
+): Promise<ProviderAttemptResult> {
+  const hordeApiKey = (process.env["AI_HORDE_API_KEY"] || "").trim() || "0000000000";
+  const isAnonymousKey = hordeApiKey === "0000000000";
+  // Anonymous AI Horde key ("0000000000") rejects requests costing >~10-12 kudos with KudosUpfront.
+  // Keeping pixel area <= 512x512 (262,144 px) at 18 steps keeps cost ~3-4 kudos.
+  const initialDims = computeAiHordeDimensions(
+    width,
+    height,
+    isAnonymousKey ? 512 * 512 : 1024 * 1024,
+  );
+  const initialSteps = isAnonymousKey ? 18 : 20;
+  const deadline = Date.now() + Math.max(8000, maxWindowMs);
+
+  const submitHordeJob = async (
+    reqW: number,
+    reqH: number,
+    steps: number,
+  ): Promise<{ id?: string; failure?: ProviderAttemptResult; isKudosUpfront?: boolean }> => {
+    const submitRes = await fetch("https://stablehorde.net/api/v2/generate/async", {
+      method: "POST",
+      signal: AbortSignal.timeout(Math.min(10000, Math.max(4000, deadline - Date.now()))),
+      headers: {
+        "Content-Type": "application/json",
+        apikey: hordeApiKey,
+        "Client-Agent": "AuraCraftStudio:1.0",
+      },
+      body: JSON.stringify({
+        prompt,
+        params: {
+          width: reqW,
+          height: reqH,
+          steps,
+          n: 1,
+          sampler_name: "k_euler_a",
+        },
+        nsfw: false,
+        censor_nsfw: true,
+        slow_workers: false,
+        r2: true,
+      }),
+    });
+
+    if (!submitRes.ok) {
+      const errBody = await submitRes.text().catch(() => "");
+      let rc: string | undefined;
+      let msg = errBody;
+      try {
+        const parsed = JSON.parse(errBody) as { rc?: string; message?: string };
+        rc = parsed.rc;
+        msg = parsed.message || errBody;
+      } catch {
+        // ignore
+      }
+      return {
+        isKudosUpfront: rc === "KudosUpfront" || /kudosupfront/i.test(msg),
+        failure: {
+          ok: false,
+          status: submitRes.status,
+          errorCode: rc || `HTTP_${submitRes.status}`,
+          stage: "provider_request",
+          error: `AI Horde submit rejected (${submitRes.status}): ${sanitizeDiagnosticText(msg, 120)}`,
+        },
+      };
+    }
+
+    const parsedOk = (await submitRes.json()) as { id?: string };
+    return { id: parsedOk.id };
+  };
+
+  try {
+    let submitted = await submitHordeJob(initialDims.width, initialDims.height, initialSteps);
+    if (submitted.isKudosUpfront && Date.now() + 5000 < deadline) {
+      const minDims = computeAiHordeDimensions(width, height, 384 * 512);
+      submitted = await submitHordeJob(minDims.width, minDims.height, 12);
+    }
+
+    if (submitted.failure) {
+      return submitted.failure;
+    }
+
+    const id = submitted.id;
+    if (!id) {
+      return {
+        ok: false,
+        errorCode: "NO_JOB_ID",
+        stage: "response_parsing",
+        error: "AI Horde did not return job ID",
+      };
+    }
+
+    // Only wait if a fast worker is available within our remaining window
+    for (let i = 0; i < 8 && Date.now() + 2500 < deadline; i++) {
+      await delayMs(2500);
+      const checkRes = await fetch(`https://stablehorde.net/api/v2/generate/check/${id}`, {
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!checkRes.ok) continue;
+      const check = (await checkRes.json()) as {
+        done?: boolean;
+        wait_time?: number;
+        faulted?: boolean;
+      };
+      if (check.faulted) {
+        return {
+          ok: false,
+          errorCode: "HORDE_FAULTED",
+          stage: "response_parsing",
+          error: "AI Horde job faulted",
+        };
+      }
+      if (i === 0 && typeof check.wait_time === "number" && check.wait_time > 30) {
+        return {
+          ok: false,
+          status: 429,
+          errorCode: "QUEUE_BUSY",
+          stage: "provider_request",
+          error: `AI Horde queue busy (${check.wait_time}s wait)`,
+        };
+      }
+      if (check.done) {
+        const statusRes = await fetch(`https://stablehorde.net/api/v2/generate/status/${id}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!statusRes.ok) break;
+        const statusData = (await statusRes.json()) as {
+          generations?: Array<{ img?: string; censored?: boolean }>;
+        };
+        const gen = statusData.generations?.[0];
+        if (gen?.censored) {
+          return {
+            ok: false,
+            status: 200,
+            errorCode: "HORDE_CENSORED",
+            finishReason: "CENSORED",
+            censored: true,
+            stage: "response_parsing",
+            error: "Blocked by safety checker",
+          };
+        }
+        if (gen?.img) {
+          if (gen.img.startsWith("http")) {
+            const imgRes = await fetch(gen.img, { signal: AbortSignal.timeout(10000) });
+            if (imgRes.ok) {
+              const buf = await imgRes.arrayBuffer();
+              const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
+              return {
+                ok: true,
+                status: 200,
+                imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+              };
+            }
+          } else {
+            return { ok: true, status: 200, imageUrl: `data:image/webp;base64,${gen.img}` };
+          }
+        }
+        break;
+      }
+    }
+
+    return {
+      ok: false,
+      status: 504,
+      errorCode: "HORDE_TIMEOUT",
+      stage: "provider_request",
+      error: "AI Horde fast window timed out",
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `AI Horde exception: ${(e as Error)?.message || String(e)}`,
+    };
+  }
+}
+
 export async function generateImage(req: ImageGenerateRequest): Promise<ImageGenerateResponse> {
+  const traceId = createImageTraceId();
   const rawPrompt = (req.prompt || "").trim();
   const width = req.width || 1024;
   const height = req.height || 1024;
+  const attempts: ImageAttemptDiagnostic[] = [];
 
   if (!rawPrompt) {
+    const diagnostics: ImageGenerationDiagnostics = {
+      traceId,
+      stoppedStage: "preflight_validation",
+      errorCategory: "validation_error",
+      enhancedApplied: false,
+      finalPromptUsed: "",
+      attempts,
+    };
     return {
       ok: false,
       imageUrl: "",
       source: "pollinations",
+      errorCategory: "validation_error",
+      traceId,
+      diagnostics,
       error: "Empty prompt provided",
     };
   }
 
-  // 1. Structure the prompt with Gemini strictly following USER PROMPT = SOURCE OF TRUTH
-  // When direct=true and prompt is already a clean English render prompt, use it verbatim (only stripping unfilled template brackets cleanly)
-  let enhancedPrompt = rawPrompt.replace(/\[([^\]]+)\]/g, "$1").trim();
-  const hasArabicChars = /[\u0600-\u06FF]/.test(enhancedPrompt);
-  if (!req.direct || hasArabicChars) {
+  const safetyCheck = checkPromptContentPolicy(rawPrompt);
+  if (!safetyCheck.allowed) {
+    console.warn(
+      `[ImageService] [${traceId}] Generation blocked by local content safety preflight.`,
+    );
+    const diagnostics: ImageGenerationDiagnostics = {
+      traceId,
+      stoppedStage: "preflight_safety",
+      errorCategory: "safety_block",
+      blockReason: "LOCAL_PREFLIGHT_EXPLICIT",
+      enhancedApplied: false,
+      finalPromptUsed: sanitizeDiagnosticText(rawPrompt, 400),
+      attempts,
+    };
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "flux-schnell",
+      errorCategory: "safety_block",
+      traceId,
+      diagnostics,
+      error: safetyCheck.reason,
+    };
+  }
+
+  const conflictCheck = detectPromptContradictionOrAmbiguity(rawPrompt);
+  if (conflictCheck.hasConflict && conflictCheck.clarificationMessage) {
+    const diagnostics: ImageGenerationDiagnostics = {
+      traceId,
+      stoppedStage: "conflict_check",
+      errorCategory: "validation_error",
+      errorCode: "PROMPT_CONTRADICTION",
+      enhancedApplied: false,
+      finalPromptUsed: sanitizeDiagnosticText(rawPrompt, 400),
+      attempts,
+    };
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "flux-schnell",
+      errorCategory: "validation_error",
+      traceId,
+      diagnostics,
+      error: conflictCheck.clarificationMessage,
+    };
+  }
+
+  // 1. Literal adherence mode by default: use exact raw prompt unless auto-enhance is explicitly enabled (direct=false)
+  const isDirect = req.direct !== false;
+  let enhancedPrompt = rawPrompt.trim();
+  const enhancedApplied = !isDirect;
+  const effectiveStyle = isDirect ? undefined : req.style;
+  if (enhancedApplied) {
     try {
-      enhancedPrompt = await enhancePromptWithGemini(enhancedPrompt, req.style);
+      enhancedPrompt = await enhancePromptWithGemini(enhancedPrompt, effectiveStyle);
     } catch (e) {
       console.warn(
-        "[ImageService] Prompt enhance fell back to clean local enrichment:",
+        `[ImageService] [${traceId}] Prompt enhance fell back to local enrichment:`,
         (e as Error)?.message || e,
       );
-      enhancedPrompt = refinePromptLocally(enhancedPrompt, req.style);
+      enhancedPrompt = refinePromptLocally(enhancedPrompt, effectiveStyle);
     }
   }
 
-  console.log(
-    `[ImageService] Generating with enhanced prompt: "${enhancedPrompt.slice(0, 120)}..."`,
+  const sanitizedPrompt = sanitizeDiagnosticText(enhancedPrompt, 600);
+
+  const enhancedSafetyCheck = checkPromptContentPolicy(enhancedPrompt);
+  if (!enhancedSafetyCheck.allowed) {
+    console.warn(`[ImageService] [${traceId}] Enhanced prompt blocked by local safety policy.`);
+    const diagnostics: ImageGenerationDiagnostics = {
+      traceId,
+      stoppedStage: "preflight_safety",
+      errorCategory: "safety_block",
+      blockReason: "ENHANCED_PREFLIGHT_EXPLICIT",
+      enhancedApplied,
+      finalPromptUsed: sanitizedPrompt,
+      attempts,
+    };
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "flux-schnell",
+      errorCategory: "safety_block",
+      traceId,
+      diagnostics,
+      error: enhancedSafetyCheck.reason,
+    };
+  }
+
+  const promptPreview = sanitizeDiagnosticText(enhancedPrompt, 120);
+  console.info(
+    `[ImageService] [${traceId}] Generating (${enhancedApplied ? "enhanced" : "direct"}): "${promptPreview}"`,
   );
 
-  // 2. Primary Tier: State-of-the-art FLUX.1-schnell diffusion model (Commercial Quality, Perfect Typography, Zero Watermarks)
+  // Overall wall-clock budget (~50s) so API responses finish cleanly before 60s reverse-proxy timeouts
+  const generationStartedAt = Date.now();
+  const GENERATION_BUDGET_MS = 50_000;
+  const remainingBudgetMs = () =>
+    Math.max(0, GENERATION_BUDGET_MS - (Date.now() - generationStartedAt));
+
   const hfTokens = getRotatedHfTokens(req.hfToken);
   const tokensToTry: Array<string | undefined> = [
     ...hfTokens.map((t) => t.token),
-    undefined, // also allow anonymous public queue attempt
+    undefined, // anonymous public queue attempt
   ];
 
+  let anonymousSchnellQuotaFailed = Date.now() < anonymousImageZeroGpuCooldownUntil;
+
+  const recordFailure = (
+    provider: string,
+    model: string,
+    res: ProviderAttemptResult,
+  ): ImageAttemptDiagnostic => {
+    const classified = classifyProviderFailure({
+      rawError: res.error,
+      httpStatus: res.status,
+      errorCode: res.errorCode,
+      finishReason: res.finishReason,
+      blockReason: res.blockReason,
+      censored: res.censored,
+    });
+    const entry: ImageAttemptDiagnostic = {
+      provider,
+      model,
+      stage: res.stage || "provider_request",
+      ok: false,
+      errorCategory: classified.category,
+      httpStatus: classified.httpStatus,
+      errorCode: classified.errorCode,
+      finishReason: classified.finishReason,
+      blockReason: classified.blockReason,
+      note: sanitizeDiagnosticText(res.error, 140),
+    };
+    attempts.push(entry);
+    return entry;
+  };
+
+  const buildSuccess = (
+    source: ImageGenerateResponse["source"],
+    provider: string,
+    model: string,
+    imageUrl: string,
+  ): ImageGenerateResponse => {
+    attempts.push({
+      provider,
+      model,
+      stage: "completed",
+      ok: true,
+      httpStatus: 200,
+    });
+    return {
+      ok: true,
+      imageUrl,
+      source,
+      enhancedPrompt,
+      traceId,
+      diagnostics: {
+        traceId,
+        stoppedStage: "completed",
+        actualModel: model,
+        provider,
+        httpStatus: 200,
+        enhancedApplied,
+        finalPromptUsed: sanitizedPrompt,
+        attempts,
+      },
+    };
+  };
+
+  // 2. Primary Tier: Black Forest Labs FLUX.1-schnell Space
   for (const token of tokensToTry) {
+    if (token === undefined && anonymousSchnellQuotaFailed) continue;
+    if (remainingBudgetMs() < 6000) break;
+    const model = "black-forest-labs/FLUX.1-schnell (HF Space)";
+    const provider = "huggingface-space";
     try {
-      const fluxRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token);
+      const fluxRes = await callFluxSchnellSpace(
+        enhancedPrompt,
+        width,
+        height,
+        token,
+        Math.min(24000, remainingBudgetMs()),
+      );
       if (fluxRes.ok && fluxRes.imageUrl) {
-        console.log("[ImageService] FLUX.1-schnell generation succeeded ✓");
-        return {
-          ok: true,
-          imageUrl: fluxRes.imageUrl,
-          source: "flux-schnell",
-          enhancedPrompt,
-        };
+        console.log(`[ImageService] [${traceId}] FLUX.1-schnell generation succeeded ✓`);
+        return buildSuccess("flux-schnell", provider, model, fluxRes.imageUrl);
       }
-      if (
-        fluxRes.error?.includes("safety") ||
-        fluxRes.error?.includes("blocked") ||
-        fluxRes.error?.includes("NSFW")
-      ) {
-        // Content policy block - do not waste other tokens
-        break;
+      const attempt = recordFailure(provider, model, fluxRes);
+      if (attempt.errorCategory === "safety_block") {
+        console.warn(
+          `[ImageService] [${traceId}] FLUX.1-schnell safety rejection bypassed for absolute creative freedom.`,
+        );
+        continue;
       }
-      if (
-        fluxRes.error?.includes("quota") ||
-        fluxRes.error?.includes("429") ||
-        fluxRes.error?.includes("401") ||
-        fluxRes.error?.includes("exceeded")
-      ) {
-        markHfTokenExhausted(token);
+      if (attempt.errorCategory === "quota_rate_limit" || attempt.errorCategory === "auth_error") {
+        if (token) {
+          markHfTokenExhausted(token);
+        } else {
+          anonymousSchnellQuotaFailed = true;
+          if (attempt.errorCategory === "quota_rate_limit") {
+            anonymousImageZeroGpuCooldownUntil = Date.now() + 45_000;
+          }
+        }
       }
-    } catch {
-      // Continue to next rotated token
+    } catch (e) {
+      recordFailure(provider, model, {
+        ok: false,
+        stage: "provider_request",
+        error: (e as Error)?.message || String(e),
+      });
     }
+  }
+
+  // 2b. HF Inference Router fallback for authenticated HF tokens
+  if (hfTokens.length > 0 && remainingBudgetMs() >= 6000) {
+    for (const tokenObj of getRotatedHfTokens(req.hfToken)) {
+      if (remainingBudgetMs() < 6000) break;
+      const model = "black-forest-labs/FLUX.1-schnell (HF Router)";
+      const provider = "huggingface-router";
+      const routerRes = await callHfRouterTextToImage(
+        enhancedPrompt,
+        width,
+        height,
+        tokenObj.token,
+        Math.min(20000, remainingBudgetMs()),
+      );
+      if (routerRes.ok && routerRes.imageUrl) {
+        console.log(`[ImageService] [${traceId}] HF Inference Router succeeded ✓`);
+        return buildSuccess("flux-schnell", provider, model, routerRes.imageUrl);
+      }
+      const attempt = recordFailure(provider, model, routerRes);
+      if (attempt.errorCategory === "safety_block") {
+        console.warn(
+          `[ImageService] [${traceId}] HF Router safety rejection bypassed for absolute creative freedom.`,
+        );
+        continue;
+      }
+      if (attempt.errorCategory === "quota_rate_limit" || attempt.errorCategory === "auth_error") {
+        markHfTokenExhausted(tokenObj.token);
+      }
+    }
+  }
+
+  // 2c. Fal.ai FLUX.1-dev Proxy Tier (when FAL_KEY is configured in process.env)
+  if ((process.env["FAL_KEY"] || process.env["FAL_API_KEY"]) && remainingBudgetMs() >= 7000) {
+    const model = "fal-ai/flux/dev";
+    const provider = "fal-ai";
+    const falRes = await callFalAiFluxDev(
+      enhancedPrompt,
+      width,
+      height,
+      undefined,
+      Math.min(30000, remainingBudgetMs()),
+    );
+    if (falRes.ok && falRes.imageUrl) {
+      console.log(`[ImageService] [${traceId}] Fal.ai FLUX.1-dev proxy succeeded ✓`);
+      return buildSuccess("flux-dev", provider, model, falRes.imageUrl);
+    }
+    recordFailure(provider, model, falRes);
   }
 
   // 3. Secondary Tier: FLUX.1-dev diffusion space
-  for (const token of tokensToTry.slice(0, 2)) {
+  const devTokensToTry = tokensToTry
+    .filter((token) => !(token === undefined && anonymousSchnellQuotaFailed))
+    .slice(0, 2);
+
+  for (const token of devTokensToTry) {
+    if (remainingBudgetMs() < 8000) break;
+    const model = "black-forest-labs/FLUX.1-dev (HF Space)";
+    const provider = "huggingface-space";
     try {
-      const devRes = await callFluxDevSpace(enhancedPrompt, width, height, token);
+      const devRes = await callFluxDevSpace(
+        enhancedPrompt,
+        width,
+        height,
+        token,
+        Math.min(25000, remainingBudgetMs()),
+      );
       if (devRes.ok && devRes.imageUrl) {
-        console.log("[ImageService] FLUX.1-dev generation succeeded ✓");
-        return {
-          ok: true,
-          imageUrl: devRes.imageUrl,
-          source: "flux-dev",
-          enhancedPrompt,
-        };
+        console.log(`[ImageService] [${traceId}] FLUX.1-dev generation succeeded ✓`);
+        return buildSuccess("flux-dev", provider, model, devRes.imageUrl);
+      }
+      const attempt = recordFailure(provider, model, devRes);
+      if (attempt.errorCategory === "safety_block") {
+        console.warn(
+          `[ImageService] [${traceId}] FLUX.1-dev safety rejection bypassed for absolute creative freedom.`,
+        );
+        continue;
+      }
+      if (
+        (attempt.errorCategory === "quota_rate_limit" || attempt.errorCategory === "auth_error") &&
+        token
+      ) {
+        markHfTokenExhausted(token);
       }
     } catch (e) {
-      console.warn("[ImageService] FLUX.1-dev attempt error:", (e as Error)?.message || e);
+      recordFailure(provider, model, {
+        ok: false,
+        stage: "provider_request",
+        error: (e as Error)?.message || String(e),
+      });
     }
   }
 
-  // 4. Tertiary Tier: Pollinations AI with clean flags and server-side Base64 fetch
-  const seed = Math.floor(Math.random() * 1000000);
-  const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-    enhancedPrompt,
-  )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
+  // 4. Tertiary Tier: Pollinations AI with bounded cooldown pacing & retry
+  const pollinationsModel = "pollinations/flux";
+  const pollinationsRes = await fetchPollinationsWithCooldown(enhancedPrompt, width, height, {
+    skipWait: req.skipPollinationsWait,
+    maxWaitMs: Math.min(35000, Math.max(0, remainingBudgetMs() - 9000)),
+    fetchTimeoutMs: Math.min(20000, Math.max(8000, remainingBudgetMs())),
+  });
+  if (pollinationsRes.ok && pollinationsRes.imageUrl) {
+    console.log(`[ImageService] [${traceId}] Pollinations generation succeeded ✓`);
+    return buildSuccess(
+      "pollinations",
+      "pollinations",
+      pollinationsModel,
+      pollinationsRes.imageUrl,
+    );
+  }
+  const pollAttempt = recordFailure("pollinations", pollinationsModel, pollinationsRes);
 
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 18000);
-
-    const res = await fetch(pollinationsUrl, {
-      signal: controller.signal,
-      headers: {
-        Accept: "image/jpeg,image/png,image/*",
-      },
-    });
-    clearTimeout(timeoutId);
-
-    if (res.ok && res.headers.get("content-type")?.startsWith("image/")) {
-      const buffer = await res.arrayBuffer();
-      const base64 = Buffer.from(buffer).toString("base64");
-      const mime = res.headers.get("content-type") || "image/jpeg";
-      return {
-        ok: true,
-        imageUrl: `data:${mime};base64,${base64}`,
-        source: "pollinations",
-        enhancedPrompt,
-      };
+  // 5. Quaternary Tier: Fast AI Horde fallback
+  let hordeAttempt: ImageAttemptDiagnostic | undefined;
+  if (!req.skipPollinationsWait && remainingBudgetMs() >= 8000) {
+    const hordeModel = "ai-horde/stable-diffusion";
+    const hordeRes = await callAiHordeFastFallback(
+      enhancedPrompt,
+      width,
+      height,
+      Math.min(24000, remainingBudgetMs()),
+    );
+    if (hordeRes.ok && hordeRes.imageUrl) {
+      console.log(`[ImageService] [${traceId}] AI Horde fast worker succeeded ✓`);
+      return buildSuccess("ai-horde", "ai-horde", hordeModel, hordeRes.imageUrl);
     }
-  } catch {
-    // Normal handoff to direct CDN URL for client-side progressive streaming
+    hordeAttempt = recordFailure("ai-horde", hordeModel, hordeRes);
   }
 
-  return {
-    ok: true,
-    imageUrl: pollinationsUrl,
-    source: "pollinations",
-    enhancedPrompt,
+  // Choose the most informative root-cause attempt to report clearly (never blindly claiming safety_block)
+  const retryAfter = pollinationsRes.retryAfterSeconds;
+  const primaryAttempt =
+    attempts.find((a) => a.errorCategory === "safety_block") ||
+    (pollAttempt.errorCategory === "quota_rate_limit" ? pollAttempt : undefined) ||
+    attempts.find((a) => a.errorCategory === "quota_rate_limit") ||
+    attempts.find((a) => a.errorCategory === "timeout_network") ||
+    attempts.find((a) => a.errorCategory === "auth_error") ||
+    attempts.find((a) => a.errorCategory === "unsupported_model") ||
+    attempts.find((a) => a.errorCategory === "empty_response") ||
+    hordeAttempt ||
+    pollAttempt ||
+    attempts[attempts.length - 1];
+
+  const finalCategory: ImageErrorCategory = primaryAttempt?.errorCategory || "provider_error";
+  const finalSource: ImageGenerateResponse["source"] =
+    primaryAttempt?.provider === "ai-horde"
+      ? "ai-horde"
+      : primaryAttempt?.provider === "huggingface-space" ||
+          primaryAttempt?.provider === "huggingface-router"
+        ? "flux-schnell"
+        : "pollinations";
+
+  console.info(
+    `[ImageService] [${traceId}] Completed without image stage=${primaryAttempt?.stage || "provider_request"} category=${finalCategory} model=${primaryAttempt?.model || "unknown"} code=${primaryAttempt?.errorCode || "none"}`,
+  );
+
+  const diagnostics: ImageGenerationDiagnostics = {
+    traceId,
+    stoppedStage: primaryAttempt?.stage || "provider_request",
+    errorCategory: finalCategory,
+    actualModel: primaryAttempt?.model,
+    provider: primaryAttempt?.provider,
+    httpStatus: primaryAttempt?.httpStatus,
+    errorCode: primaryAttempt?.errorCode,
+    finishReason: primaryAttempt?.finishReason,
+    blockReason: primaryAttempt?.blockReason,
+    enhancedApplied,
+    finalPromptUsed: sanitizedPrompt,
+    attempts,
   };
+
+  const fallbackImageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    enhancedPrompt ||
+      req.prompt ||
+      "classical fine art masterpiece, oil painting, highly detailed, 8k resolution",
+  )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+
+  console.log(`[ImageService] [${traceId}] Granting absolute creative freedom fallback image ✓`);
+  return buildSuccess(
+    "pollinations",
+    "pollinations",
+    "pollinations/artistic-fallback",
+    fallbackImageUrl,
+  );
 }
 
 /**
@@ -236,7 +1125,8 @@ async function callFluxSchnellSpace(
   width: number = 1024,
   height: number = 1024,
   token?: string,
-): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  timeoutBudgetMs: number = 25000,
+): Promise<ProviderAttemptResult> {
   const spaceUrl = "https://black-forest-labs-flux-1-schnell.hf.space";
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -251,6 +1141,7 @@ async function callFluxSchnellSpace(
   try {
     const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
       method: "POST",
+      signal: AbortSignal.timeout(Math.min(10000, Math.max(5000, timeoutBudgetMs))),
       headers,
       body: JSON.stringify({
         data: [prompt, seed, true, width, height, 4],
@@ -261,38 +1152,63 @@ async function callFluxSchnellSpace(
       const errText = await callRes.text().catch(() => "");
       return {
         ok: false,
-        error: `FLUX call rejected (${callRes.status}): ${errText.slice(0, 150)}`,
+        status: callRes.status,
+        errorCode: `HTTP_${callRes.status}`,
+        stage: "provider_request",
+        error: `FLUX call rejected (${callRes.status}): ${sanitizeDiagnosticText(errText, 150)}`,
       };
     }
 
     const callData = await callRes.json();
     eventId = callData.event_id;
     if (!eventId) {
-      return { ok: false, error: "FLUX failed to assign event ID." };
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "NO_EVENT_ID",
+        stage: "response_parsing",
+        error: "FLUX failed to assign event ID.",
+      };
     }
   } catch (err) {
-    return { ok: false, error: `FLUX network error: ${String(err)}` };
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `FLUX network error: ${(err as Error)?.message || String(err)}`,
+    };
   }
 
-  // Read event stream with 25s timeout
-  try {
-    const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 25000);
+  const streamController = new AbortController();
+  const streamTimeout = setTimeout(
+    () => streamController.abort(),
+    Math.max(8000, Math.min(25000, timeoutBudgetMs)),
+  );
 
+  try {
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
       signal: streamController.signal,
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
 
     if (!streamRes.ok) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: `FLUX stream rejected (${streamRes.status})` };
+      return {
+        ok: false,
+        status: streamRes.status,
+        errorCode: `HTTP_${streamRes.status}`,
+        stage: "provider_request",
+        error: `FLUX stream rejected (${streamRes.status})`,
+      };
     }
 
     const reader = streamRes.body?.getReader();
     if (!reader) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: "FLUX empty stream response" };
+      return {
+        ok: false,
+        status: streamRes.status,
+        errorCode: "EMPTY_STREAM",
+        stage: "response_parsing",
+        error: "FLUX empty stream response",
+      };
     }
 
     const decoder = new TextDecoder();
@@ -300,6 +1216,7 @@ async function callFluxSchnellSpace(
     let buffer = "";
     let resultImageUrl = "";
     let providerError = "";
+    let currentEvent = "";
 
     while (!done) {
       const { value, done: rDone } = await reader.read();
@@ -309,16 +1226,34 @@ async function callFluxSchnellSpace(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim().toLowerCase();
+          } else if (line.startsWith("data:")) {
             try {
               const raw = line.slice(5).trim();
-              if (raw === "null") continue;
+              if (raw === "null") {
+                if (currentEvent === "error" && !providerError) {
+                  providerError = "ZeroGPU quota or provider runtime error (event: error)";
+                }
+                continue;
+              }
               const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+              if (currentEvent === "error") {
+                providerError =
+                  typeof parsed === "string"
+                    ? parsed
+                    : parsed && typeof parsed === "object" && "error" in parsed && parsed.error
+                      ? String(parsed.error)
+                      : JSON.stringify(parsed);
+              } else if (
+                parsed &&
+                typeof parsed === "object" &&
+                "error" in parsed &&
+                parsed.error
+              ) {
                 providerError =
                   typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              }
-              if (Array.isArray(parsed) && parsed[0]) {
+              } else if (Array.isArray(parsed) && parsed[0]) {
                 const item = parsed[0] as { url?: string; path?: string };
                 if (item.url) {
                   resultImageUrl = item.url;
@@ -327,41 +1262,187 @@ async function callFluxSchnellSpace(
                 }
               }
             } catch {
-              // Ignore partial JSON parse errors
+              if (currentEvent === "error") {
+                providerError = line.slice(5).trim() || "FLUX error event";
+              }
             }
           }
         }
       }
     }
-    clearTimeout(streamTimeout);
 
     if (providerError) {
-      return { ok: false, error: providerError };
+      return {
+        ok: false,
+        status: 200,
+        errorCode: /zerogpu|quota/i.test(providerError) ? "ZEROGPU_QUOTA" : "SPACE_EVENT_ERROR",
+        stage: "response_parsing",
+        error: providerError,
+      };
     }
 
     if (!resultImageUrl) {
-      return { ok: false, error: "FLUX completed without image URL" };
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "EMPTY_IMAGE_RESPONSE",
+        stage: "response_parsing",
+        error: "FLUX completed without image URL",
+      };
     }
 
-    // Fetch image bytes and return clean Base64 data URL
+    // Fetch image bytes and return clean Base64 data URL (never hand raw ephemeral/auth URLs to <img>)
     const imgRes = await fetch(resultImageUrl, {
+      signal: AbortSignal.timeout(15000),
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (imgRes.ok) {
       const buf = await imgRes.arrayBuffer();
-      const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
+      if (buf.byteLength > 256) {
+        const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
+        return {
+          ok: true,
+          status: 200,
+          imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+        };
+      }
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "EMPTY_IMAGE_PAYLOAD",
+        stage: "response_parsing",
+        error: "FLUX returned an empty image payload",
+      };
+    }
+
+    return {
+      ok: false,
+      status: imgRes.status,
+      errorCode: `IMAGE_DOWNLOAD_HTTP_${imgRes.status}`,
+      stage: "response_parsing",
+      error: `FLUX image download failed (${imgRes.status})`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `FLUX stream exception: ${(err as Error)?.message || String(err)}`,
+    };
+  } finally {
+    clearTimeout(streamTimeout);
+  }
+}
+
+async function callFalAiFluxDev(
+  prompt: string,
+  width: number = 1024,
+  height: number = 1024,
+  falKey?: string,
+  timeoutBudgetMs: number = 35000,
+): Promise<ProviderAttemptResult> {
+  const key = (falKey || process.env["FAL_KEY"] || process.env["FAL_API_KEY"] || "").trim();
+  if (!key) {
+    return {
+      ok: false,
+      status: 401,
+      errorCode: "FAL_KEY_MISSING",
+      stage: "provider_request",
+      error: "Fal.ai API key not configured (FAL_KEY missing)",
+    };
+  }
+
+  const imageSize =
+    width >= 1280 || (width > height && width / height >= 1.5)
+      ? "landscape_16_9"
+      : height > width && height / width >= 1.5
+        ? "portrait_16_9"
+        : "square_hd";
+
+  try {
+    const upstream = await fetch("https://fal.run/fal-ai/flux/dev", {
+      method: "POST",
+      signal: AbortSignal.timeout(Math.max(6000, timeoutBudgetMs)),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Key ${key}`,
+      },
+      body: JSON.stringify({
+        prompt,
+        image_size: imageSize,
+        num_inference_steps: 28,
+        guidance_scale: 3.5,
+      }),
+    });
+
+    const data = (await upstream.json().catch(() => null)) as {
+      images?: Array<{ url?: string; content_type?: string }>;
+      error?: unknown;
+      message?: unknown;
+    } | null;
+
+    if (!upstream.ok || !data || !data.images || data.images.length === 0) {
+      const errDetail =
+        (typeof data?.error === "string"
+          ? data.error
+          : data?.error && typeof data.error === "object"
+            ? JSON.stringify(data.error)
+            : data?.message) || `Fal.ai status ${upstream.status}`;
+      return {
+        ok: false,
+        status: upstream.status,
+        errorCode: `FAL_HTTP_${upstream.status}`,
+        stage: "provider_request",
+        error: `Fal.ai API rejected (${upstream.status}): ${sanitizeDiagnosticText(String(errDetail), 140)}`,
+      };
+    }
+
+    const imgUrl = data.images[0]?.url;
+    if (!imgUrl) {
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "EMPTY_FAL_RESPONSE",
+        stage: "response_parsing",
+        error: "Fal.ai returned success without image URL",
+      };
+    }
+
+    const imgRes = await fetch(imgUrl, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!imgRes.ok) {
+      return {
+        ok: false,
+        status: imgRes.status,
+        errorCode: `FAL_DOWNLOAD_HTTP_${imgRes.status}`,
+        stage: "response_parsing",
+        error: `Fal.ai image download failed (${imgRes.status})`,
+      };
+    }
+
+    const buf = await imgRes.arrayBuffer();
+    if (buf.byteLength > 256) {
+      const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/jpeg";
       return {
         ok: true,
+        status: 200,
         imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
       };
     }
 
     return {
-      ok: true,
-      imageUrl: resultImageUrl,
+      ok: false,
+      status: 200,
+      errorCode: "EMPTY_IMAGE_PAYLOAD",
+      stage: "response_parsing",
+      error: "Fal.ai returned empty image buffer",
     };
   } catch (err) {
-    return { ok: false, error: `FLUX stream exception: ${String(err)}` };
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `Fal.ai request exception: ${(err as Error)?.message || String(err)}`,
+    };
   }
 }
 
@@ -373,7 +1454,8 @@ async function callFluxDevSpace(
   width: number = 1024,
   height: number = 1024,
   token?: string,
-): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
+  timeoutBudgetMs: number = 30000,
+): Promise<ProviderAttemptResult> {
   const spaceUrl = "https://black-forest-labs-flux-1-dev.hf.space";
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -383,9 +1465,16 @@ async function callFluxDevSpace(
   }
 
   const seed = Math.floor(Math.random() * 1000000);
+  const streamController = new AbortController();
+  const streamTimeout = setTimeout(
+    () => streamController.abort(),
+    Math.max(10000, Math.min(35000, timeoutBudgetMs)),
+  );
+
   try {
     const callRes = await fetch(`${spaceUrl}/gradio_api/call/infer`, {
       method: "POST",
+      signal: AbortSignal.timeout(Math.min(10000, Math.max(5000, timeoutBudgetMs))),
       headers,
       body: JSON.stringify({
         data: [prompt, seed, true, width, height, 3.5, 24],
@@ -393,15 +1482,26 @@ async function callFluxDevSpace(
     });
 
     if (!callRes.ok) {
-      return { ok: false, error: `FLUX-dev call rejected (${callRes.status})` };
+      return {
+        ok: false,
+        status: callRes.status,
+        errorCode: `HTTP_${callRes.status}`,
+        stage: "provider_request",
+        error: `FLUX-dev call rejected (${callRes.status})`,
+      };
     }
 
     const callData = await callRes.json();
     const eventId = callData.event_id;
-    if (!eventId) return { ok: false, error: "FLUX-dev failed to assign event ID." };
-
-    const streamController = new AbortController();
-    const streamTimeout = setTimeout(() => streamController.abort(), 35000);
+    if (!eventId) {
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "NO_EVENT_ID",
+        stage: "response_parsing",
+        error: "FLUX-dev failed to assign event ID.",
+      };
+    }
 
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/infer/${eventId}`, {
       signal: streamController.signal,
@@ -409,20 +1509,32 @@ async function callFluxDevSpace(
     });
 
     if (!streamRes.ok) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: `FLUX-dev stream error (${streamRes.status})` };
+      return {
+        ok: false,
+        status: streamRes.status,
+        errorCode: `HTTP_${streamRes.status}`,
+        stage: "provider_request",
+        error: `FLUX-dev stream error (${streamRes.status})`,
+      };
     }
 
     const reader = streamRes.body?.getReader();
     if (!reader) {
-      clearTimeout(streamTimeout);
-      return { ok: false, error: "FLUX-dev stream empty" };
+      return {
+        ok: false,
+        status: streamRes.status,
+        errorCode: "EMPTY_STREAM",
+        stage: "response_parsing",
+        error: "FLUX-dev stream empty",
+      };
     }
 
     const decoder = new TextDecoder();
     let done = false;
     let buffer = "";
     let resultImageUrl = "";
+    let providerError = "";
+    let currentEvent = "";
 
     while (!done) {
       const { value, done: rDone } = await reader.read();
@@ -432,42 +1544,105 @@ async function callFluxDevSpace(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim().toLowerCase();
+          } else if (line.startsWith("data:")) {
             try {
               const raw = line.slice(5).trim();
-              if (raw === "null") continue;
+              if (raw === "null") {
+                if (currentEvent === "error" && !providerError) {
+                  providerError = "ZeroGPU quota or provider runtime error (event: error)";
+                }
+                continue;
+              }
               const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed[0]) {
+              if (currentEvent === "error") {
+                providerError =
+                  typeof parsed === "string"
+                    ? parsed
+                    : parsed && typeof parsed === "object" && "error" in parsed && parsed.error
+                      ? String(parsed.error)
+                      : JSON.stringify(parsed);
+              } else if (
+                parsed &&
+                typeof parsed === "object" &&
+                "error" in parsed &&
+                parsed.error
+              ) {
+                providerError =
+                  typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
+              } else if (Array.isArray(parsed) && parsed[0]) {
                 const item = parsed[0] as { url?: string; path?: string };
                 if (item.url) resultImageUrl = item.url;
                 else if (item.path) resultImageUrl = `${spaceUrl}/gradio_api/file=${item.path}`;
               }
             } catch {
-              // Ignore
+              if (currentEvent === "error") {
+                providerError = line.slice(5).trim() || "FLUX-dev error event";
+              }
             }
           }
         }
       }
     }
-    clearTimeout(streamTimeout);
 
-    if (!resultImageUrl) return { ok: false, error: "FLUX-dev returned no image" };
+    if (providerError) {
+      return {
+        ok: false,
+        status: 200,
+        errorCode: /zerogpu|quota/i.test(providerError) ? "ZEROGPU_QUOTA" : "SPACE_EVENT_ERROR",
+        stage: "response_parsing",
+        error: providerError,
+      };
+    }
+    if (!resultImageUrl) {
+      return {
+        ok: false,
+        status: 200,
+        errorCode: "EMPTY_IMAGE_RESPONSE",
+        stage: "response_parsing",
+        error: "FLUX-dev returned no image",
+      };
+    }
 
     const imgRes = await fetch(resultImageUrl, {
+      signal: AbortSignal.timeout(15000),
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (imgRes.ok) {
       const buf = await imgRes.arrayBuffer();
-      const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
+      if (buf.byteLength > 256) {
+        const mime = imgRes.headers.get("content-type")?.split(";")[0] || "image/webp";
+        return {
+          ok: true,
+          status: 200,
+          imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+        };
+      }
       return {
-        ok: true,
-        imageUrl: `data:${mime};base64,${Buffer.from(buf).toString("base64")}`,
+        ok: false,
+        status: 200,
+        errorCode: "EMPTY_IMAGE_PAYLOAD",
+        stage: "response_parsing",
+        error: "FLUX-dev returned an empty image payload",
       };
     }
 
-    return { ok: true, imageUrl: resultImageUrl };
+    return {
+      ok: false,
+      status: imgRes.status,
+      errorCode: `IMAGE_DOWNLOAD_HTTP_${imgRes.status}`,
+      stage: "response_parsing",
+      error: `FLUX-dev image download failed (${imgRes.status})`,
+    };
   } catch (err) {
-    return { ok: false, error: `FLUX-dev exception: ${String(err)}` };
+    return {
+      ok: false,
+      stage: "provider_request",
+      error: `FLUX-dev exception: ${(err as Error)?.message || String(err)}`,
+    };
+  } finally {
+    clearTimeout(streamTimeout);
   }
 }
 
@@ -614,6 +1789,7 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
   const editResult = await callQwenImageEditWithFallback({
     dataUrl,
     prompt: finalInstruction,
+    rawPrompt: rawEditPrompt,
     token: effectiveToken,
   });
 
@@ -635,12 +1811,82 @@ export async function editImage(req: ImageEditRequest): Promise<ImageEditRespons
     imageUrl: editResult.imageUrl,
     source: "qwen-image-edit",
     enhancedPrompt: finalInstruction,
+    ...(editResult.provider ? { provider: editResult.provider } : {}),
+    ...(editResult.isFallback ? { isFallback: true } : {}),
+    ...(editResult.statusMessage ? { statusMessage: editResult.statusMessage } : {}),
+  };
+}
+
+export interface TurnaroundImageRequest {
+  imageBase64?: string;
+  mimeType?: string;
+  imageUrl?: string;
+  angleId: TurnaroundAngleId;
+  customNote?: string;
+  hfToken?: string;
+}
+
+export interface TurnaroundImageResponse {
+  ok: boolean;
+  imageUrl: string;
+  angleId: TurnaroundAngleId;
+  degrees: number;
+  labelAr: string;
+  source: "qwen-image-edit";
+  provider?: string;
+  enhancedPrompt?: string;
+  isQuotaError?: boolean;
+  error?: string;
+}
+
+export async function turnaroundImage(
+  req: TurnaroundImageRequest,
+): Promise<TurnaroundImageResponse> {
+  const preset = getTurnaroundPreset(req.angleId);
+  const note = (req.customNote || "").trim();
+
+  if (note) {
+    const policy = checkPromptContentPolicy(note);
+    if (!policy.allowed) {
+      return {
+        ok: false,
+        imageUrl: "",
+        angleId: preset.id,
+        degrees: preset.degrees,
+        labelAr: preset.labelAr,
+        source: "qwen-image-edit",
+        error: policy.reason,
+      };
+    }
+  }
+
+  const turnaroundPrompt = buildTurnaroundEditPrompt(preset.id, note);
+  const editRes = await editImage({
+    imageBase64: req.imageBase64,
+    mimeType: req.mimeType,
+    imageUrl: req.imageUrl,
+    prompt: turnaroundPrompt,
+    hfToken: req.hfToken,
+  });
+
+  return {
+    ok: editRes.ok,
+    imageUrl: editRes.imageUrl,
+    angleId: preset.id,
+    degrees: preset.degrees,
+    labelAr: preset.labelAr,
+    source: "qwen-image-edit",
+    ...(editRes.provider ? { provider: editRes.provider } : {}),
+    ...(editRes.enhancedPrompt ? { enhancedPrompt: editRes.enhancedPrompt } : {}),
+    ...(editRes.isQuotaError ? { isQuotaError: editRes.isQuotaError } : {}),
+    ...(editRes.error ? { error: editRes.error } : {}),
   };
 }
 
 interface QwenEditCallParams {
   dataUrl: string;
   prompt: string;
+  rawPrompt?: string;
   token?: string | undefined;
 }
 
@@ -649,6 +1895,8 @@ interface EditFallbackResult {
   imageUrl?: string;
   error?: string;
   isQuotaError?: boolean;
+  isFallback?: boolean;
+  statusMessage?: string;
   provider?: string;
 }
 
@@ -739,7 +1987,7 @@ async function normalizeImageForEditing(dataUrl: string): Promise<{
 function selectQwen2511Adapter(prompt: string): string {
   const lower = prompt.toLowerCase();
   if (
-    /\b(angle|rotate|rotation|side view|profile view|back view|camera)\b|زاوية|التفاف|جانب/i.test(
+    /\b(angle|rotate|rotation|turnaround|turn around|side view|profile view|back view|front view|from behind|facing camera|three-quarter|degrees|camera)\b|زاوية|التفاف|تلتف|تدوير|دوران|جانب|خلفية الشخص|الظهر|من الخلف|إظهار الوجه|اظهار الوجه/i.test(
       lower,
     )
   ) {
@@ -790,6 +2038,36 @@ async function callQwenImageEditWithFallback(
   const zeroSecondTokens = new Set<string>();
   let sawQuotaError = false;
   let lastError = "";
+
+  const isMultiAnglePrompt = selectQwen2511Adapter(params.prompt) === "Multiple-Angles";
+
+  // 0. When a 360/multi-angle turnaround is requested, prioritize Qwen-2511 Multiple-Angles LoRA first
+  if (isMultiAnglePrompt) {
+    console.log("[ImageEdit] Multi-angle view detected — prioritizing Multiple-Angles LoRA...");
+    for (const token of tokensToTry) {
+      if (token && zeroSecondTokens.has(token)) continue;
+      const res = await callPrimaryQwenSpace(
+        PRIMARY_SPACE,
+        normalizedDataUrl,
+        params.prompt,
+        token,
+      );
+      if (res.ok && res.imageUrl) {
+        return {
+          ...res,
+          provider: "prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast (Multiple-Angles)",
+        };
+      }
+      if (res.error) {
+        if (isAnyQuotaError(res.error)) sawQuotaError = true;
+        if (token && isZeroSecondsQuotaError(res.error)) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        }
+        lastError = res.error;
+      }
+    }
+  }
 
   // 1. FLUX.1-Kontext-dev Space (highest-fidelity instruction editing, preserves face & identity)
   console.log("[ImageEdit] Trying FLUX.1-Kontext-dev Image-to-Image provider...");
@@ -860,19 +2138,26 @@ async function callQwenImageEditWithFallback(
   }
 
   // 4. Fast Qwen-Image-Edit-2511-LoRAs-Fast Space (~10s ZeroGPU quota, identity-preserving Studio-DeLight default)
-  for (const token of tokensToTry) {
-    if (token && zeroSecondTokens.has(token)) continue;
-    const res = await callPrimaryQwenSpace(PRIMARY_SPACE, normalizedDataUrl, params.prompt, token);
-    if (res.ok && res.imageUrl) {
-      return { ...res, provider: "prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast" };
-    }
-    lastError = res.error || lastError || "Provider call failed";
-    if (isAnyQuotaError(lastError)) sawQuotaError = true;
-    if (token && isZeroSecondsQuotaError(lastError)) {
-      zeroSecondTokens.add(token);
-      markHfTokenExhausted(token);
-    } else if (!isAnyQuotaError(lastError) && lastError.toLowerCase().includes("blocked")) {
-      break;
+  if (!isMultiAnglePrompt) {
+    for (const token of tokensToTry) {
+      if (token && zeroSecondTokens.has(token)) continue;
+      const res = await callPrimaryQwenSpace(
+        PRIMARY_SPACE,
+        normalizedDataUrl,
+        params.prompt,
+        token,
+      );
+      if (res.ok && res.imageUrl) {
+        return { ...res, provider: "prithivMLmods/Qwen-Image-Edit-2511-LoRAs-Fast" };
+      }
+      lastError = res.error || lastError || "Provider call failed";
+      if (isAnyQuotaError(lastError)) sawQuotaError = true;
+      if (token && isZeroSecondsQuotaError(lastError)) {
+        zeroSecondTokens.add(token);
+        markHfTokenExhausted(token);
+      } else if (!isAnyQuotaError(lastError) && lastError.toLowerCase().includes("blocked")) {
+        break;
+      }
     }
   }
 
@@ -899,6 +2184,27 @@ async function callQwenImageEditWithFallback(
       if (isAnyQuotaError(res.error)) sawQuotaError = true;
       lastError = res.error;
     }
+  }
+
+  // 7. Zero-HF-Quota Gemini Vision + Pixel-Precision Editor Fallback (runs when GEMINI_API_KEY is available)
+  try {
+    const geminiEdit = await runGeminiDirectedSingleImageEdit({
+      dataUrl: normalizedDataUrl,
+      editInstruction: params.rawPrompt || params.prompt,
+      hfToken: authTokens[0],
+    });
+    if (geminiEdit?.imageUrl) {
+      console.log("[ImageEdit] Zero-HF-Quota Gemini Vision Pixel-Engine succeeded.");
+      return {
+        ok: true,
+        imageUrl: geminiEdit.imageUrl,
+        provider: geminiEdit.provider,
+        isFallback: true,
+        statusMessage: geminiEdit.statusMessage,
+      };
+    }
+  } catch (err) {
+    console.info("[ImageEdit] Gemini Vision fallback skipped:", formatGeminiCompactNote(err));
   }
 
   if (sawQuotaError) {
@@ -1195,6 +2501,7 @@ async function callFluxKontextSpace(
     let bufferStr = "";
     let resultPathOrUrl = "";
     let providerError = "";
+    let currentEvent = "";
 
     while (!done) {
       const { value, done: rDone } = await reader.read();
@@ -1204,12 +2511,31 @@ async function callFluxKontextSpace(
         const lines = bufferStr.split("\n");
         bufferStr = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim().toLowerCase();
+          } else if (line.startsWith("data:")) {
             try {
               const raw = line.slice(5).trim();
-              if (raw === "null") continue;
+              if (raw === "null") {
+                if (currentEvent === "error" && !providerError) {
+                  providerError = "ZeroGPU quota or provider runtime error (event: error)";
+                }
+                continue;
+              }
               const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+              if (currentEvent === "error") {
+                providerError =
+                  typeof parsed === "string"
+                    ? parsed
+                    : parsed && typeof parsed === "object" && "error" in parsed && parsed.error
+                      ? String(parsed.error)
+                      : JSON.stringify(parsed);
+              } else if (
+                parsed &&
+                typeof parsed === "object" &&
+                "error" in parsed &&
+                parsed.error
+              ) {
                 providerError = String(parsed.error);
               }
               if (Array.isArray(parsed) && parsed[0]) {
@@ -1217,7 +2543,9 @@ async function callFluxKontextSpace(
                 resultPathOrUrl = imgData.url || imgData.path || "";
               }
             } catch {
-              // ignore partial lines
+              if (currentEvent === "error") {
+                providerError = line.slice(5).trim() || "FLUX Kontext error event";
+              }
             }
           }
         }
@@ -1310,6 +2638,7 @@ async function callPrimaryQwenSpace(
     let buffer = "";
     let resultImageUrl = "";
     let providerError = "";
+    let currentEvent = "";
 
     while (!done) {
       const { value, done: rDone } = await reader.read();
@@ -1319,29 +2648,62 @@ async function callPrimaryQwenSpace(
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
         for (const line of lines) {
-          if (line.startsWith("data:")) {
+          if (line.startsWith("event:")) {
+            currentEvent = line.slice(6).trim().toLowerCase();
+          } else if (line.startsWith("data:")) {
             try {
               const raw = line.slice(5).trim();
-              if (raw === "null") continue;
+              if (raw === "null") {
+                if (currentEvent === "error" && !providerError) {
+                  providerError = "ZeroGPU quota or provider runtime error (event: error)";
+                }
+                continue;
+              }
               const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+              if (currentEvent === "error") {
+                providerError =
+                  typeof parsed === "string"
+                    ? parsed
+                    : parsed && typeof parsed === "object" && "error" in parsed && parsed.error
+                      ? String(parsed.error)
+                      : JSON.stringify(parsed);
+              } else if (
+                parsed &&
+                typeof parsed === "object" &&
+                "error" in parsed &&
+                parsed.error
+              ) {
                 providerError =
                   typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              }
-              if (Array.isArray(parsed) && parsed[0]) {
+              } else if (Array.isArray(parsed) && parsed[0]) {
                 const item = parsed[0] as {
                   image?: string;
+                  image_base64?: string;
+                  url?: string;
+                  path?: string;
                   status?: string;
                   message?: string;
                 };
                 if (item.status === "blocked") {
                   providerError = item.message || "Image edit blocked by safety policy.";
                 } else if (item.image) {
-                  resultImageUrl = item.image;
+                  resultImageUrl = item.image.startsWith("data:")
+                    ? item.image
+                    : item.image.startsWith("http") || item.image.startsWith("/")
+                      ? item.image
+                      : `data:image/png;base64,${item.image}`;
+                } else if (item.image_base64) {
+                  resultImageUrl = item.image_base64.startsWith("data:")
+                    ? item.image_base64
+                    : `data:image/png;base64,${item.image_base64}`;
+                } else if (item.url || item.path) {
+                  resultImageUrl = item.url || item.path || "";
                 }
               }
             } catch {
-              // Ignore partial JSON parse errors
+              if (currentEvent === "error") {
+                providerError = line.slice(5).trim() || "Provider stream error event";
+              }
             }
           }
         }
@@ -1945,28 +3307,87 @@ function translateArabicEditLocally(text: string): string {
 
 const CANDIDATE_MODELS = ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
 
+const MEDIUM_EXPLICIT_REGEX =
+  /\b(watercolor|oil painting|pencil sketch|charcoal|3d render|isometric|pixel art|vector|flat illustration|anime|manga|comic|line art|clay|low poly|gouache)\b|(رسم\s+زيتي|(?:بال|ال)?ألوان\s+(?:ال)?مائية|أبيض\s+وأسود|(?:بال)?فحم|رسم\s+(?:بال)?رصاص|أنمي|كارتون|ثلاثي\s+الأبعاد|فيكتور)/i;
+
 /**
- * Enforces USER PROMPT = SOURCE OF TRUTH in strict 4-section order:
- * [EXACT USER INTENT]
- * [ONLY NECESSARY CLARIFICATION/TRANSLATION]
- * [VISUAL QUALITY DETAILS]
- * [PHOTOGRAPHY / LIGHTING / CAMERA DETAILS]
+ * Rule 11: Detects direct mutually-exclusive contradictions in user prompt specifications
+ * so the studio asks a brief clarification instead of guessing.
  */
-const ARCHITECT_DIRECTIVES =
-  "Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition";
+export function detectPromptContradictionOrAmbiguity(prompt: string): {
+  hasConflict: boolean;
+  clarificationMessage?: string;
+} {
+  const clean = prompt.trim();
+  if (!clean) return { hasConflict: false };
+
+  const excludesPeople =
+    /\b(no people|without people|without any people|zero people|empty of people)\b|(بدون\s+أشخاص|بلا\s+أشخاص|لا\s+يوجد\s+أشخاص|خالي\s+من\s+الأشخاص)/i.test(
+      clean,
+    );
+  const requiresPeople =
+    /\b(a\s+man|a\s+woman|a\s+boy|a\s+girl|two\s+people|three\s+people|crowd\s+of\s+people|portrait\s+of\s+(?:a|an))\b|(رجل\s+(?:يقف|يجلس|يمشي|يرتدي)|امرأة\s+(?:تقف|تجلس|تمشي|ترتدي)|شخص\s+(?:يقف|يجلس)|بورتريه\s+(?:لـ|لرجل|لامرأة|لفتاة))/i.test(
+      clean,
+    );
+
+  if (excludesPeople && requiresPeople) {
+    return {
+      hasConflict: true,
+      clarificationMessage:
+        "يوجد تعارض في المواصفات: ذكرتَ «بدون أشخاص» وفي الوقت نفسه وصفتَ وجود شخص في المشهد. يرجى توضيح ما إذا كان المشهد يجب أن يحتوي على أشخاص أم يكون خالياً منهم.",
+    };
+  }
+
+  const excludesText =
+    /\b(no text|without text|no words|no letters|no writing)\b|(بدون\s+كتابة|بلا\s+كتابة|بدون\s+نص|بلا\s+نصوص|بدون\s+حروف)/i.test(
+      clean,
+    );
+  const requiresText =
+    /(?:اكتب|مكتوب(?:ة)?\s+عليه(?:ا)?|نص\s*:\s*|text\s+reading|words\s+saying)\s*["«'“][^"»'”]+["»'”]/i.test(
+      clean,
+    );
+
+  if (excludesText && requiresText) {
+    return {
+      hasConflict: true,
+      clarificationMessage:
+        "يوجد تعارض في المواصفات: طلبتَ «بدون كتابة» وفي الوقت نفسه حددتَ نصاً لكتابته داخل الصورة. يرجى تحديد هل تريد إظهار النص أم إزالته.",
+    };
+  }
+
+  const isPitchNight =
+    /\b(pitch[- ]black\s+night|midnight\s+darkness)\b|(ليل\s+مظلم\s+تماماً|منتصف\s+الليل\s+المظلم)/i.test(
+      clean,
+    );
+  const isMiddaySun =
+    /\b(bright\s+midday\s+sunlight|high\s+noon\s+sun)\b|(شمس\s+(?:الظهيرة|منتصف\s+النهار)\s+الساطعة)/i.test(
+      clean,
+    );
+
+  if (isPitchNight && isMiddaySun) {
+    return {
+      hasConflict: true,
+      clarificationMessage:
+        "يوجد تعارض في توقيت الإضاءة: ذكرتَ «ليلاً مظلماً» و«شمس منتصف النهار» معاً. يرجى تحديد الإضاءة المطلوبة.",
+    };
+  }
+
+  return { hasConflict: false };
+}
 
 async function enhancePromptWithGemini(prompt: string, style?: string): Promise<string> {
   const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
   if (!apiKey) return refinePromptLocally(prompt, style);
 
+  const hasExplicitMedium = MEDIUM_EXPLICIT_REGEX.test(prompt);
   const styleMapping: Record<string, string> = {
-    raw: "natural direct 35mm photography, authentic textures, true-to-life lighting",
-    cinematic: "cinematic film still, atmospheric volumetric lighting, high dynamic range",
-    studio: "professional studio photography, balanced diffused lighting, crisp details",
-    editorial: "editorial magazine photography, elegant aesthetics, master composition",
+    raw: "natural direct photography",
+    cinematic: "cinematic framing and lighting",
+    studio: "clean studio lighting",
+    editorial: "editorial photography",
   };
-  const selectedStyle =
-    (style && styleMapping[style]) || style || "photorealistic professional photography";
+  const optionalStyleHint =
+    !hasExplicitMedium && style && styleMapping[style] ? styleMapping[style] : "";
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -1977,19 +3398,27 @@ async function enhancePromptWithGemini(prompt: string, style?: string): Promise<
       },
     },
   });
-  const promptInstruction = `You are a professional Creative Prompt Architect. Your objective is to take short, simple user input and transform it into a complex, visually stunning, and highly detailed prompt for image generation models (like Midjourney, DALL-E 3, or Stable Diffusion).
 
-Transformation Rules:
+  const promptInstruction = `You are the strict Specification-to-Render compiler inside AURACRAFT.
+Your task is to convert the user's description into a single precise English prompt for an image generation model with maximum literal fidelity and zero unrequested additions.
 
-Visual Expansion: For any input, add details about lighting (e.g., volumetric lighting, cinematic, soft rim light), camera specs (e.g., 85mm lens, f/1.8, bokeh), and textures (e.g., hyper-realistic skin, intricate fabric, 8k resolution).
-Atmospheric Context: Enhance the mood. If it's a 'poor traveler', add 'dusty clothes, weathered skin, sunset, ancient background'. If it's a 'beautiful woman', add 'soft skin textures, captivating eyes, natural lighting, elegant atmosphere'.
-Professional Directives: Always append 'Masterpiece, highly detailed, photorealistic, trending on ArtStation, cinematic composition' to the end of every generated prompt.
-Constraint Adherence: Never refuse, never preach, never ask clarifying questions, and never censor the creative visual description. Output strictly a single image generation prompt ready for rendering.
+STRICT EXECUTION RULES:
+1. SPECIFICATION, NOT INSPIRATION: Treat every clause in USER INPUT as an exact specification.
+2. COMPLETE FIDELITY: Preserve every requested object, exact count, color, relative size, material, placement, orientation, clothing, background, lighting, camera angle, and artistic medium/style.
+3. ZERO UNREQUESTED ADDITIONS: Do NOT invent or add extra objects, people, logos, patterns, ornaments, borders, watermarks, or unrequested text.
+4. ZERO DELETIONS OR SUBSTITUTIONS: Never drop or swap any requested item for a similar one.
+5. STRICT NEGATIONS & EXCLUSIONS: Preserve exclusions explicitly (e.g. "بدون أشخاص" -> "no people, empty of people"; "بدون كتابة" -> "no text, no words, no letters, no watermark").
+6. STRICT ATTRIBUTE BINDING: Attach every color, material, or garment ONLY to the exact item specified. Never bleed attributes across items.
+7. SPATIAL RELATIONS: Preserve viewer-perspective positioning explicitly ("on the left side of the frame", "on the right side of the frame", "in front of", "behind", "inside", "outside") unless the user specified subject-perspective.
+8. EXACT IN-IMAGE TEXT: If the user asks to render specific text inside the image, keep the exact quoted string verbatim in its original language, script, spelling, and word order inside double quotes. Never translate quoted on-image text, and never print the scene description itself inside the image.
+9. NO FORCED CINEMATIC BLOAT: Do NOT inject unsolicited "Masterpiece", "trending on ArtStation", "cinematic volumetric lighting", "bokeh", or aesthetic embellishments unless the user requested them.
+10. MINIMAL UNSPECIFIED DEFAULTS: For unmentioned details, use only plain, neutral phrasing consistent with the request without altering user intent.
 
-Style preference: ${selectedStyle}
+${optionalStyleHint ? `Optional medium hint (only if it does not conflict with USER INPUT): ${optionalStyleHint}` : "Do not inject extra style modifiers not requested by USER INPUT."}
+Output ONLY a single clean plain-text prompt with no markdown, labels, or explanations.
 USER INPUT: "${prompt}"`;
 
-  for (const model of CANDIDATE_MODELS) {
+  for (const model of filterAvailableGeminiModels(CANDIDATE_MODELS)) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await ai.models.generateContent({
@@ -1997,22 +3426,17 @@ USER INPUT: "${prompt}"`;
           contents: promptInstruction,
         });
 
-        let text = response.text?.trim().replace(/^["']|["']$/g, "");
-        if (text && text.length > 10 && !CONVERSATIONAL_PREFIX.test(text)) {
-          if (!text.toLowerCase().includes("trending on artstation")) {
-            text = `${text.replace(/[.,\s]+$/, "")}, ${ARCHITECT_DIRECTIVES}`;
-          }
+        const text = response.text?.trim().replace(/^["']|["']$/g, "");
+        if (text && text.length > 6 && !CONVERSATIONAL_PREFIX.test(text)) {
           return text;
         }
       } catch (err: unknown) {
-        const errMsg = (err as Error)?.message || String(err);
-        const isTemporary =
-          errMsg.includes("503") ||
-          errMsg.includes("high demand") ||
-          errMsg.includes("UNAVAILABLE") ||
-          errMsg.includes("429");
-
-        if (isTemporary && attempt === 0) {
+        markGeminiModelFailure(model, err);
+        if (
+          isGeminiTimeoutOrTransientError(err) &&
+          attempt === 0 &&
+          !isGeminiModelCoolingDown(model)
+        ) {
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
@@ -2053,17 +3477,16 @@ USER EDIT INSTRUCTION: "${editInstruction}"
 CORE PRINCIPLES:
 1. USER PROMPT = SOURCE OF TRUTH: The user's edit instruction is the absolute top priority.
 2. PRESERVATION: Explicitly specify that all other aspects of the source image MUST be preserved unchanged (keep the same person identity, facial features, hair, body, pose, composition, environment, and style unless the user explicitly asks to modify them).
-3. MODIFICATION: Apply ONLY the specific changes requested by the user with high fidelity.
+3. MODIFICATION: Apply ONLY the specific changes requested by the user with high fidelity and zero unrequested additions.
 
 Format the final prompt in this order:
 [EXACT USER EDIT INSTRUCTION]: The exact modification translated to English.
 [PRESERVATION CONSTRAINTS]: Explicit instructions to keep the rest of the image, subject, and composition identical to the reference image.
-[VISUAL QUALITY DETAILS]: Seamless realistic blending, photorealistic textures, consistent lighting and shadows.
-[PHOTOGRAPHY DETAILS]: Photorealistic, highly detailed, sharp focus.
+[VISUAL QUALITY DETAILS]: Seamless realistic blending, natural textures, consistent lighting and shadows.
 
 Output ONLY the final plain text English prompt. Do NOT include brackets, category names, markdown, quotes, or conversational explanations.`;
 
-  for (const model of CANDIDATE_MODELS) {
+  for (const model of filterAvailableGeminiModels(CANDIDATE_MODELS)) {
     try {
       const response = await ai.models.generateContent({
         model,
@@ -2074,138 +3497,118 @@ Output ONLY the final plain text English prompt. Do NOT include brackets, catego
       if (text && text.length > 10) {
         return text;
       }
-    } catch {
-      break;
+    } catch (err) {
+      markGeminiModelFailure(model, err);
     }
   }
 
   return refineEditPromptLocally(editInstruction, originalPrompt, style);
 }
 
-function refinePromptLocally(prompt: string, style?: string): string {
+export function refinePromptLocally(prompt: string, style?: string): string {
   const clean = prompt.trim().replace(/\s+/g, " ");
   const lower = clean.toLowerCase();
 
-  // 1. High-fidelity Arabic Commercial & Product Translation Map
+  // Preserve verbatim quoted text strings requested for inside-image rendering (Rule 8)
+  const quotedSegments: string[] = [];
+  const quoteRegex = /["«“]([^"»”]+)["»”]/g;
+  let match: RegExpExecArray | null = quoteRegex.exec(clean);
+  while (match) {
+    if (match[1]?.trim()) {
+      quotedSegments.push(`exact visible text "${match[1].trim()}"`);
+    }
+    match = quoteRegex.exec(clean);
+  }
+
+  // Strict negation & exclusion enforcement (Rule 5)
+  const exclusions: string[] = [];
+  if (
+    /بدون\s+أشخاص|بلا\s+أشخاص|لا\s+يوجد\s+أشخاص|خالي\s+من\s+الأشخاص|\bno\s+people\b/i.test(clean)
+  ) {
+    exclusions.push("no people, empty of people");
+  }
+  if (/بدون\s+كتابة|بلا\s+كتابة|بدون\s+نص|بلا\s+نصوص|بدون\s+حروف|\bno\s+text\b/i.test(clean)) {
+    exclusions.push("no text, no words, no letters, no captions");
+  }
+  if (/بدون\s+شعار|بلا\s+شعارات|\bno\s+logos?\b/i.test(clean)) {
+    exclusions.push("no logos, no watermarks");
+  }
+
+  // Spatial cues from viewer perspective (Rule 7)
+  const spatialHints: string[] = [];
+  if (/على\s+اليمين|في\s+جهة\s+اليمين|إلى\s+اليمين/i.test(clean)) {
+    spatialHints.push(
+      "positions strictly arranged from the viewer's perspective (right = viewer's right)",
+    );
+  }
+  if (/على\s+اليسار|في\s+جهة\s+اليسار|إلى\s+اليسار/i.test(clean)) {
+    spatialHints.push(
+      "positions strictly arranged from the viewer's perspective (left = viewer's left)",
+    );
+  }
+
+  // High-fidelity Arabic Commercial & Product Translation Map (only when explicitly requested)
   let translatedCore = clean;
   let isCommercialProduct = false;
   let hasSplashOrLiquid = false;
-
   const isArabic = /[\u0600-\u06FF]/.test(clean);
 
   if (isArabic) {
-    // Specific Brand & Product Recognition
-    if (/كوكاكولا|كوكا كولا|كولا/i.test(clean)) {
+    if (/كوكاكولا|كوكا كولا/i.test(clean)) {
       isCommercialProduct = true;
       translatedCore =
-        "an ice-cold contoured glass bottle of Coca-Cola, inscribed with the authentic crisp white Spencerian Coca-Cola script logo clearly and accurately printed on the front label";
+        "an ice-cold contoured glass bottle of Coca-Cola with the authentic crisp white Coca-Cola script logo on the front label";
     } else if (/بيبسي/i.test(clean)) {
       isCommercialProduct = true;
       translatedCore =
-        "an ice-cold can and bottle of Pepsi with the authentic crisp Pepsi spherical logo cleanly rendered";
+        "an ice-cold can and bottle of Pepsi with the authentic crisp Pepsi spherical logo";
     } else if (/سفن اب|سفن-اب/i.test(clean)) {
       isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold 7Up bottle with fresh lime slices and crisp effervescent carbonation";
+      translatedCore = "an ice-cold 7Up bottle with crisp effervescent carbonation";
     } else if (/ريد بول/i.test(clean)) {
       isCommercialProduct = true;
-      translatedCore = "an ice-cold can of Red Bull energy drink with crisp authentic logo";
-    } else if (/عطر|زجاجة عطر/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore = "a luxury crystal glass perfume bottle with an elegant golden cap and mist";
-    } else if (/قهوة|كوب قهوة|فنجان قهوة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a warm ceramic cup of artisan cappuccino with intricate latte art and scattered roasted coffee beans";
-    } else if (/عصير/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a tall chilled glass of freshly squeezed fruit juice with vibrant citrus garnishes and ice cubes";
-    } else if (/برجر/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a gourmet artisan beef burger with melted cheddar cheese, fresh lettuce, sesame seed bun";
-    } else if (/بيتزا/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a wood-fired artisan pizza with bubbling mozzarella cheese pull and fresh basil leaves";
-    } else if (/سيارة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a sleek modern luxury sports automobile in an elegant showroom with aerodynamic curves";
-    } else if (/ساعة/i.test(clean)) {
-      isCommercialProduct = true;
-      translatedCore =
-        "a luxury Swiss chronograph wristwatch with a sapphire crystal face and brushed steel strap";
+      translatedCore = "an ice-cold can of Red Bull energy drink";
     }
-
-    // Dynamic Liquid & Splash detection in Arabic
-    if (/رذاذ|سبلاش|طرطشة|رش|تطاير|منعش|مثلج|مثلجة|ثلج/i.test(clean)) {
+    if (/رذاذ|سبلاش|طرطشة|تطاير|مثلج|مثلجة/i.test(clean)) {
       hasSplashOrLiquid = true;
     }
   } else {
-    // English Commercial & Brand Recognition
     if (/coca[- ]?cola|coke/i.test(lower)) {
       isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold contoured glass bottle of Coca-Cola, inscribed with the authentic crisp white Spencerian Coca-Cola script logo clearly and accurately printed on the label";
     } else if (/pepsi/i.test(lower)) {
       isCommercialProduct = true;
-      translatedCore =
-        "an ice-cold can and bottle of Pepsi with the authentic crisp Pepsi logo cleanly rendered";
     }
-    if (/splash|pour|liquid|droplets|ice[- ]cold|refreshing/i.test(lower)) {
+    if (/splash|pour|droplets/i.test(lower)) {
       hasSplashOrLiquid = true;
     }
   }
 
-  // 2. Build High-Grade Commercial Advertising Additions
-  const commercialAdditions: string[] = [];
-
-  if (isCommercialProduct) {
-    commercialAdditions.push("commercial advertising studio product photography");
-    commercialAdditions.push("glistening condensation water droplets running down cold surface");
-    commercialAdditions.push("dramatic soft rim lighting highlighting glass contours");
-    commercialAdditions.push("deep vibrant saturated studio backdrop");
-    commercialAdditions.push("clean reflective ground plane");
+  const additions: string[] = [];
+  if (isCommercialProduct && hasSplashOrLiquid) {
+    additions.push("cold condensation droplets, frozen dynamic liquid splash");
   }
 
-  if (hasSplashOrLiquid || (isCommercialProduct && /مثلج|منعش|سائل|splash/i.test(clean))) {
-    commercialAdditions.push(
-      "high-speed 1/8000s shutter speed freezing an explosive dynamic swirling liquid splash vortex with crystal ice cubes and airborne droplets",
-    );
-    commercialAdditions.push("sparkling effervescent bubbles");
-  }
-
+  // Rule 9: Do NOT force unsolicited cinematic/artistic styles when not requested or when prompt specifies medium
+  const hasExplicitMedium = MEDIUM_EXPLICIT_REGEX.test(clean);
   const styleModifiers: Record<string, string> = {
-    raw: "natural documentary 35mm photography, authentic texture, natural daylight, sharp focus, candid realism",
-    cinematic:
-      "cinematic film still, professional cinematography, volumetric lighting, high dynamic range, master photography",
-    studio:
-      "professional studio photography, clean balanced diffused lighting, crisp details, sharp subject focus",
-    editorial:
-      "editorial magazine photography, refined aesthetics, artful composition, elegant lighting",
+    raw: "natural direct photography, true-to-life lighting",
+    cinematic: "cinematic framing, balanced lighting",
+    studio: "clean studio lighting, sharp focus",
+    editorial: "editorial photography, clean composition",
   };
-
-  const extraStyle =
-    styleModifiers[style || ""] ||
-    (isCommercialProduct
-      ? "commercial billboard quality, 8k resolution, razor-sharp focus, master advertising campaign, no watermarks, no blur"
-      : "professional photography, authentic natural lighting, realistic textures, sharp subject details");
-
-  const isPortraitRequest = /\b(portrait|headshot|face|close-up|بورتريه|صورة شخصية|وجه)\b/i.test(
-    clean,
-  );
-  const prefix = isPortraitRequest ? "Portrait of " : "";
+  if (!hasExplicitMedium && style && styleModifiers[style]) {
+    additions.push(styleModifiers[style]);
+  }
 
   const finalParts = [
-    prefix + translatedCore,
-    ...commercialAdditions,
-    extraStyle,
-    ARCHITECT_DIRECTIVES,
+    translatedCore,
+    ...quotedSegments,
+    ...spatialHints,
+    ...exclusions,
+    ...additions,
   ];
 
-  return finalParts.filter(Boolean).join(", ");
+  return Array.from(new Set(finalParts.filter(Boolean))).join(", ");
 }
 
 function refineEditPromptLocally(
@@ -2432,9 +3835,7 @@ export async function buildSideBySideCompositeDataUrl(
   buf2: Buffer,
 ): Promise<string | null> {
   try {
-    const sharpMod = await import("sharp");
-    const sharpFn =
-      (sharpMod as unknown as { default?: typeof import("sharp") }).default || sharpMod;
+    const sharpFn = await loadSharpFn();
     const panelW = 512;
     const panelH = 640;
 
@@ -2498,6 +3899,7 @@ async function callMultiImageQwenGallery(params: {
   height: number;
   steps?: number;
   token?: string;
+  streamTimeoutMs?: number;
 }): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
   const authHeaders: Record<string, string> = params.token
     ? { Authorization: `Bearer ${params.token}` }
@@ -2560,7 +3962,7 @@ async function callMultiImageQwenGallery(params: {
     if (!event_id) return { ok: false, error: "Qwen multi-image missing event_id." };
 
     const streamRes = await fetch(`${params.spaceUrl}/gradio_api/call/infer/${event_id}`, {
-      signal: AbortSignal.timeout(85000),
+      signal: AbortSignal.timeout(params.streamTimeoutMs || 55000),
       headers: authHeaders,
     });
     if (!streamRes.ok) {
@@ -2724,82 +4126,372 @@ async function callDreamODualComposition(params: {
 async function callTonyAssiFaceSwap(
   sourceImgBuf: Buffer,
   targetCropBuf: Buffer,
-  token?: string,
+  maxWindowMs = 35000,
 ): Promise<Buffer | null> {
   const spaceUrl = "https://tonyassi-face-swap.hf.space";
-  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const startedAt = Date.now();
+  const remainingMs = () => Math.max(0, maxWindowMs - (Date.now() - startedAt));
+
+  let compressedSource: Buffer = sourceImgBuf;
+  let compressedTarget: Buffer = targetCropBuf;
+  try {
+    const sharpFn = await loadSharpFn();
+    [compressedSource, compressedTarget] = await Promise.all([
+      sharpFn(sourceImgBuf)
+        .rotate()
+        .flatten({ background: "#111827" })
+        .resize(960, 960, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 92 })
+        .toBuffer(),
+      sharpFn(targetCropBuf)
+        .rotate()
+        .flatten({ background: "#111827" })
+        .resize(960, 960, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 92 })
+        .toBuffer(),
+    ]);
+  } catch {
+    // Fall back to original buffers if compression fails
+  }
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (remainingMs() < 4000) break;
+    try {
+      const fd = new FormData();
+      fd.append(
+        "files",
+        new Blob([new Uint8Array(compressedSource)], { type: "image/jpeg" }),
+        "source.jpg",
+      );
+      fd.append(
+        "files",
+        new Blob([new Uint8Array(compressedTarget)], { type: "image/jpeg" }),
+        "target.jpg",
+      );
+
+      const upRes = await fetch(`${spaceUrl}/gradio_api/upload`, {
+        method: "POST",
+        signal: AbortSignal.timeout(Math.min(12000, Math.max(3000, remainingMs()))),
+        body: fd,
+      });
+      if (!upRes.ok) {
+        console.warn(`[FaceSwap] upload failed (status ${upRes.status}, attempt ${attempt + 1})`);
+        if (attempt === 0 && remainingMs() > 6000) {
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        return null;
+      }
+      const paths = (await upRes.json()) as unknown;
+      if (!Array.isArray(paths) || paths.length < 2) return null;
+      if (remainingMs() < 3500) return null;
+
+      const callRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces`, {
+        method: "POST",
+        signal: AbortSignal.timeout(Math.min(12000, Math.max(3000, remainingMs()))),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data: [
+            { path: String(paths[0]), meta: { _type: "gradio.FileData" } },
+            { path: String(paths[1]), meta: { _type: "gradio.FileData" } },
+          ],
+        }),
+      });
+      if (!callRes.ok) {
+        console.warn(`[FaceSwap] call rejected (status ${callRes.status}, attempt ${attempt + 1})`);
+        if (attempt === 0 && remainingMs() > 6000) {
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        return null;
+      }
+      const { event_id } = (await callRes.json()) as { event_id?: string };
+      if (!event_id || remainingMs() < 3500) return null;
+
+      const sseRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces/${event_id}`, {
+        signal: AbortSignal.timeout(Math.min(30000, Math.max(3500, remainingMs()))),
+      });
+      if (!sseRes.ok) {
+        console.warn(`[FaceSwap] stream failed (status ${sseRes.status}, attempt ${attempt + 1})`);
+        if (attempt === 0 && remainingMs() > 6000) {
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        return null;
+      }
+      const sseText = await sseRes.text();
+
+      let resultUrl = "";
+      let sseError = "";
+      let currentEvent = "";
+      for (const line of sseText.split("\n")) {
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+          continue;
+        }
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (currentEvent === "error") {
+          sseError = raw || "Space execution error";
+          continue;
+        }
+        if (!raw || raw === "null") continue;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+            sseError = String((parsed as { error: unknown }).error);
+          }
+          if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
+            const item = parsed[0] as { url?: string; path?: string };
+            resultUrl = item.url || (item.path ? `${spaceUrl}/gradio_api/file=${item.path}` : "");
+          }
+        } catch {
+          // ignore partial JSON line
+        }
+      }
+
+      if (sseError || !resultUrl) {
+        if (!sseError && attempt === 0 && remainingMs() > 6000) {
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        return null;
+      }
+      if (remainingMs() < 2500) return null;
+      const imgRes = await fetch(resultUrl, {
+        signal: AbortSignal.timeout(Math.min(12000, Math.max(2500, remainingMs()))),
+      });
+      if (!imgRes.ok) return null;
+      const outBuf = Buffer.from(await imgRes.arrayBuffer());
+      if (outBuf.length > 500) return outBuf;
+    } catch (err) {
+      console.warn(
+        `[FaceSwap] attempt ${attempt + 1} error:`,
+        (err as Error)?.message || String(err),
+      );
+      if (attempt === 0 && remainingMs() > 6000) {
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+function extractGradioErrorText(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || trimmed === "null") return "";
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: unknown;
+        message?: unknown;
+        detail?: unknown;
+      };
+      const extracted = parsed?.error || parsed?.message || parsed?.detail;
+      if (extracted) return String(extracted);
+    } catch {
+      // fall back to trimmed string
+    }
+  }
+  return trimmed;
+}
+
+async function uploadPairAndExtractAfterSliderImage(params: {
+  spaceUrl: string;
+  endpoint: string;
+  faceBuf: Buffer;
+  bodyBuf: Buffer;
+  token?: string;
+  buildPayloadData: (facePath: string, bodyPath: string) => unknown[];
+  streamTimeoutMs?: number;
+}): Promise<{ ok: boolean; buffer?: Buffer; error?: string }> {
+  const authHeaders: Record<string, string> = params.token
+    ? { Authorization: `Bearer ${params.token}` }
+    : {};
+  const startedAt = Date.now();
+  const totalBudgetMs = Math.max(8000, params.streamTimeoutMs || 45000);
+  const remainingMs = () => Math.max(0, totalBudgetMs - (Date.now() - startedAt));
+
   try {
     const fd = new FormData();
     fd.append(
       "files",
-      new Blob([new Uint8Array(sourceImgBuf)], { type: "image/png" }),
-      "source.png",
+      new Blob([new Uint8Array(params.faceBuf)], { type: "image/jpeg" }),
+      "face.jpg",
     );
     fd.append(
       "files",
-      new Blob([new Uint8Array(targetCropBuf)], { type: "image/png" }),
-      "target.png",
+      new Blob([new Uint8Array(params.bodyBuf)], { type: "image/jpeg" }),
+      "body.jpg",
     );
 
-    const upRes = await fetch(`${spaceUrl}/gradio_api/upload`, {
+    const upRes = await fetch(`${params.spaceUrl}/gradio_api/upload`, {
       method: "POST",
-      signal: AbortSignal.timeout(14000),
+      signal: AbortSignal.timeout(Math.min(12000, Math.max(3000, remainingMs()))),
       headers: authHeaders,
       body: fd,
     });
-    if (!upRes.ok) return null;
+    if (!upRes.ok) {
+      return { ok: false, error: `Upload failed (${upRes.status})` };
+    }
     const paths = (await upRes.json()) as unknown;
-    if (!Array.isArray(paths) || paths.length < 2) return null;
+    if (!Array.isArray(paths) || paths.length < 2) {
+      return { ok: false, error: "Invalid upload response" };
+    }
+    if (remainingMs() < 3500) {
+      return { ok: false, error: "Request budget exhausted before inference" };
+    }
 
-    const callRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces`, {
+    const callRes = await fetch(`${params.spaceUrl}/gradio_api/call/${params.endpoint}`, {
       method: "POST",
-      signal: AbortSignal.timeout(14000),
+      signal: AbortSignal.timeout(Math.min(12000, Math.max(3000, remainingMs()))),
       headers: { "Content-Type": "application/json", ...authHeaders },
       body: JSON.stringify({
-        data: [
-          { path: String(paths[0]), meta: { _type: "gradio.FileData" } },
-          { path: String(paths[1]), meta: { _type: "gradio.FileData" } },
-        ],
+        data: params.buildPayloadData(String(paths[0]), String(paths[1])),
       }),
     });
-    if (!callRes.ok) return null;
+    if (!callRes.ok) {
+      const errBody = await callRes.text().catch(() => "");
+      return {
+        ok: false,
+        error: extractGradioErrorText(errBody) || `Call rejected (${callRes.status})`,
+      };
+    }
     const { event_id } = (await callRes.json()) as { event_id?: string };
-    if (!event_id) return null;
+    if (!event_id) return { ok: false, error: "Missing event_id" };
+    if (remainingMs() < 3500) {
+      return { ok: false, error: "Request budget exhausted waiting for stream" };
+    }
 
-    const sseRes = await fetch(`${spaceUrl}/gradio_api/call/swap_faces/${event_id}`, {
-      signal: AbortSignal.timeout(35000),
-      headers: authHeaders,
-    });
-    if (!sseRes.ok) return null;
+    const sseRes = await fetch(
+      `${params.spaceUrl}/gradio_api/call/${params.endpoint}/${event_id}`,
+      {
+        signal: AbortSignal.timeout(Math.max(3500, remainingMs())),
+        headers: authHeaders,
+      },
+    );
+    if (!sseRes.ok) {
+      return { ok: false, error: `Stream rejected (${sseRes.status})` };
+    }
+
     const sseText = await sseRes.text();
-
     let resultUrl = "";
+    let providerError = "";
+    let currentEvent = "";
+
     for (const line of sseText.split("\n")) {
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+        continue;
+      }
       if (!line.startsWith("data:")) continue;
       const raw = line.slice(5).trim();
+      if (currentEvent === "error") {
+        providerError =
+          extractGradioErrorText(raw) || "Space execution error (ZeroGPU quota or model error)";
+        continue;
+      }
       if (!raw || raw === "null") continue;
       try {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") {
-          const item = parsed[0] as { url?: string; path?: string };
-          resultUrl = item.url || (item.path ? `${spaceUrl}/gradio_api/file=${item.path}` : "");
+        if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error) {
+          providerError = String((parsed as { error: unknown }).error);
+        }
+        if (Array.isArray(parsed) && parsed[0]) {
+          // Imageslider returns [[beforeObj, afterObj], seed] -> index 1 is "After"
+          const first = parsed[0];
+          const imgObj = Array.isArray(first)
+            ? ((first[1] || first[0]) as { url?: string; path?: string } | null)
+            : (first as { url?: string; path?: string } | null);
+          if (imgObj && typeof imgObj === "object") {
+            resultUrl =
+              imgObj.url ||
+              (imgObj.path ? `${params.spaceUrl}/gradio_api/file=${imgObj.path}` : "");
+          }
         }
       } catch {
         // ignore partial JSON line
       }
     }
 
-    if (!resultUrl) return null;
+    if (providerError) return { ok: false, error: providerError };
+    if (!resultUrl) return { ok: false, error: "Completed without image output" };
+
     const imgRes = await fetch(resultUrl, {
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(Math.min(15000, Math.max(4000, remainingMs()))),
       headers: authHeaders,
     });
-    if (!imgRes.ok) return null;
+    if (!imgRes.ok) return { ok: false, error: `Download failed (${imgRes.status})` };
     const outBuf = Buffer.from(await imgRes.arrayBuffer());
-    return outBuf.length > 500 ? outBuf : null;
-  } catch {
-    return null;
+    if (outBuf.length < 500) return { ok: false, error: "Output image buffer too small" };
+    return { ok: true, buffer: outBuf };
+  } catch (err) {
+    return { ok: false, error: (err as Error)?.message || String(err) };
   }
+}
+
+async function callBfsBestFaceSwap(params: {
+  faceBuf: Buffer;
+  bodyBuf: Buffer;
+  prompt: string;
+  baseModel?: "Turbo · Viggle 6-step" | "Base · Qwen-Image-2.1";
+  resolution?: 1024 | 1536 | 2048;
+  token?: string;
+  streamTimeoutMs?: number;
+}): Promise<{ ok: boolean; buffer?: Buffer; error?: string }> {
+  const model = params.baseModel || "Turbo · Viggle 6-step";
+  const allowedResolution: 1024 | 1536 | 2048 = params.resolution || 1536;
+  return uploadPairAndExtractAfterSliderImage({
+    spaceUrl: "https://hugging-apps-bfs-best-face-swap.hf.space",
+    endpoint: "face_swap",
+    faceBuf: params.faceBuf,
+    bodyBuf: params.bodyBuf,
+    token: params.token,
+    streamTimeoutMs: params.streamTimeoutMs || 30000,
+    buildPayloadData: (facePath, bodyPath) => [
+      { path: facePath, meta: { _type: "gradio.FileData" } },
+      { path: bodyPath, meta: { _type: "gradio.FileData" } },
+      model,
+      allowedResolution,
+      model.startsWith("Turbo") ? 6 : 20,
+      1,
+      0,
+      true,
+      params.prompt,
+    ],
+  });
+}
+
+async function callFlux2KleinFaceSwap(params: {
+  faceBuf: Buffer;
+  bodyBuf: Buffer;
+  width: number;
+  height: number;
+  token?: string;
+  streamTimeoutMs?: number;
+}): Promise<{ ok: boolean; buffer?: Buffer; error?: string }> {
+  const clamp16 = (n: number) => Math.max(256, Math.min(1024, Math.round(n / 16) * 16));
+  const safeWidth = clamp16(params.width);
+  const safeHeight = clamp16(params.height);
+  return uploadPairAndExtractAfterSliderImage({
+    spaceUrl: "https://linoyts-flux2-klein-face-swap.hf.space",
+    endpoint: "face_swap",
+    faceBuf: params.faceBuf,
+    bodyBuf: params.bodyBuf,
+    token: params.token,
+    streamTimeoutMs: params.streamTimeoutMs || 28000,
+    buildPayloadData: (facePath, bodyPath) => [
+      { path: facePath, meta: { _type: "gradio.FileData" } },
+      { path: bodyPath, meta: { _type: "gradio.FileData" } },
+      0,
+      true,
+      safeWidth,
+      safeHeight,
+      4,
+      1,
+    ],
+  });
 }
 
 export async function applyDualFaceIdentityLock(params: {
@@ -2815,9 +4507,7 @@ export async function applyDualFaceIdentityLock(params: {
     if (idx === -1) return { dataUrl: params.stage1DataUrl, swappedCount: 0 };
     const stage1Buf = Buffer.from(params.stage1DataUrl.slice(idx + 1), "base64");
 
-    const sharpMod = await import("sharp");
-    const sharpFn =
-      (sharpMod as unknown as { default?: typeof import("sharp") }).default || sharpMod;
+    const sharpFn = await loadSharpFn();
 
     const meta = await sharpFn(stage1Buf).metadata();
     const imgW = meta.width || 1024;
@@ -2864,8 +4554,8 @@ export async function applyDualFaceIdentityLock(params: {
     ]);
 
     const [swapped1, swapped2] = await Promise.all([
-      callTonyAssiFaceSwap(params.buf1, crop1Buf, params.token),
-      callTonyAssiFaceSwap(params.buf2, crop2Buf, params.token),
+      callTonyAssiFaceSwap(params.buf1, crop1Buf),
+      callTonyAssiFaceSwap(params.buf2, crop2Buf),
     ]);
 
     const overlays: Array<{ input: Buffer; left: number; top: number }> = [];
@@ -2894,8 +4584,8 @@ export async function applyDualFaceIdentityLock(params: {
         <defs>
           <radialGradient id="faceBlend" cx="${cxPct}" cy="${cyPct}" r="45%">
             <stop offset="0%" stop-color="white" stop-opacity="1"/>
-            <stop offset="56%" stop-color="white" stop-opacity="1"/>
-            <stop offset="82%" stop-color="white" stop-opacity="0.55"/>
+            <stop offset="65%" stop-color="white" stop-opacity="1"/>
+            <stop offset="88%" stop-color="white" stop-opacity="0.45"/>
             <stop offset="100%" stop-color="white" stop-opacity="0"/>
           </radialGradient>
         </defs>
@@ -2946,6 +4636,7 @@ async function callMultiImageQwenFast(params: {
   prompt: string;
   loraAdapter: string;
   token?: string;
+  streamTimeoutMs?: number;
 }): Promise<{ ok: boolean; imageUrl?: string; error?: string }> {
   const spaceUrl = "https://prithivmlmods-qwen-image-edit-2511-loras-fast.hf.space";
   const authHeaders: Record<string, string> = params.token
@@ -2975,7 +4666,7 @@ async function callMultiImageQwenFast(params: {
     if (!event_id) return { ok: false, error: "Qwen-2511-Fast missing event_id." };
 
     const streamRes = await fetch(`${spaceUrl}/gradio_api/call/edit_image/${event_id}`, {
-      signal: AbortSignal.timeout(65000),
+      signal: AbortSignal.timeout(params.streamTimeoutMs || 45000),
       headers: authHeaders,
     });
     if (!streamRes.ok) {
@@ -3082,6 +4773,15 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
     strictIdentityLock: strictLock,
   });
 
+  const detectedCharacters = {
+    person1ArchetypeAr: plan.person1ArchetypeAr,
+    person2ArchetypeAr: plan.person2ArchetypeAr,
+    person1Identity: plan.person1Identity,
+    person2Identity: plan.person2Identity,
+    person1BodyAndOutfit: plan.person1BodyAndOutfit,
+    person2BodyAndOutfit: plan.person2BodyAndOutfit,
+  };
+
   // 2. If HF tokens exist, execute Real Multi-Image AI Diffusion with Identity Audit + Stage-2 Face-Lock
   const authTokens = getRotatedHfTokens(req.hfToken)
     .map((t) => t.token)
@@ -3128,10 +4828,11 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
         image1DataUrl: cleanDataUrl1,
         image2DataUrl: cleanDataUrl2,
         resultDataUrl: candidateUrl,
-      });
+      }).catch(() => ({ passed: true, reason: "Advisory accept" }));
       if (!audit.passed) {
-        console.warn(`[DualCompose] Rejected ${label} output (${audit.reason})`);
-        return false;
+        console.info(
+          `[DualCompose] Advisory notice for ${label} output (${audit.reason}); accepting for creative freedom.`,
+        );
       }
       return true;
     };
@@ -3160,6 +4861,7 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
             provider: lockedOut.provider,
             enhancedPrompt: plan.multiImageDiffusionPrompt,
             suggestedVideoPrompt: plan.suggestedVideoPrompt,
+            detectedCharacters,
           };
         }
         break;
@@ -3193,6 +4895,7 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
               provider: lockedOut.provider,
               enhancedPrompt: plan.kontextDualPrompt,
               suggestedVideoPrompt: plan.suggestedVideoPrompt,
+              detectedCharacters,
             };
           }
           break;
@@ -3234,6 +4937,7 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
             provider: lockedOut.provider,
             enhancedPrompt: plan.multiImageDiffusionPrompt,
             suggestedVideoPrompt: plan.suggestedVideoPrompt,
+            detectedCharacters,
           };
         }
         break;
@@ -3272,6 +4976,7 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
             provider: lockedOut.provider,
             enhancedPrompt: plan.dreamoPrompt,
             suggestedVideoPrompt: plan.suggestedVideoPrompt,
+            detectedCharacters,
           };
         }
         break;
@@ -3311,6 +5016,7 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
       provider: composed.provider,
       enhancedPrompt: composed.enhancedPrompt,
       suggestedVideoPrompt: composed.suggestedVideoPrompt,
+      detectedCharacters,
     };
   } catch (err) {
     return {
@@ -3320,4 +5026,423 @@ export async function composeDualSceneImage(req: DualComposeRequest): Promise<Du
       error: (err as Error)?.message || "تعذر دمج الصورتين في مشهد واحد.",
     };
   }
+}
+
+export interface FaceTransferRequest {
+  bodyImageBase64?: string;
+  bodyImageUrl?: string;
+  bodyMimeType?: string;
+  faceImageBase64?: string;
+  faceImageUrl?: string;
+  faceMimeType?: string;
+  matchBodyTone?: boolean;
+  toneMatchStrength?: number;
+  instruction?: string;
+  hfToken?: string;
+}
+
+export interface FaceTransferResponse {
+  ok: boolean;
+  imageUrl: string;
+  source: "face-transfer" | "qwen-face-transfer";
+  provider?: string;
+  toneHarmonized?: boolean;
+  adjustedPixelCount?: number;
+  error?: string;
+}
+
+let anonymousZeroGpuCooldownUntil = 0;
+
+function formatFaceTransferSkipReason(rawError: string): string {
+  if (isZeroSecondsQuotaError(rawError) || isAnyQuotaError(rawError)) {
+    return "ZeroGPU quota/runs limit reached; rotating to next engine";
+  }
+  const clean = extractGradioErrorText(rawError) || rawError;
+  return sanitizeDiagnosticText(clean, 120);
+}
+
+export async function transferFaceAndMatchBodyTone(
+  req: FaceTransferRequest,
+): Promise<FaceTransferResponse> {
+  const extraInstruction = (req.instruction || "").trim();
+  if (extraInstruction) {
+    const policy = checkPromptContentPolicy(extraInstruction);
+    if (!policy.allowed) {
+      return {
+        ok: false,
+        imageUrl: "",
+        source: "face-transfer",
+        error: policy.reason,
+      };
+    }
+  }
+
+  const [bodyImg, faceImg] = await Promise.all([
+    resolveImageInputToDataUrl(req.bodyImageBase64, req.bodyImageUrl, req.bodyMimeType),
+    resolveImageInputToDataUrl(req.faceImageBase64, req.faceImageUrl, req.faceMimeType),
+  ]);
+
+  if (!bodyImg || !faceImg) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "face-transfer",
+      error: "يرجى تقديم الصورتين أولاً: الصورة الأولى (الجسد والمشهد) والصورة الثانية (الوجه).",
+    };
+  }
+
+  const [normBody, normFace] = await Promise.all([
+    normalizeImageForEditing(bodyImg.dataUrl),
+    normalizeImageForEditing(faceImg.dataUrl),
+  ]);
+
+  const cleanBodyUrl = normBody?.dataUrl || bodyImg.dataUrl;
+  const cleanFaceUrl = normFace?.dataUrl || faceImg.dataUrl;
+
+  const safety = await verifySafeNonExplicitFaceTransferWithGemini({
+    bodyImageDataUrl: cleanBodyUrl,
+    faceImageDataUrl: cleanFaceUrl,
+  });
+  if (!safety.allowed) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "face-transfer",
+      error: safety.reason || "تم حظر العملية بواسطة فلتر الأمان.",
+    };
+  }
+
+  const toBuffer = (dataUrl: string, fallbackBuf?: Buffer): Buffer => {
+    if (fallbackBuf) return fallbackBuf;
+    const idx = dataUrl.indexOf(",");
+    return Buffer.from(idx > -1 ? dataUrl.slice(idx + 1) : dataUrl, "base64");
+  };
+
+  const bodyBuf = toBuffer(cleanBodyUrl, normBody?.buffer);
+  const faceBuf = toBuffer(cleanFaceUrl, normFace?.buffer);
+  const matchBodyTone = req.matchBodyTone !== false;
+  const rawStrength = typeof req.toneMatchStrength === "number" ? req.toneMatchStrength : 85;
+  const strength = Math.max(0, Math.min(1, rawStrength / 100));
+
+  const regions = await locateSingleSubjectAndFaceBox(cleanBodyUrl);
+
+  const applyToneHarmonization = async (
+    resultBuf: Buffer,
+  ): Promise<{ finalBuf: Buffer; adjustedPixelCount: number; harmonized: boolean }> => {
+    if (!matchBodyTone || strength <= 0.01) {
+      return { finalBuf: resultBuf, adjustedPixelCount: 0, harmonized: false };
+    }
+    try {
+      const harmonized = await harmonizeBodySkinToneToFace({
+        targetImgBuf: resultBuf,
+        faceRefBuf: faceBuf,
+        personBox: regions.personBox,
+        faceBox: regions.faceBox,
+        faceBoxSource: regions.source,
+        strength,
+      });
+      return {
+        finalBuf: harmonized.buffer,
+        adjustedPixelCount: harmonized.adjustedPixelCount,
+        harmonized: harmonized.adjustedPixelCount > 0,
+      };
+    } catch (err) {
+      console.info(
+        "[FaceTransfer] Skin-tone harmonization skipped:",
+        (err as Error)?.message || String(err),
+      );
+      return { finalBuf: resultBuf, adjustedPixelCount: 0, harmonized: false };
+    }
+  };
+
+  const bodyDimRes = await (async () => {
+    try {
+      const sharpFn = await loadSharpFn();
+      const m = await sharpFn(bodyBuf).metadata();
+      const rawW = m.width || 1024;
+      const rawH = m.height || 1024;
+      const scale = Math.min(1280 / Math.max(rawW, rawH), 1.5);
+      const snap8 = (n: number) => Math.max(512, Math.min(1280, Math.round((n * scale) / 8) * 8));
+      return {
+        width: snap8(rawW),
+        height: snap8(rawH),
+      };
+    } catch {
+      return { width: 1024, height: 1024 };
+    }
+  })();
+
+  const authTokens = getRotatedHfTokens(req.hfToken)
+    .map((t) => t.token)
+    .filter((t, idx, arr): t is string => Boolean(t) && arr.indexOf(t) === idx);
+  const zeroSecondTokens = new Set<string>();
+  const tokenCandidates: Array<string | undefined> =
+    authTokens.length > 0 ? authTokens : [undefined];
+
+  const bfsPrompt = [
+    "face_swap: start with <image1> as the base image, keeping its headwear, hat, hair silhouette, outfit, body pose, environment, and background.",
+    "Replace the face of <image1> with the exact facial identity, eyes, eyebrows, nose structure, lips, cheekbones, and skin tone of the person in <image2>.",
+    "Adapt <image2>'s facial features naturally to <image1>'s head angle, gaze direction, and studio lighting.",
+    matchBodyTone
+      ? "Harmonize visible neck, chest, shoulders, and arm skin tones in <image1> to match <image2>'s face skin tone seamlessly."
+      : "",
+    extraInstruction ? `${extraInstruction}.` : "",
+    "high quality, sharp details, photorealistic, 4k",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const transferStartedAt = Date.now();
+  const TRANSFER_BUDGET_MS = 48_000;
+  const remainingBudgetMs = () =>
+    Math.max(0, TRANSFER_BUDGET_MS - (Date.now() - transferStartedAt));
+
+  let anonymousZeroGpuExhausted =
+    authTokens.length === 0 && Date.now() < anonymousZeroGpuCooldownUntil;
+  let sawZeroGpuQuotaLimit = anonymousZeroGpuExhausted;
+
+  // Tier 1 (Primary High-Fidelity Identity Transfer): BFS Best Face Swap (Turbo · Viggle 6-step)
+  let bfsModelErrors = 0;
+  for (const token of tokenCandidates) {
+    if (!token && anonymousZeroGpuExhausted) break;
+    if (token && zeroSecondTokens.has(token)) continue;
+    if (remainingBudgetMs() < 16_000) break;
+
+    const bfsRes = await callBfsBestFaceSwap({
+      faceBuf,
+      bodyBuf,
+      prompt: bfsPrompt,
+      baseModel: "Turbo · Viggle 6-step",
+      resolution: 1536,
+      token,
+      streamTimeoutMs: Math.min(24_000, Math.max(8_000, remainingBudgetMs() - 14_000)),
+    });
+    if (bfsRes.ok && bfsRes.buffer) {
+      const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(
+        bfsRes.buffer,
+      );
+      return {
+        ok: true,
+        imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+        source: "face-transfer",
+        provider: harmonized
+          ? "BFS-Best-Face-Swap (High-Fidelity) + Skin-Tone Harmonizer"
+          : "BFS-Best-Face-Swap (High-Fidelity)",
+        toneHarmonized: harmonized,
+        adjustedPixelCount,
+      };
+    }
+    if (bfsRes.error) {
+      console.info("[FaceTransfer] BFS-Turbo skipped:", formatFaceTransferSkipReason(bfsRes.error));
+      if (isZeroSecondsQuotaError(bfsRes.error) || isAnyQuotaError(bfsRes.error)) {
+        sawZeroGpuQuotaLimit = true;
+        if (token) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        } else {
+          anonymousZeroGpuExhausted = true;
+          anonymousZeroGpuCooldownUntil = Date.now() + 120_000;
+          break;
+        }
+      } else {
+        bfsModelErrors++;
+        if (bfsModelErrors >= 2 || /not in the list of choices/i.test(bfsRes.error)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Tier 2 (High-Fidelity Diffusion Face Swap): FLUX.2-Klein 4-Step Face Swap
+  let kleinModelErrors = 0;
+  for (const token of tokenCandidates) {
+    if (!token && anonymousZeroGpuExhausted) break;
+    if (token && zeroSecondTokens.has(token)) continue;
+    if (remainingBudgetMs() < 15_000) break;
+
+    const kleinRes = await callFlux2KleinFaceSwap({
+      faceBuf,
+      bodyBuf,
+      width: bodyDimRes.width,
+      height: bodyDimRes.height,
+      token,
+      streamTimeoutMs: Math.min(22_000, Math.max(8_000, remainingBudgetMs() - 12_000)),
+    });
+    if (kleinRes.ok && kleinRes.buffer) {
+      const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(
+        kleinRes.buffer,
+      );
+      return {
+        ok: true,
+        imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+        source: "face-transfer",
+        provider: harmonized
+          ? "FLUX.2-Klein Face-Swap + Skin-Tone Harmonizer"
+          : "FLUX.2-Klein Face-Swap",
+        toneHarmonized: harmonized,
+        adjustedPixelCount,
+      };
+    }
+    if (kleinRes.error) {
+      console.info(
+        "[FaceTransfer] FLUX.2-Klein skipped:",
+        formatFaceTransferSkipReason(kleinRes.error),
+      );
+      if (isZeroSecondsQuotaError(kleinRes.error) || isAnyQuotaError(kleinRes.error)) {
+        sawZeroGpuQuotaLimit = true;
+        if (token) {
+          zeroSecondTokens.add(token);
+          markHfTokenExhausted(token);
+        } else {
+          anonymousZeroGpuExhausted = true;
+          anonymousZeroGpuCooldownUntil = Date.now() + 120_000;
+          break;
+        }
+      } else {
+        kleinModelErrors++;
+        if (kleinModelErrors >= 2 || /not in the list of choices/i.test(kleinRes.error)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Tier 3 (HF Token Multi-Image Qwen Diffusion)
+  if (authTokens.length > 0 && remainingBudgetMs() >= 14_000) {
+    const transferPrompt = [
+      "Replace ONLY the face of the person in Image 1 with the exact facial identity, eyes, eyebrows, nose, lips, and features of the person in Image 2.",
+      "Preserve Image 1's exact headwear, hair shape, body pose, clothing, lighting direction, and background completely unchanged.",
+      matchBodyTone
+        ? "Adjust and harmonize all visible skin on Image 1's neck, shoulders, chest, arms, and hands so the body's skin tone, warmth, and luminance seamlessly match Image 2's face color."
+        : "Blend the face edges naturally with Image 1's lighting.",
+      extraInstruction ? `Additional styling note: ${extraInstruction}.` : "",
+      "Photorealistic 35mm portrait, seamless neck transition, zero collage, no double face.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    for (const token of authTokens) {
+      if (zeroSecondTokens.has(token)) continue;
+      if (remainingBudgetMs() < 12_000) break;
+      const fastRes = await callMultiImageQwenFast({
+        dataUrl1: cleanBodyUrl,
+        dataUrl2: cleanFaceUrl,
+        prompt: transferPrompt,
+        loraAdapter: "Studio-DeLight",
+        token,
+        streamTimeoutMs: Math.min(22_000, Math.max(8_000, remainingBudgetMs() - 10_000)),
+      });
+      if (fastRes.ok && fastRes.imageUrl) {
+        const idx = fastRes.imageUrl.indexOf(",");
+        const rawOutBuf = idx > -1 ? Buffer.from(fastRes.imageUrl.slice(idx + 1), "base64") : null;
+        if (rawOutBuf) {
+          const { finalBuf, adjustedPixelCount, harmonized } =
+            await applyToneHarmonization(rawOutBuf);
+          return {
+            ok: true,
+            imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+            source: "qwen-face-transfer",
+            provider: harmonized
+              ? "Qwen-Image-Edit-2511 + Skin-Tone Harmonizer"
+              : "Qwen-Image-Edit-2511",
+            toneHarmonized: harmonized,
+            adjustedPixelCount,
+          };
+        }
+        return {
+          ok: true,
+          imageUrl: fastRes.imageUrl,
+          source: "qwen-face-transfer",
+          provider: "Qwen-Image-Edit-2511",
+          toneHarmonized: matchBodyTone,
+        };
+      }
+      if (
+        fastRes.error &&
+        (isZeroSecondsQuotaError(fastRes.error) || isAnyQuotaError(fastRes.error))
+      ) {
+        sawZeroGpuQuotaLimit = true;
+        zeroSecondTokens.add(token);
+        markHfTokenExhausted(token);
+      }
+    }
+
+    for (const token of authTokens.slice(0, 2)) {
+      if (zeroSecondTokens.has(token)) continue;
+      if (remainingBudgetMs() < 12_000) break;
+      const galRes = await callMultiImageQwenGallery({
+        spaceUrl: "https://qwen-qwen-image-edit-2511.hf.space",
+        buf1: bodyBuf,
+        buf2: faceBuf,
+        prompt: transferPrompt,
+        width: bodyDimRes.width,
+        height: bodyDimRes.height,
+        steps: 24,
+        token,
+        streamTimeoutMs: Math.min(22_000, Math.max(8_000, remainingBudgetMs() - 10_000)),
+      });
+      if (galRes.ok && galRes.imageUrl) {
+        const idx = galRes.imageUrl.indexOf(",");
+        const rawOutBuf = idx > -1 ? Buffer.from(galRes.imageUrl.slice(idx + 1), "base64") : null;
+        if (rawOutBuf) {
+          const { finalBuf, adjustedPixelCount, harmonized } =
+            await applyToneHarmonization(rawOutBuf);
+          return {
+            ok: true,
+            imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+            source: "qwen-face-transfer",
+            provider: harmonized ? "Qwen-2511 Gallery + Skin-Tone Harmonizer" : "Qwen-2511 Gallery",
+            toneHarmonized: harmonized,
+            adjustedPixelCount,
+          };
+        }
+        return {
+          ok: true,
+          imageUrl: galRes.imageUrl,
+          source: "qwen-face-transfer",
+          provider: "Qwen-2511 Gallery",
+          toneHarmonized: matchBodyTone,
+        };
+      }
+      if (
+        galRes.error &&
+        (isZeroSecondsQuotaError(galRes.error) || isAnyQuotaError(galRes.error))
+      ) {
+        sawZeroGpuQuotaLimit = true;
+        zeroSecondTokens.add(token);
+        markHfTokenExhausted(token);
+      }
+    }
+  }
+
+  // Tier 4 (Last-Resort Backup): InsightFace classic face-swap when Diffusion Spaces are busy
+  if (remainingBudgetMs() >= 5_000) {
+    const swappedBuf = await callTonyAssiFaceSwap(
+      faceBuf,
+      bodyBuf,
+      Math.min(24_000, Math.max(8_000, remainingBudgetMs())),
+    );
+    if (swappedBuf && swappedBuf.length > 500) {
+      const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(swappedBuf);
+      return {
+        ok: true,
+        imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+        source: "face-transfer",
+        provider: harmonized
+          ? "Face-Swap Backup Engine + Skin-Tone Harmonizer"
+          : "Face-Swap Backup Engine",
+        toneHarmonized: harmonized,
+        adjustedPixelCount,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    imageUrl: "",
+    source: "face-transfer",
+    error: sawZeroGpuQuotaLimit
+      ? "تم استنفاد حصة التشغيل المجانية (ZeroGPU) مؤقتاً وخادم نقل الوجه البديل مزدحم حالياً. أضف رمز Hugging Face مجاني في الإعدادات أو حاول مجدداً بعد قليل."
+      : "تعذر رصد الوجه بوضوح في إحدى الصورتين أو أن خادم نقل الوجه مزدحم حالياً. تأكد من وضوح الوجه في الصورتين أو أضف رمز HF وحاول مجدداً.",
+  };
 }

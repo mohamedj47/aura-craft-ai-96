@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
+  analyzeSingleCharacterFromImage,
   buildFallbackCompositionPlan,
   createSoftFeatheredFallbackCutout,
   generateProceduralAtmosphericBackdrop,
 } from "../src/server/dual-compositor";
 import {
+  analyzeDualCharactersFromRequest,
   buildDeterministicDualComposePrompt,
   buildSideBySideCompositeDataUrl,
   composeDualSceneImage,
@@ -163,7 +165,10 @@ async function run() {
   assert.ok(crops.crop2.width >= 64 && crops.crop2.height >= 64);
   console.log("PASS 7: Strict body/outfit lock prompts and isolated face crop math valid");
 
-  // 8. Stage-2 Identity-Lock gracefully skips non-face synthetic shapes without breaking valid output
+  assert.ok(warmPlan.person1ArchetypeAr);
+  assert.ok(warmPlan.person2ArchetypeAr);
+
+  // 8. Stage-2 Identity-Lock & Character Recognition contracts
   const stage2NoFace = await applyDualFaceIdentityLock({
     stage1DataUrl: fullRes.imageUrl,
     cleanDataUrl1: `data:image/png;base64,${img1Buf.toString("base64")}`,
@@ -172,7 +177,31 @@ async function run() {
     buf2: img2Buf,
   });
   assert.ok(stage2NoFace.dataUrl.startsWith("data:image/png;base64,"));
-  console.log("PASS 8: Stage-2 Dual Face-Lock handles non-face fallback cleanly");
+
+  assert.ok(fullRes.detectedCharacters, "composeDualSceneImage must include detectedCharacters");
+  assert.ok(fullRes.detectedCharacters.person1ArchetypeAr);
+  assert.ok(fullRes.detectedCharacters.person2ArchetypeAr);
+
+  const validArchetypes = new Set(["رجل", "امرأة", "فتاة", "شاب", "طفل", "طفلة"]);
+  assert.ok(validArchetypes.has(fullRes.detectedCharacters.person1ArchetypeAr));
+  assert.ok(validArchetypes.has(fullRes.detectedCharacters.person2ArchetypeAr));
+
+  const charProfile = await analyzeSingleCharacterFromImage(
+    `data:image/png;base64,${img1Buf.toString("base64")}`,
+  );
+  assert.ok(validArchetypes.has(charProfile.archetypeAr));
+  assert.ok(charProfile.autoPromptEn.length > 10);
+
+  const dualAnalyzeRes = await analyzeDualCharactersFromRequest({
+    image1Base64: `data:image/png;base64,${img1Buf.toString("base64")}`,
+    image2Base64: `data:image/png;base64,${img2Buf.toString("base64")}`,
+  });
+  assert.equal(dualAnalyzeRes.ok, true);
+  assert.ok(dualAnalyzeRes.person1 && validArchetypes.has(dualAnalyzeRes.person1.archetypeAr));
+  assert.ok(dualAnalyzeRes.person2 && validArchetypes.has(dualAnalyzeRes.person2.archetypeAr));
+  console.log(
+    "PASS 8: Stage-2 Dual Face-Lock, Character Archetype Recognition & Prompt Extraction valid",
+  );
 }
 
 run().catch((err) => {

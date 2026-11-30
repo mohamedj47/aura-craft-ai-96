@@ -50,7 +50,14 @@ import {
   streamVideoFromUri,
   analyzeImageForVideo,
 } from "./server/video-service";
-import { generateImage, editImage, composeDualSceneImage } from "./server/image-service";
+import {
+  analyzeDualCharactersFromRequest,
+  composeDualSceneImage,
+  editImage,
+  generateImage,
+  transferFaceAndMatchBodyTone,
+  turnaroundImage,
+} from "./server/image-service";
 import { parseHfTokenList } from "./server/hf-token-pool";
 import { diagnoseZeroGpuPoolSummary, CACHE_DIR } from "./server/wan-video-service";
 import { synthesizeSpeechAudio } from "./server/tts-service";
@@ -67,6 +74,7 @@ import {
   getUserCredits,
 } from "./server/credit-manager";
 import { architectPrompt } from "./server/prompt-architect";
+import { suggestCompliantAlternative } from "./server/compliant-alternative";
 import { stitchEpisodeClips } from "./server/episode-stitcher";
 import { generateEpisodePlan } from "./server/episode-director";
 import { postProduceVideo } from "./server/post-production";
@@ -108,6 +116,28 @@ export default {
         return new Response("Uploaded file not found", { status: 404 });
       }
 
+      // Supabase Configuration Endpoint
+      if (url.pathname === "/api/supabase/config" && request.method === "GET") {
+        const supabaseUrl =
+          process.env["SUPABASE_URL"] ||
+          process.env["VITE_SUPABASE_URL"] ||
+          "https://ais-dev-kwpkip6scddyoyioafxtzx.supabase.co (Implicit Default)";
+        const hasPublishableKey = Boolean(
+          process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["VITE_SUPABASE_PUBLISHABLE_KEY"],
+        );
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            supabaseUrl,
+            hasPublishableKey,
+          }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
+      }
+
       // User Credits Endpoint
       if (url.pathname === "/api/credits" && request.method === "GET") {
         const userId = url.searchParams.get("userId") || "guest_user";
@@ -135,6 +165,30 @@ export default {
         } catch (e) {
           return new Response(
             JSON.stringify({ ok: false, error: "Prompt architecture failed: " + String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Compliant Alternative Prompt Suggestion Endpoint
+      if (url.pathname === "/api/prompt/compliant-alternative" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await suggestCompliantAlternative(body);
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              status: "invalid_input",
+              error: "Failed to build compliant alternative: " + String(e),
+            }),
             {
               status: 500,
               headers: { "Content-Type": "application/json" },
@@ -191,13 +245,76 @@ export default {
             ...body,
             hfToken: clientToken?.trim() || undefined,
           });
+
+          let httpStatus = 200;
+          if (!result.ok) {
+            const cat = result.errorCategory;
+            if (cat === "validation_error") {
+              httpStatus = 400;
+            } else if (cat === "safety_block") {
+              httpStatus = 422;
+            } else if (cat === "quota_rate_limit") {
+              httpStatus = 429;
+            } else if (cat === "auth_error") {
+              httpStatus = 502; // General server-side upstream provider credential error (avoiding 401 login confusion)
+            } else if (cat === "timeout_network") {
+              httpStatus = 504;
+            } else if (
+              cat === "unsupported_model" ||
+              cat === "empty_response" ||
+              cat === "provider_error"
+            ) {
+              httpStatus = 503;
+            } else {
+              httpStatus = 500;
+            }
+          }
+
           return new Response(JSON.stringify(result), {
-            status: 200,
+            status: httpStatus,
             headers: { "Content-Type": "application/json" },
           });
         } catch (e) {
           return new Response(
             JSON.stringify({ ok: false, error: "generation_failed", message: String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Fal.ai / Self-Hosted Media Generation Proxy Endpoint
+      if (url.pathname === "/api/media/generate" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const prompt =
+            body.prompt ||
+            `A minimalist professional espresso machine crafted from brushed aluminum, set on a beige textured travertine stone countertop. Centered on the front panel, the word 'MONOLITH' is clearly engraved or printed in a clean, sans-serif minimalist font. Soft, diffused natural morning light streams from a side window, casting gentle, elongated architectural shadows across the machine and counter. Cinematic photography, 50mm lens, f/2.8, hyper-realistic, high-end product design, 8k resolution.`;
+          const aspectRatio = body.aspectRatio || "1:1";
+          const width = aspectRatio === "16:9" ? 1280 : 1024;
+          const height = aspectRatio === "16:9" ? 720 : 1024;
+
+          const clientFalKey = request.headers.get("x-fal-key") || body.falKey;
+          const result = await generateImage({
+            prompt,
+            width,
+            height,
+            ratio: aspectRatio,
+            direct: true,
+          });
+
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: `Media generation proxy failed: ${String(e)}`,
+            }),
             {
               status: 500,
               headers: { "Content-Type": "application/json" },
@@ -235,6 +352,38 @@ export default {
         }
       }
 
+      // 360-Degree Multi-Angle Character Turnaround Endpoint (Front Face, Right, Left, Back View)
+      if (url.pathname === "/api/image/turnaround" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await turnaroundImage({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              imageUrl: "",
+              angleId: "front_face",
+              degrees: 0,
+              labelAr: "",
+              source: "qwen-image-edit",
+              error: `Turnaround generation failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
       // Dual-Image Multi-Subject Scene Composer Endpoint (Gemini Vision + Multi-Image Diffusion + Compositor fallback)
       if (url.pathname === "/api/image/compose-dual" && request.method === "POST") {
         try {
@@ -255,6 +404,58 @@ export default {
               imageUrl: "",
               source: "gemini-dual-compose",
               error: `Dual scene composition failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Auto-Detect Character Type (رجل / امرأة / فتاة / شاب) & Prompt Specifications
+      if (url.pathname === "/api/image/analyze-characters" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const result = await analyzeDualCharactersFromRequest(body);
+          return new Response(JSON.stringify(result), {
+            status: result.ok ? 200 : 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: `Character analysis failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Face Transfer & Body Skin-Tone Harmonization Endpoint (Face from Image 2 onto Body in Image 1)
+      if (url.pathname === "/api/image/face-transfer" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await transferFaceAndMatchBodyTone({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              imageUrl: "",
+              source: "face-transfer",
+              error: `Face transfer failed: ${String(e)}`,
             }),
             {
               status: 500,

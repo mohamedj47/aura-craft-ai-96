@@ -67,10 +67,12 @@ export function refreshHfTokens(): void {
   }
 
   // 2. Standard fallback
-  for (const fallback of parseHfTokenList(process.env["HF_TOKEN"])) {
+  for (const fallback of parseHfTokenList(
+    process.env["HF_TOKEN"] || process.env["HUGGING_FACE_HUB_TOKEN"],
+  )) {
     if (!seen.has(fallback)) {
       seen.add(fallback);
-      discovered.push({ source: "HF_TOKEN", token: fallback });
+      discovered.push({ source: "HF_TOKEN / HUGGING_FACE_HUB_TOKEN", token: fallback });
     }
   }
 

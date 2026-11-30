@@ -254,15 +254,15 @@ export default function PromptArchitect({
         }),
       });
 
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(`Generation server returned ${res.status}`);
+        throw new Error(data?.error || `Generation server returned ${res.status}`);
       }
 
-      const data = await res.json();
-      if (data.ok && data.imageUrl) {
+      if (data?.ok && data?.imageUrl) {
         setGeneratedImageUrl(data.imageUrl);
       } else {
-        throw new Error(data.error || "Generation returned empty image.");
+        throw new Error(data?.error || "Generation returned empty image.");
       }
     } catch (err: unknown) {
       setGenerationError((err as Error)?.message || "Generation test failed.");

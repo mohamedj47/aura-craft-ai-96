@@ -14,6 +14,10 @@ export type CameraMotion =
   | "tilt_up"
   | "tilt_down"
   | "orbit"
+  | "orbit_rtl"
+  | "orbit_ltr"
+  | "turn_back"
+  | "turn_face"
   | "dolly_in"
   | "dolly_out"
   | "handheld";
@@ -116,6 +120,26 @@ export const CAMERA_MOTION_LABELS: Record<CameraMotion, { ar: string; en: string
       ar: "Orbit",
       en: "Orbital Arc",
       desc: "حركة دائرية خفيفة بزاوية قوسية حول العنصر الرئيسي المتحرك",
+    },
+    orbit_rtl: {
+      ar: "التفاف يمين ← يسار",
+      en: "Orbit Right to Left",
+      desc: "دوران سلس حول الشخصية من اليمين إلى اليسار لإظهار الجانب والخلف والوجه",
+    },
+    orbit_ltr: {
+      ar: "التفاف يسار ← يمين",
+      en: "Orbit Left to Right",
+      desc: "دوران سلس حول الشخصية من اليسار إلى اليمين لإظهار الجانب والخلف والوجه",
+    },
+    turn_back: {
+      ar: "إظهار الخلفية / الظهر (180°)",
+      en: "Reveal Back View (180°)",
+      desc: "الالتفاف حول الشخصية لإظهار الظهر والخلفية بوضوح تام",
+    },
+    turn_face: {
+      ar: "إظهار الوجه للأمام (0°)",
+      en: "Reveal Front Face (0°)",
+      desc: "الالتفاف نحو الأمام لإظهار الوجه والملامح مواجهة للكاميرا",
     },
     dolly_in: {
       ar: "Dolly In",
@@ -387,10 +411,42 @@ export function detectCameraMotionFromPrompt(userPrompt: string): CameraMotion |
     return "tilt_down";
   }
   if (
+    p.includes("من اليمين الى اليسار") ||
+    p.includes("من اليمين إلى اليسار") ||
+    p.includes("right to left")
+  ) {
+    return "orbit_rtl";
+  }
+  if (
+    p.includes("من اليسار الى اليمين") ||
+    p.includes("من اليسار إلى اليمين") ||
+    p.includes("left to right")
+  ) {
+    return "orbit_ltr";
+  }
+  if (
+    p.includes("خلفية الشخصية") ||
+    p.includes("ظهر الشخصية") ||
+    p.includes("من الخلف") ||
+    p.includes("back view") ||
+    p.includes("reveal back")
+  ) {
+    return "turn_back";
+  }
+  if (
+    p.includes("إظهار الوجه") ||
+    p.includes("اظهار الوجه") ||
+    p.includes("front view") ||
+    p.includes("reveal face")
+  ) {
+    return "turn_face";
+  }
+  if (
     p.includes("orbit") ||
     p.includes("orbiting") ||
     p.includes("rotate around") ||
-    p.includes("دوران الكاميرا")
+    p.includes("دوران الكاميرا") ||
+    p.includes("تلتف")
   ) {
     return "orbit";
   }
@@ -716,6 +772,26 @@ export function buildVideoPrompt(
       case "orbit":
         cameraParts.push(
           "Camera Motion: Subtle 3D orbital curve around the subject as they execute their actions.",
+        );
+        break;
+      case "orbit_rtl":
+        cameraParts.push(
+          "Camera Motion: Smooth 360-degree continuous orbital rotation sweeping from right to left around the character, revealing profile views, back view, and front face smoothly with unbroken anatomical and outfit continuity.",
+        );
+        break;
+      case "orbit_ltr":
+        cameraParts.push(
+          "Camera Motion: Smooth 360-degree continuous orbital rotation sweeping from left to right around the character, revealing profile views, back view, and front face smoothly with unbroken anatomical and outfit continuity.",
+        );
+        break;
+      case "turn_back":
+        cameraParts.push(
+          "Camera Motion: Smooth 180-degree orbital turnaround moving behind the character to clearly reveal the back of the head, hair, shoulders, and rear outfit details while preserving lighting and environment.",
+        );
+        break;
+      case "turn_face":
+        cameraParts.push(
+          "Camera Motion: Smooth orbital turnaround bringing the camera directly in front of the character (or the character turning smoothly toward the camera) to clearly reveal the full front face and expression.",
         );
         break;
       case "handheld":

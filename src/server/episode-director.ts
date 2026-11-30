@@ -85,12 +85,12 @@ function buildFallbackEpisodePlan(params: {
   ];
 
   const beatEn = [
-    "Wide cinematic opening shot establishing the tense setting, dramatic lighting, smooth atmospheric motion, consistent character wardrobe and environment",
-    "Medium tracking shot capturing rising tension, expressive facial focus, shifting dramatic light across the scene, continuous action",
-    "Dynamic medium close-up during the central confrontation, intense emotion, subtle wind and environmental depth, continuous lighting",
-    "Tight dramatic angle showing a decisive turning point, strong rim light, realistic motion physics, faithful continuity",
-    "Climax wide-to-medium shot with sweeping atmospheric drama, sharp detail, realistic movement",
-    "Closing reflective cinematic shot settling the aftermath, golden-to-cool dramatic contrast, steady framing",
+    "Wide cinematic opening shot establishing the scene atmosphere, dramatic lighting, smooth motion, consistent character wardrobe and environment",
+    "Medium tracking shot capturing rising dramatic emotion, expressive facial focus, shifting natural light across the scene, continuous action",
+    "Dynamic medium close-up during the pivotal dramatic turning moment, focused emotional expression, subtle wind and environmental depth, continuous lighting",
+    "Tight dramatic angle highlighting a decisive realization, warm rim light, realistic motion physics, faithful continuity",
+    "Dramatic peak wide-to-medium shot with sweeping atmospheric lighting, sharp visual detail, balanced composition",
+    "Closing reflective cinematic shot in calm evening atmosphere, golden-to-cool dramatic contrast, steady framing",
   ];
 
   const dialogueByDialect: Record<EpisodeDialect, string[]> = {
@@ -218,6 +218,7 @@ export async function generateEpisodePlan(
     "5. Choose cameraMotion strictly from: none, zoom_in, zoom_out, pan_left, pan_right, orbit.",
     "6. Choose voiceRole strictly from: auto, warrior_man, warrior_woman, mature_man, young_man, mature_woman, young_girl, child.",
     "7. Provide titleAr, title, logline, and visualStyleSummary in clear Arabic.",
+    "8. Keep all motionPromptEn descriptions visually grounded, non-violent (unless user explicitly requested harmless historical choreography), and free of gratuitous weapons, blood, injury, or suggestive/filter-triggering words (avoid 'climax', 'gore', 'intimate', 'bloodshed').",
   ].join("\n");
 
   const promptContent = [

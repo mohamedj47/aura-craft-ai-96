@@ -8,6 +8,9 @@ import {
   AlertCircle,
   Sparkles,
   CheckCircle2,
+  Volume2,
+  Wand2,
+  X,
 } from "lucide-react";
 import type { CameraMotion, MotionLevel } from "@/lib/video-prompt";
 import { saveGeneratedVideo } from "@/lib/gallery-store";
@@ -38,7 +41,21 @@ export default function LivingPortrait() {
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16">("1:1");
 
   const [stagedVoice, setStagedVoice] = useState<string>("auto");
-  const [stagedDialectMode, setStagedDialectMode] = useState<string>("auto");
+  const [stagedDialectMode, setStagedDialectMode] = useState<string>("original");
+  const [previewingAudio, setPreviewingAudio] = useState(false);
+  const [analyzingVoice, setAnalyzingVoice] = useState(false);
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [previewAudioMime, setPreviewAudioMime] = useState<string>("audio/wav");
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [voiceDirectionInfo, setVoiceDirectionInfo] = useState<{
+    characterLabelAr: string;
+    resolvedVoice: string;
+    dialectLabelAr: string;
+    spokenText?: string | undefined;
+    reasonAr?: string | undefined;
+    suggestedSpeechText?: string | undefined;
+    provider?: string | undefined;
+  } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [progressPct, setProgressPct] = useState<number>(0);
   const [hasAudioTrack, setHasAudioTrack] = useState<boolean>(false);
@@ -55,6 +72,14 @@ export default function LivingPortrait() {
     fallbackDuration: number;
     fallbackGpuSeconds: number;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioUrl) {
+        URL.revokeObjectURL(previewAudioUrl);
+      }
+    };
+  }, [previewAudioUrl]);
 
   useEffect(() => {
     const applyStagedScene = (staged: ReturnType<typeof consumePendingStudioScene>) => {
@@ -257,6 +282,181 @@ export default function LivingPortrait() {
     await handleGenerateVideo(chosenDuration);
   };
 
+  const resolvePortraitForTts = async (): Promise<{
+    imageBase64?: string;
+    mimeType?: string;
+  }> => {
+    const targetImage = imageBase64 || imageSrc || "";
+    if (!targetImage) return {};
+
+    const isFetchable =
+      targetImage.startsWith("blob:") ||
+      targetImage.startsWith("http://") ||
+      targetImage.startsWith("https://") ||
+      (targetImage.startsWith("/") && !targetImage.startsWith("/9j/") && targetImage.length < 512);
+
+    if (isFetchable) {
+      try {
+        const res = await fetch(targetImage);
+        if (!res.ok) return {};
+        const blob = await res.blob();
+        if (blob.type.includes("text/html") || blob.type.includes("application/json")) return {};
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const out = (reader.result as string) || "";
+            resolve(out.includes(",") ? (out.split(",")[1] ?? "") : out);
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+        return { imageBase64: base64, mimeType: blob.type || "image/jpeg" };
+      } catch {
+        return {};
+      }
+    }
+
+    if (targetImage.startsWith("data:")) {
+      const parts = targetImage.split(",");
+      const header = parts[0] || "";
+      const m = header.match(/data:(.*?);/);
+      return {
+        imageBase64: parts[1] || "",
+        mimeType: m?.[1] || "image/jpeg",
+      };
+    }
+
+    return { imageBase64: targetImage, mimeType: "image/jpeg" };
+  };
+
+  const handleAnalyzeCharacterVoice = async () => {
+    setAnalyzingVoice(true);
+    setPreviewError(null);
+    try {
+      const imgPayload = await resolvePortraitForTts();
+      const res = await fetch("/api/tts/analyze-character", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(imgPayload.imageBase64 ? { imageBase64: imgPayload.imageBase64 } : {}),
+          ...(imgPayload.mimeType ? { mimeType: imgPayload.mimeType } : {}),
+          userPrompt: userPrompt.trim(),
+          speechText: speechText.trim(),
+          voice: stagedVoice,
+          dialectMode: stagedDialectMode,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        direction?: {
+          characterLabelAr: string;
+          resolvedVoice: string;
+          dialectLabelAr: string;
+          finalSpeechText?: string;
+          reasonAr?: string;
+          suggestedSpeechText?: string;
+        };
+      };
+      if (!res.ok || !data.ok || !data.direction) {
+        setPreviewError(data.error || "تعذر تحليل الصوت المناسب من الصورة.");
+        return;
+      }
+      setVoiceDirectionInfo({
+        characterLabelAr: data.direction.characterLabelAr,
+        resolvedVoice: data.direction.resolvedVoice,
+        dialectLabelAr: data.direction.dialectLabelAr,
+        spokenText: data.direction.finalSpeechText,
+        reasonAr: data.direction.reasonAr,
+        suggestedSpeechText: data.direction.suggestedSpeechText,
+      });
+      if (!speechText.trim() && data.direction.suggestedSpeechText) {
+        setSpeechText(data.direction.suggestedSpeechText.slice(0, 220));
+      }
+    } catch (err) {
+      setPreviewError((err as Error)?.message || "تعذر تحليل الشخصية والصوت.");
+    } finally {
+      setAnalyzingVoice(false);
+    }
+  };
+
+  const handlePreviewSpeech = async () => {
+    const cleanText = speechText.trim();
+    if (!cleanText) {
+      setPreviewError("يرجى إدخال نص الكلام أولاً لمعاينة الصوت.");
+      return;
+    }
+
+    setPreviewingAudio(true);
+    setPreviewError(null);
+    try {
+      const imgPayload = await resolvePortraitForTts();
+      const res = await fetch("/api/tts/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: cleanText,
+          voice: stagedVoice,
+          dialectMode: stagedDialectMode,
+          ...(imgPayload.imageBase64 ? { imageBase64: imgPayload.imageBase64 } : {}),
+          ...(imgPayload.mimeType ? { mimeType: imgPayload.mimeType } : {}),
+          ...(userPrompt.trim() ? { userPrompt: userPrompt.trim() } : {}),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        mimeType?: string;
+        provider?: string;
+        voiceName?: string;
+        spokenText?: string;
+        audioBase64?: string;
+        voiceDirection?: {
+          characterLabelAr: string;
+          resolvedVoice: string;
+          dialectLabelAr: string;
+          reasonAr?: string;
+          suggestedSpeechText?: string;
+        };
+      };
+
+      if (!res.ok || !data.ok || !data.audioBase64) {
+        setPreviewError(data.error || "تعذر توليد الصوت لنص الكلام.");
+        return;
+      }
+
+      const binStr = atob(data.audioBase64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const audioMime = data.mimeType || "audio/wav";
+      const blob = new Blob([bytes], { type: audioMime });
+      const nextUrl = URL.createObjectURL(blob);
+
+      if (previewAudioUrl) {
+        URL.revokeObjectURL(previewAudioUrl);
+      }
+      setPreviewAudioUrl(nextUrl);
+      setPreviewAudioMime(audioMime);
+      setVoiceDirectionInfo({
+        characterLabelAr: data.voiceDirection?.characterLabelAr || "صوت الشخصية",
+        resolvedVoice: data.voiceDirection?.resolvedVoice || data.voiceName || stagedVoice,
+        dialectLabelAr:
+          data.voiceDirection?.dialectLabelAr ||
+          (stagedDialectMode === "original" ? "النص الحرفي" : "تلقائي"),
+        spokenText: data.spokenText,
+        reasonAr: data.voiceDirection?.reasonAr,
+        suggestedSpeechText: data.voiceDirection?.suggestedSpeechText,
+        provider: data.provider,
+      });
+    } catch (err) {
+      setPreviewError((err as Error)?.message || "حدث خطأ أثناء تشغيل معاينة الصوت.");
+    } finally {
+      setPreviewingAudio(false);
+    }
+  };
+
   // --- Real Wan 2.2 Video Generation ---
   // Pure Wan 2.2 I2V: If quota is exhausted or service unavailable, show meaningful error. No fake or secondary fallbacks!
   const handleGenerateVideo = async (durationOverride?: number) => {
@@ -370,7 +570,8 @@ export default function LivingPortrait() {
           if (backupStart.isQuota) {
             setIsQuotaExhausted(true);
             setStatusMessage(
-              "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+              backupStart.error ||
+                "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
             );
           } else if (backupStart.isZeroGpuUnavailable) {
             setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
@@ -489,7 +690,8 @@ export default function LivingPortrait() {
         if (startData?.isQuota || startData?.error === "QUOTA_EXHAUSTED") {
           setIsQuotaExhausted(true);
           setStatusMessage(
-            "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
+            startData?.message ||
+              "حصة مولد الفيديو المجاني Wan 2.2 مستنفدة حاليًا. حاول مرة أخرى لاحقًا.",
           );
         } else if (startData?.error === "ZEROGPU_UNAVAILABLE" || startData?.isZeroGpuUnavailable) {
           setStatusMessage("خدمة Wan 2.2 المجانية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.");
@@ -742,26 +944,186 @@ export default function LivingPortrait() {
             />
           </div>
 
-          {/* Speech Text (Optional) */}
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
+          {/* Speech Text & Direct Voice Preview */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
                 <span>نص الكلام (اختياري)</span>
-                <span className="text-indigo-400">🔊</span>
-              </span>
-            </label>
+              </label>
+              {speechText.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpeechText("");
+                    setPreviewError(null);
+                  }}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                >
+                  <X className="h-3 w-3" />
+                  <span>مسح</span>
+                </button>
+              )}
+            </div>
+
             <textarea
               rows={3}
               value={speechText}
-              onChange={(e) => setSpeechText(e.target.value.slice(0, 220))}
-              placeholder=".مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم"
+              onChange={(e) => {
+                setSpeechText(e.target.value.slice(0, 220));
+                setPreviewError(null);
+              }}
+              placeholder="مثال: أهلاً بكم، أنا سعيدة جداً بلقائكم اليوم"
               className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-              dir="rtl"
+              dir="auto"
             />
-            <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+
+            <div className="flex items-center justify-between text-[11px] text-slate-500">
               <span>اتركه فارغاً للحركة والصوت المحيطي فقط</span>
-              <span className="font-mono">{speechText.length}/220</span>
+              <span className="font-mono tabular-nums">{speechText.length}/220</span>
             </div>
+
+            {/* Voice Persona & Dialect Controls */}
+            <div className="grid grid-cols-2 gap-2" dir="rtl">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">الشخصية / الصوت</label>
+                <select
+                  value={stagedVoice}
+                  onChange={(e) => setStagedVoice(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="auto">تلقائي (من الصورة)</option>
+                  <option value="young_girl">فتاة شابة</option>
+                  <option value="mature_woman">امرأة</option>
+                  <option value="warrior_woman">امرأة محاربة</option>
+                  <option value="young_man">شاب</option>
+                  <option value="mature_man">رجل ناضج / حكيم</option>
+                  <option value="warrior_man">رجل محارب</option>
+                  <option value="child">طفل / طفلة</option>
+                  <option value="epic_narrator">راوي سينمائي</option>
+                  <option value="female">صوت أنثوي عام</option>
+                  <option value="male">صوت ذكوري عام</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">اللهجة والأسلوب</label>
+                <select
+                  value={stagedDialectMode}
+                  onChange={(e) => setStagedDialectMode(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="original">النص حرفياً كما كُتب</option>
+                  <option value="auto">تكييف ذكي للمشهد</option>
+                  <option value="egyptian">عامية مصرية</option>
+                  <option value="fusha">عربية فصحى</option>
+                  <option value="gulf">عامية خليجية</option>
+                  <option value="levantine">عامية شامية</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Standalone Speech Synthesis Preview & Portrait Voice Detection */}
+            <div className="flex items-center gap-2" dir="rtl">
+              <button
+                type="button"
+                onClick={handlePreviewSpeech}
+                disabled={!speechText.trim() || previewingAudio}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-xs font-semibold text-indigo-200 disabled:opacity-40 transition whitespace-nowrap shrink-0"
+              >
+                {previewingAudio ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>جاري توليد الصوت...</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5" />
+                    <span>معاينة الصوت</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAnalyzeCharacterVoice}
+                disabled={(!imageSrc && !imageBase64) || analyzingVoice}
+                title="تحديد نوع الصوت واللهجة من الصورة تلقائياً"
+                className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 disabled:opacity-40 transition whitespace-nowrap shrink-0"
+              >
+                {analyzingVoice ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5 text-indigo-400" />
+                )}
+                <span>تحديد من الصورة</span>
+              </button>
+            </div>
+
+            {previewError && (
+              <div
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-300 flex items-start gap-2"
+                dir="rtl"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{previewError}</span>
+              </div>
+            )}
+
+            {(previewAudioUrl || voiceDirectionInfo) && (
+              <div
+                className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2"
+                dir="rtl"
+              >
+                {voiceDirectionInfo && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                    <span className="text-slate-200 font-semibold">
+                      {voiceDirectionInfo.characterLabelAr}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{voiceDirectionInfo.resolvedVoice}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{voiceDirectionInfo.dialectLabelAr}</span>
+                  </div>
+                )}
+
+                {voiceDirectionInfo?.spokenText &&
+                  voiceDirectionInfo.spokenText.trim() !== speechText.trim() && (
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      النص المنطوق:{" "}
+                      <span className="text-indigo-300">{voiceDirectionInfo.spokenText}</span>
+                    </p>
+                  )}
+
+                {voiceDirectionInfo?.suggestedSpeechText &&
+                  voiceDirectionInfo.suggestedSpeechText.trim() !== speechText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSpeechText((voiceDirectionInfo.suggestedSpeechText || "").slice(0, 220))
+                      }
+                      className="text-[11px] text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+                    >
+                      استخدام النص المقترح: &quot;{voiceDirectionInfo.suggestedSpeechText}&quot;
+                    </button>
+                  )}
+
+                {previewAudioUrl && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <audio controls autoPlay src={previewAudioUrl} className="w-full h-9" />
+                    <div className="flex justify-end">
+                      <a
+                        href={previewAudioUrl}
+                        download={`auracraft-speech.${previewAudioMime.includes("mpeg") ? "mp3" : "wav"}`}
+                        className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>تحميل ملف الصوت</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Duration */}
@@ -807,13 +1169,17 @@ export default function LivingPortrait() {
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
             >
               <option value="none">Static (ثابتة - موصى بها)</option>
+              <option value="orbit_rtl">التفاف 360° من اليمين إلى اليسار (Right → Left)</option>
+              <option value="orbit_ltr">التفاف 360° من اليسار إلى اليمين (Left → Right)</option>
+              <option value="turn_back">التفاف لإظهار خلفية وظهر الشخصية (180°)</option>
+              <option value="turn_face">التفاف لإظهار الوجه والأمام (0°)</option>
+              <option value="orbit">Orbit (دوران قوسي حول الهدف)</option>
               <option value="zoom_in">Zoom In (تكبير تدريجي)</option>
               <option value="zoom_out">Zoom Out (تصغير تدريجي)</option>
               <option value="pan_left">Pan Left (تحريك يساراً)</option>
               <option value="pan_right">Pan Right (تحريك يميناً)</option>
               <option value="tilt_up">Tilt Up (إمالة لأعلى)</option>
               <option value="tilt_down">Tilt Down (إمالة لأسفل)</option>
-              <option value="orbit">Orbit (دوران حول الهدف)</option>
             </select>
             <p className="mt-1 text-[10px] text-slate-500">
               * ملحوظة: إذا حددت حركة كاميرا صريحة في نص الـPrompt، ستكون لها الأولوية.

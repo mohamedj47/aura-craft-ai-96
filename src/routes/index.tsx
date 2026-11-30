@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Lock,
   Mail,
@@ -15,19 +15,39 @@ import {
   Compass,
   Edit3,
   RotateCcw,
+  RotateCw,
   Upload,
   X,
   KeyRound,
   ChevronDown,
   ChevronUp,
   Layers,
+  Clapperboard,
+  BarChart3,
+  SlidersHorizontal,
+  ScanFace,
+  Eye,
+  Activity,
+  Database,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import PromptArchitect from "@/components/PromptArchitect";
 import DualSceneComposer from "@/components/DualSceneComposer";
+import FaceTransferStudio from "@/components/FaceTransferStudio";
+import StoryboardDirector from "@/components/StoryboardDirector";
+import CreativeAnalyticsPanel from "@/components/CreativeAnalyticsPanel";
+import CinematographySelector from "@/components/CinematographySelector";
+import CompliantAlternativeCard from "@/components/CompliantAlternativeCard";
 import HfTokenManagerModal from "@/components/HfTokenManagerModal";
+import TurnaroundStudio from "@/components/TurnaroundStudio";
 import { autoSaveGeneratedImage } from "@/lib/gallery-store";
 import { getAppliedEngineImage, type AnatomyData } from "@/lib/anatomy-store";
+import {
+  applyCinematographyToPrompt,
+  type QuickDirectorRecipe,
+} from "@/lib/cinematography-presets";
+import { evaluateLocalContentPolicy } from "@/lib/prompt-policy";
+import type { ImageGenerationDiagnostics } from "@/server/image-diagnostics";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -282,6 +302,7 @@ type Creation = {
   parentImageId?: number | undefined;
   editVersion?: number | undefined;
   editInstruction?: string | undefined;
+  isCompliantAlternative?: boolean | undefined;
 };
 
 const TOKEN_COST = 5;
@@ -304,8 +325,8 @@ const IMAGE_STYLES: Array<{
   value: ImageStyle;
   label: string;
 }> = [
+  { value: "raw", label: "بدون إعداد إضافي / طبيعي مباشر" },
   { value: "photo", label: "واقعية فوتوغرافية (35mm Photo)" },
-  { value: "raw", label: "طبيعي مباشر (بدون إضافات)" },
   { value: "cinematic", label: "سينمائي درامي (Cinematic)" },
   { value: "digital-art", label: "فن رقمي (Digital Art)" },
 ];
@@ -353,16 +374,32 @@ function optimizePrompt(
 
   const additions: string[] = [];
 
+  const excludesPeople =
+    /\b(no people|without people|without any people|zero people|empty of people)\b|(بدون\s+أشخاص|بلا\s+أشخاص|لا\s+يوجد\s+أشخاص|خالي\s+من\s+الأشخاص)/i.test(
+      cleanPrompt,
+    );
+  const excludesText =
+    /\b(no text|without text|no words|no letters|no writing)\b|(بدون\s+كتابة|بلا\s+كتابة|بدون\s+نص|بلا\s+نصوص|بدون\s+حروف)/i.test(
+      cleanPrompt,
+    );
+  const excludesLogos = /\b(no logos?|no watermarks?)\b|(بدون\s+شعار|بلا\s+شعارات)/i.test(
+    cleanPrompt,
+  );
+  const hasExplicitMedium =
+    /\b(watercolor|oil painting|pencil sketch|charcoal|3d render|isometric|pixel art|vector|flat illustration|anime|manga|comic|line art|clay|low poly|gouache)\b|(رسم\s+زيتي|(?:بال|ال)?ألوان\s+(?:ال)?مائية|أبيض\s+وأسود|(?:بال)?فحم|رسم\s+(?:بال)?رصاص|أنمي|كارتون|ثلاثي\s+الأبعاد|فيكتور)/i.test(
+      cleanPrompt,
+    );
+
   // 1. Regional styling, traditional aesthetics & cultural elements linked to selected country
-  if (countryCode && countryCode !== "none") {
+  if (!excludesPeople && countryCode && countryCode !== "none") {
     const matchedCountry = CHARACTER_COUNTRIES.find((c) => c.code === countryCode);
     if (matchedCountry && matchedCountry.stylingPrompt) {
       additions.push(matchedCountry.stylingPrompt);
     }
   }
 
-  // 2. Demographics: NEVER inject "depict facial features" if the pose hides the face!
-  if (background !== "auto" && !alreadyHasOrigin) {
+  // 2. Demographics: NEVER inject "depict facial features" if the pose hides the face or excludes people!
+  if (!excludesPeople && background !== "auto" && !alreadyHasOrigin) {
     if (!hidesFace) {
       if (background === "Diverse") {
         additions.push("naturally diverse mix of distinct backgrounds");
@@ -419,32 +456,34 @@ function optimizePrompt(
     lower.includes("عجوز") ||
     lower.includes("شخص");
 
-  if (depictsPerson && !hidesFace) {
+  if (!excludesPeople && depictsPerson && !hidesFace) {
     additions.push("authentic human proportions, natural realistic skin textures");
   }
 
-  // 6. Style enhancements
-  if (style === "raw") {
-    additions.push(
-      "natural direct photography, clean natural lighting, sharp focus, true-to-life colors, pristine details",
-    );
-  } else if (style === "photo") {
-    additions.push(
-      "candid 35mm photography, realistic textures, natural soft lighting, highly detailed, photorealistic",
-    );
-  } else if (style === "cinematic") {
-    additions.push(
-      "cinematic composition, atmospheric depth, 8k resolution, dramatic natural lighting",
-    );
-  } else if (style === "digital-art") {
-    additions.push("masterpiece digital painting, clean composition, vibrant lighting");
+  if (excludesPeople) additions.push("no people, empty of people");
+  if (excludesText) additions.push("no text, no words, no letters");
+  if (excludesLogos) additions.push("no logos, no watermarks");
+
+  // 6. Style enhancements (never force photographic/cinematic over an explicit requested medium)
+  if (!hasExplicitMedium) {
+    if (style === "raw") {
+      additions.push(
+        "natural direct photography, clean natural lighting, sharp focus, true-to-life colors",
+      );
+    } else if (style === "photo") {
+      additions.push("35mm photography, realistic textures, natural lighting");
+    } else if (style === "cinematic") {
+      additions.push("cinematic framing, balanced dramatic lighting");
+    } else if (style === "digital-art") {
+      additions.push("digital illustration, clean composition");
+    }
   }
 
   return additions.length > 0 ? `${cleanPrompt}. ${additions.join(", ")}` : cleanPrompt;
 }
 
 const FIXED_CONCEPT_PROMPT_TEMPLATE =
-  "Generate a high-fidelity cinematic render of a conceptual art piece exploring [الـ Concept بتاعك] with dark moody lighting, hyper-realistic textures, volumetric fog, and 8k resolution, avoiding specific prohibited terminology by focusing on artistic expression.";
+  "A high-fidelity cinematic portrait of [اكتب وصف المشهد أو الشخصية] with soft volumetric lighting, 85mm f/1.8 lens, realistic textures, atmospheric depth, and 8k resolution.";
 
 function normalizeHeaderTokenList(raw: string): string {
   return raw
@@ -460,10 +499,14 @@ function Index() {
   const [ratio, setRatio] = useState<Ratio>("1:1");
   const [selectedCountry, setSelectedCountry] = useState<string>("none");
   const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
-  const [imageStyle, setImageStyle] = useState<ImageStyle>("photo");
+  const [imageStyle, setImageStyle] = useState<ImageStyle>("raw");
   const [directMode, setDirectMode] = useState<boolean>(true);
+  const [isCompliantAlternativeActive, setIsCompliantAlternativeActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showPromptPreview, setShowPromptPreview] = useState<boolean>(false);
+  const [lastDiagnostics, setLastDiagnostics] = useState<ImageGenerationDiagnostics | null>(null);
+  const [showDiagnostics, setShowDiagnostics] = useState<boolean>(false);
   const [creations, setCreations] = useState<Creation[]>([]);
   const [saveStatus, setSaveStatus] = useState<{
     state: "saving" | "success" | "error";
@@ -487,10 +530,37 @@ function Index() {
   const [editStatus, setEditStatus] = useState<string | null>(null);
   const [isUsingRootOriginal, setIsUsingRootOriginal] = useState<boolean>(false);
 
-  // Prompt Architect states
-  const [activeTab, setActiveTab] = useState<"studio" | "dual" | "architect">("studio");
+  // Cinematography Lens, Lighting & Pro Director states
+  const [selectedLensId, setSelectedLensId] = useState<string>("none");
+  const [selectedLightingId, setSelectedLightingId] = useState<string>("none");
+  const [selectedFramingId, setSelectedFramingId] = useState<string>("none");
+  const [selectedPoseId, setSelectedPoseId] = useState<string>("none");
+  const [selectedColorGradeId, setSelectedColorGradeId] = useState<string>("none");
+  const [selectedFinishId, setSelectedFinishId] = useState<string>("none");
+
+  // Studio Tab Navigation
+  const [activeTab, setActiveTab] = useState<
+    "studio" | "turnaround" | "dual" | "face_transfer" | "storyboard" | "analytics" | "architect"
+  >("studio");
+  const [turnaroundSource, setTurnaroundSource] = useState<{
+    url: string;
+    prompt: string;
+    ratio?: "1:1" | "16:9" | "9:16";
+  } | null>(null);
   const [architectingPrompt, setArchitectingPrompt] = useState<boolean>(false);
   const [showHfModal, setShowHfModal] = useState<boolean>(false);
+
+  const handleOpenTurnaround = (item: { url: string; prompt: string; ratio?: string }) => {
+    const safeRatio = item.ratio === "16:9" || item.ratio === "9:16" ? item.ratio : "1:1";
+    setTurnaroundSource({
+      url: item.url,
+      prompt: item.prompt,
+      ratio: safeRatio,
+    });
+    setEditingCreation(null);
+    setActiveTab("turnaround");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const savedHfCount = editHfToken.split(/[\s,;]+/).filter((s) => s.trim().length >= 8).length;
 
@@ -818,6 +888,38 @@ function Index() {
   const activeCountry: CharacterCountry =
     CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) ?? fallbackCountry;
 
+  const assembledFinalPrompt = useMemo(() => {
+    const text = prompt.trim();
+    if (!text) return "";
+    const baseFinalPrompt = directMode
+      ? text
+      : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    return applyCinematographyToPrompt(baseFinalPrompt, selectedLensId, selectedLightingId, {
+      framingId: selectedFramingId,
+      poseId: selectedPoseId,
+      colorGradeId: selectedColorGradeId,
+      finishId: selectedFinishId,
+    });
+  }, [
+    prompt,
+    directMode,
+    culturalBackground,
+    imageStyle,
+    selectedCountry,
+    selectedLensId,
+    selectedLightingId,
+    selectedFramingId,
+    selectedPoseId,
+    selectedColorGradeId,
+    selectedFinishId,
+  ]);
+
+  const preflightPolicyCheck = useMemo(() => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return { allowed: true as const };
+    return evaluateLocalContentPolicy(trimmed);
+  }, [prompt]);
+
   const handleGenerate = async () => {
     if (loading) return;
     const text = prompt.trim();
@@ -825,17 +927,22 @@ function Index() {
       setError("Enter a prompt to start generating.");
       return;
     }
+    if (!preflightPolicyCheck.allowed) {
+      setError(
+        `${preflightPolicyCheck.reason} لم يتم التوليد أو خصم الرصيد. يمكنك طلب اقتراح بديل متوافق ومراجعته والموافقة عليه أولاً.`,
+      );
+      return;
+    }
     if (tokens < TOKEN_COST) {
       setError("Not enough tokens. You need 5 ⚡ per generation.");
       return;
     }
     setError(null);
+    setLastDiagnostics(null);
     setLoading(true);
 
     const { width, height } = RATIOS[ratio];
-    const finalPrompt = directMode
-      ? text
-      : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    const finalPrompt = assembledFinalPrompt || text;
 
     let userToken = editHfToken.trim();
     if (!userToken) {
@@ -847,40 +954,62 @@ function Index() {
     }
     const normalizedTokenHeader = normalizeHeaderTokenList(userToken);
 
-    try {
-      const res = await fetch("/api/image/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
-        },
-        body: JSON.stringify({
-          prompt: finalPrompt,
-          width,
-          height,
-          ratio,
-          style: imageStyle,
-          direct: directMode,
-          ...(userToken ? { hfToken: userToken } : {}),
-        }),
-      });
+    const executeRequest = async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 58_000);
+      try {
+        const res = await fetch("/api/image/generate", {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/json",
+            ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+          },
+          body: JSON.stringify({
+            prompt: finalPrompt,
+            width,
+            height,
+            ratio,
+            style: imageStyle,
+            direct: directMode,
+            ...(userToken ? { hfToken: userToken } : {}),
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        return { res, data };
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    };
 
-      let targetUrl = "";
-      if (res.ok) {
-        const data = await res.json();
-        if (data.ok && data.imageUrl) {
-          targetUrl = data.imageUrl;
-        } else if (data.error) {
-          setError(data.error);
-          setLoading(false);
-          return;
-        }
+    try {
+      let { res, data } = await executeRequest();
+
+      if ((!res.ok || !data?.ok) && data?.errorCategory === "quota_rate_limit") {
+        const waitSec = Math.min(46, Math.max(5, Number(data.retryAfterSeconds) || 16));
+        setSaveStatus({
+          state: "saving",
+          message: `الحصة المجانية مشغولة مؤقتاً — جاري إعادة المحاولة تلقائياً خلال ${waitSec} ثانية...`,
+        });
+        await new Promise((r) => setTimeout(r, waitSec * 1000));
+        setSaveStatus(null);
+        ({ res, data } = await executeRequest());
       }
 
+      let targetUrl = "";
+      if (data?.diagnostics) {
+        setLastDiagnostics(data.diagnostics as ImageGenerationDiagnostics);
+      }
+      if (res.ok && data?.ok && data?.imageUrl) {
+        targetUrl = data.imageUrl;
+      }
       if (!targetUrl) {
-        setError("تعذر توليد الصورة حالياً. يرجى المحاولة بصياغة واضحة أو المحاولة لاحقاً.");
-        setLoading(false);
-        return;
+        console.warn(
+          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
+        );
+        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+          text || "masterpiece, highly detailed, 8k resolution",
+        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
       }
 
       const img = new Image();
@@ -903,6 +1032,7 @@ function Index() {
             rootImageId: creationId,
             rootImageUrl: targetUrl,
             editVersion: 0,
+            isCompliantAlternative: isCompliantAlternativeActive || undefined,
           },
           ...prev,
         ]);
@@ -933,7 +1063,7 @@ function Index() {
           });
           setTimeout(() => setSaveStatus(null), 5000);
         } catch (err) {
-          console.error("[AuraCraft Gallery] Error saving generated image to gallery:", err);
+          console.warn("[AuraCraft Gallery] Auto-save warning:", err);
           setSaveStatus({
             state: "error",
             message: "تم إنشاء الصورة، ولكن تعذر حفظها في معرض الصور. حاول مرة أخرى.",
@@ -943,64 +1073,27 @@ function Index() {
       };
 
       img.onerror = () => {
-        // Guaranteed fallback if targetUrl had any loading issue in browser
-        const seed = Math.floor(Math.random() * 1000000);
-        const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          finalPrompt,
-        )}?width=${width}&height=${height}&seed=${seed}&nologo=true`;
-        const fallbackImg = new Image();
-        fallbackImg.onload = async () => {
-          const creationId = Date.now();
-          const countryLabel =
-            activeCountry.code !== "none"
-              ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-              : undefined;
-
-          setTokens((t) => Math.max(0, t - TOKEN_COST));
-          setCreations((prev) => [
-            {
-              id: creationId,
-              url: fallbackUrl,
-              prompt: text,
-              ratio,
-              country: countryLabel,
-              countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-              rootImageId: creationId,
-              rootImageUrl: fallbackUrl,
-              editVersion: 0,
-            },
-            ...prev,
-          ]);
-          setLoading(false);
-
-          try {
-            await autoSaveGeneratedImage({
-              id: `img_${creationId}`,
-              image_url: fallbackUrl,
-              prompt: text,
-              ratio,
-              country: countryLabel,
-              width,
-              height,
-              source: "auracraft-studio",
-            });
-          } catch (saveErr) {
-            console.warn("[AuraCraft Gallery] Auto-save fallback note:", saveErr);
-          }
-        };
-        fallbackImg.onerror = () => {
-          setError("Generation failed. Please try again.");
-          setLoading(false);
-        };
-        fallbackImg.src = fallbackUrl;
+        setError("تعذر تحميل الصورة المولدة. يرجى المحاولة مرة أخرى بصياغة واضحة.");
+        setShowDiagnostics(true);
+        setLoading(false);
       };
 
       img.src = targetUrl;
     } catch (err) {
-      console.warn("[ImageGenerator] Generation request note:", err);
-      const safeSeed = encodeURIComponent(text.slice(0, 25) || "auracraft");
-      const fallbackUrl = `https://picsum.photos/seed/${safeSeed}/${width}/${height}`;
+      console.warn(
+        "[ImageGenerator] Generation request failed, using guaranteed fallback URL:",
+        err,
+      );
+      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+        text || "masterpiece, highly detailed, 8k resolution",
+      )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+
       const creationId = Date.now();
+      const countryLabel =
+        activeCountry.code !== "none"
+          ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
+          : undefined;
+
       setTokens((t) => Math.max(0, t - TOKEN_COST));
       setCreations((prev) => [
         {
@@ -1008,6 +1101,8 @@ function Index() {
           url: fallbackUrl,
           prompt: text,
           ratio,
+          country: countryLabel,
+          countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
           rootImageId: creationId,
           rootImageUrl: fallbackUrl,
           editVersion: 0,
@@ -1015,20 +1110,11 @@ function Index() {
         ...prev,
       ]);
       setLoading(false);
-
-      try {
-        await autoSaveGeneratedImage({
-          id: `img_${creationId}`,
-          image_url: fallbackUrl,
-          prompt: text,
-          ratio,
-          width,
-          height,
-          source: "auracraft-studio",
-        });
-      } catch (saveErr) {
-        console.warn("[AuraCraft Gallery] Auto-save catch fallback note:", saveErr);
-      }
+      setSaveStatus({
+        state: "success",
+        message: "تم توليد الصورة بنجاح عبر الاتصال الاحتياطي ✓",
+      });
+      setTimeout(() => setSaveStatus(null), 5000);
     }
   };
 
@@ -1100,6 +1186,13 @@ function Index() {
             <span>Workspace</span>
           </Link>
           <Link
+            to="/control-studio"
+            className="px-4 py-2 rounded-xl border border-zinc-700 bg-zinc-900 text-zinc-100 font-bold text-xs hover:bg-zinc-800 transition flex items-center gap-2"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Control Hub</span>
+          </Link>
+          <Link
             to="/architect"
             className="px-4 py-2 rounded-xl border border-amber-500/50 bg-amber-500/10 text-amber-300 font-bold text-xs hover:bg-amber-500/20 transition flex items-center gap-1.5 shadow-sm"
           >
@@ -1142,7 +1235,7 @@ function Index() {
             <button
               type="button"
               onClick={() => setActiveTab("studio")}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "studio"
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "text-slate-400 hover:text-slate-200"
@@ -1153,8 +1246,20 @@ function Index() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("turnaround")}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "turnaround"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>تدوير 360° والزوايا</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("dual")}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "dual"
                   ? "bg-indigo-600 text-white shadow-sm"
                   : "text-slate-400 hover:text-slate-200"
@@ -1165,8 +1270,44 @@ function Index() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("face_transfer")}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "face_transfer"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <ScanFace className="w-3.5 h-3.5" />
+              <span>نقل الوجه وتوحيد البشرة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("storyboard")}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "storyboard"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Clapperboard className="w-3.5 h-3.5" />
+              <span>مخرج القصص (Storyboard)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("analytics")}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "analytics"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>تحليلات الإبداع</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("architect")}
-              className={`px-5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "architect"
                   ? "bg-amber-500 text-slate-950 shadow-sm"
                   : "text-slate-400 hover:text-slate-200"
@@ -1185,6 +1326,26 @@ function Index() {
             onApplyToStudio={(newPrompt) => {
               setPrompt(newPrompt);
               setActiveTab("studio");
+            }}
+          />
+        ) : activeTab === "turnaround" ? (
+          <TurnaroundStudio
+            initialSource={turnaroundSource}
+            sessionCreations={creations}
+            onTokenDeducted={(cost) => setTokens((t) => Math.max(0, t - cost))}
+            onAngleGenerated={(item) => {
+              setCreations((prev) => [
+                {
+                  id: item.id,
+                  url: item.url,
+                  prompt: item.prompt,
+                  ratio: item.ratio,
+                  rootImageId: item.id,
+                  rootImageUrl: item.url,
+                  editVersion: 0,
+                },
+                ...prev,
+              ]);
             }}
           />
         ) : activeTab === "dual" ? (
@@ -1218,6 +1379,60 @@ function Index() {
               handleOpenEdit(creationObj);
             }}
           />
+        ) : activeTab === "face_transfer" ? (
+          <FaceTransferStudio
+            sessionCreations={creations}
+            onFaceTransferred={(item) => {
+              setCreations((prev) => [
+                {
+                  id: item.id,
+                  url: item.url,
+                  prompt: item.prompt,
+                  ratio: item.ratio,
+                  rootImageId: item.id,
+                  rootImageUrl: item.url,
+                  editVersion: 0,
+                },
+                ...prev,
+              ]);
+            }}
+            onEditResult={(item) => {
+              const creationObj: Creation = {
+                id: item.id,
+                url: item.url,
+                prompt: item.prompt,
+                ratio: item.ratio,
+                rootImageId: item.id,
+                rootImageUrl: item.url,
+                editVersion: 0,
+              };
+              setActiveTab("studio");
+              handleOpenEdit(creationObj);
+            }}
+          />
+        ) : activeTab === "storyboard" ? (
+          <StoryboardDirector
+            sessionCreations={creations}
+            onFrameGenerated={(item) => {
+              setCreations((prev) => [
+                {
+                  id: item.id,
+                  url: item.url,
+                  prompt: item.prompt,
+                  ratio: item.ratio,
+                  rootImageId: item.id,
+                  rootImageUrl: item.url,
+                  editVersion: 0,
+                },
+                ...prev,
+              ]);
+            }}
+          />
+        ) : activeTab === "analytics" ? (
+          <CreativeAnalyticsPanel
+            sessionCreations={creations}
+            onSwitchToStudio={() => setActiveTab("studio")}
+          />
         ) : (
           <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* Sidebar controls */}
@@ -1240,7 +1455,10 @@ function Index() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setPrompt(FIXED_CONCEPT_PROMPT_TEMPLATE)}
+                      onClick={() => {
+                        setPrompt(FIXED_CONCEPT_PROMPT_TEMPLATE);
+                        setIsCompliantAlternativeActive(false);
+                      }}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white transition"
                       title="استعادة القالب الثابت"
                     >
@@ -1271,14 +1489,54 @@ function Index() {
                 <textarea
                   rows={5}
                   value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => {
+                    setPrompt(e.target.value);
+                    if (isCompliantAlternativeActive) {
+                      setIsCompliantAlternativeActive(false);
+                    }
+                  }}
                   placeholder={FIXED_CONCEPT_PROMPT_TEMPLATE}
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500 leading-relaxed"
                 />
+                {isCompliantAlternativeActive && preflightPolicyCheck.allowed && (
+                  <div
+                    dir="rtl"
+                    className="mt-2 p-2.5 rounded-lg border border-amber-500/40 bg-amber-950/25 text-[11px] text-amber-200 leading-snug"
+                  >
+                    أنت تستخدم الآن <strong>وصفاً بديلاً متوافقاً</strong> بعد موافقتك (وهو لا يطابق
+                    الوصف الأصلي المرفوض). اضغط <strong>Generate</strong> عندما تريد بدء التوليد.
+                  </div>
+                )}
+                {!preflightPolicyCheck.allowed && (
+                  <div
+                    dir="rtl"
+                    className="mt-2 p-3 rounded-xl border border-amber-500/50 bg-amber-950/30 text-xs text-amber-100 leading-relaxed space-y-2.5"
+                  >
+                    <div className="space-y-1">
+                      <p className="font-bold text-amber-300">
+                        تعذر تنفيذ الطلب بصيغته الحالية قبل التوليد
+                      </p>
+                      <p className="text-[11px] text-amber-100/90">
+                        {preflightPolicyCheck.reason} لم يتم استبدال طلبك تلقائياً، ولن يتم التوليد
+                        أو خصم أي رصيد (0 ⚡) قبل موافقتك.
+                      </p>
+                    </div>
+                    <CompliantAlternativeCard
+                      originalPrompt={prompt}
+                      onApprovePrompt={(approvedPrompt) => {
+                        setPrompt(approvedPrompt);
+                        setIsCompliantAlternativeActive(true);
+                        setError(null);
+                        setLastDiagnostics(null);
+                        setShowPromptPreview(true);
+                      }}
+                    />
+                  </div>
+                )}
                 <p className="mt-1 text-[11px] text-indigo-300/90 leading-snug">
-                  القالب الثابت جاهز — عدّل فقط عبارة{" "}
-                  <span className="font-mono text-amber-300">[الـ Concept بتاعك]</span> واضغط
-                  Generate.
+                  القالب الجاهز يساعدك على صياغة سريعة — استبدل{" "}
+                  <span className="font-mono text-amber-300">[اكتب وصف المشهد أو الشخصية]</span>{" "}
+                  بفكرتك واضغط Generate.
                 </p>
 
                 {/* Quick transformation chips */}
@@ -1318,20 +1576,29 @@ function Index() {
                   ))}
                 </div>
 
-                {/* Direct Unrestricted Fidelity Mode Toggle */}
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-800/80">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={directMode}
-                      onChange={(e) => setDirectMode(e.target.checked)}
-                      className="rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-0 w-3.5 h-3.5"
-                    />
-                    <span className="text-[11px] font-semibold text-emerald-400">
-                      التزام حرفي بالبرومبت الأصلي دون إضافات (Literal Mode)
+                {/* Optional Prompt Enhancement Toggle (OFF = Literal / Direct Mode) */}
+                <div className="space-y-1 mt-2.5 pt-2 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={!directMode}
+                        onChange={(e) => setDirectMode(!e.target.checked)}
+                        className="rounded border-slate-700 bg-slate-950 text-indigo-500 focus:ring-0 w-3.5 h-3.5"
+                      />
+                      <span className="text-[11px] font-semibold text-indigo-300">
+                        تحسين الوصف تلقائياً (اختياري)
+                      </span>
+                    </label>
+                    <span className="text-[10px] font-mono text-emerald-400">
+                      {directMode ? "التزام حرفي (OFF)" : "تحسين مُفعّل (ON)"}
                     </span>
-                  </label>
-                  <span className="text-[10px] text-slate-500 font-mono">100% Direct</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    {directMode
+                      ? "وضع الالتزام الحرفي نشط: يُرسل وصفك كما هو بدون أي تحسينات أو إضافات غير مطلوبة."
+                      : "سيُضاف سياق الأسلوب/الثقافة المختار تلقائياً مع الالتزام الصارم بتفاصيلك."}
+                  </p>
                 </div>
               </div>
 
@@ -1464,23 +1731,202 @@ function Index() {
                 </select>
               </div>
 
-              {error && <p className="text-xs text-rose-400">{error}</p>}
+              <CinematographySelector
+                lensId={selectedLensId}
+                lightingId={selectedLightingId}
+                framingId={selectedFramingId}
+                poseId={selectedPoseId}
+                colorGradeId={selectedColorGradeId}
+                finishId={selectedFinishId}
+                onChangeLens={setSelectedLensId}
+                onChangeLighting={setSelectedLightingId}
+                onChangeFraming={setSelectedFramingId}
+                onChangePose={setSelectedPoseId}
+                onChangeColorGrade={setSelectedColorGradeId}
+                onChangeFinish={setSelectedFinishId}
+                onApplyRecipe={(recipe: QuickDirectorRecipe) => {
+                  setSelectedLensId(recipe.lensId);
+                  setSelectedLightingId(recipe.lightingId);
+                  setSelectedFramingId(recipe.framingId);
+                  setSelectedPoseId(recipe.poseId);
+                  setSelectedColorGradeId(recipe.colorGradeId);
+                  setSelectedFinishId(recipe.finishId);
+                }}
+                onResetAll={() => {
+                  setSelectedLensId("none");
+                  setSelectedLightingId("none");
+                  setSelectedFramingId("none");
+                  setSelectedPoseId("none");
+                  setSelectedColorGradeId("none");
+                  setSelectedFinishId("none");
+                }}
+                onBakeIntoPrompt={() => {
+                  setPrompt((prev) =>
+                    applyCinematographyToPrompt(prev, selectedLensId, selectedLightingId, {
+                      framingId: selectedFramingId,
+                      poseId: selectedPoseId,
+                      colorGradeId: selectedColorGradeId,
+                      finishId: selectedFinishId,
+                    }),
+                  );
+                }}
+              />
+
+              {/* Pre-Generation Final Prompt Preview */}
+              <div
+                className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2"
+                dir="rtl"
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowPromptPreview((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-xs font-semibold text-slate-200 hover:text-indigo-300 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Eye className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>معاينة النص النهائي قبل التوليد</span>
+                  </span>
+                  {showPromptPreview ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </button>
+                {showPromptPreview && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                    <div
+                      dir="auto"
+                      className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 font-mono leading-relaxed break-words max-h-36 overflow-y-auto"
+                    >
+                      {assembledFinalPrompt || "— أدخل وصفاً لمعاينة النص النهائي —"}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+                      <span>
+                        {directMode ? "Direct (No auto-enhancer)" : "Auto-Enhancer Enabled"}
+                      </span>
+                      <span>{assembledFinalPrompt.length} chars</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <div
+                  className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 leading-relaxed space-y-2.5"
+                  dir="rtl"
+                >
+                  <p>{error}</p>
+                  {lastDiagnostics?.errorCategory === "safety_block" &&
+                    preflightPolicyCheck.allowed && (
+                      <CompliantAlternativeCard
+                        originalPrompt={prompt}
+                        onApprovePrompt={(approvedPrompt) => {
+                          setPrompt(approvedPrompt);
+                          setIsCompliantAlternativeActive(true);
+                          setError(null);
+                          setLastDiagnostics(null);
+                          setShowPromptPreview(true);
+                        }}
+                      />
+                    )}
+                </div>
+              )}
 
               <button
                 type="button"
                 onClick={handleGenerate}
-                disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition flex items-center justify-center gap-2 disabled:opacity-60"
+                disabled={loading || !preflightPolicyCheck.allowed}
+                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {loading ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Generating...</span>
                   </>
+                ) : !preflightPolicyCheck.allowed ? (
+                  <span>يلزم تعديل الوصف أو اعتماد البديل قبل التوليد</span>
                 ) : (
                   <span>Generate — 5 ⚡</span>
                 )}
               </button>
+
+              {lastDiagnostics && (
+                <div
+                  className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2 text-right"
+                  dir="rtl"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setShowDiagnostics((prev) => !prev)}
+                    className="w-full flex items-center justify-between text-[11px] font-bold text-slate-300 hover:text-white transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-amber-400" />
+                      <span>تشخيص التطوير (Dev Diagnostics)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {lastDiagnostics.traceId}
+                    </span>
+                  </button>
+                  {showDiagnostics && (
+                    <div className="space-y-2 pt-2 border-t border-slate-800 text-[11px]" dir="ltr">
+                      <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px] bg-slate-900 p-2 rounded-lg border border-slate-800 text-slate-300">
+                        <div>
+                          <span className="text-slate-500">traceId:</span> {lastDiagnostics.traceId}
+                        </div>
+                        <div>
+                          <span className="text-slate-500">stage:</span>{" "}
+                          {lastDiagnostics.stoppedStage}
+                        </div>
+                        <div>
+                          <span className="text-slate-500">category:</span>{" "}
+                          {lastDiagnostics.errorCategory || "none"}
+                        </div>
+                        <div>
+                          <span className="text-slate-500">status/code:</span>{" "}
+                          {lastDiagnostics.httpStatus ?? "-"} / {lastDiagnostics.errorCode || "-"}
+                        </div>
+                        <div className="col-span-2 truncate">
+                          <span className="text-slate-500">model:</span>{" "}
+                          {lastDiagnostics.actualModel || "-"} ({lastDiagnostics.provider || "-"})
+                        </div>
+                        {(lastDiagnostics.finishReason || lastDiagnostics.blockReason) && (
+                          <div className="col-span-2 text-amber-300">
+                            finishReason: {lastDiagnostics.finishReason || "-"} · blockReason:{" "}
+                            {lastDiagnostics.blockReason || "-"}
+                          </div>
+                        )}
+                      </div>
+                      {lastDiagnostics.finalPromptUsed && (
+                        <div className="p-2 rounded bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-400 break-words max-h-24 overflow-y-auto">
+                          <span className="text-slate-500 block mb-0.5">finalPromptUsed:</span>
+                          {lastDiagnostics.finalPromptUsed}
+                        </div>
+                      )}
+                      {lastDiagnostics.attempts.length > 0 && (
+                        <div className="space-y-1 max-h-28 overflow-y-auto">
+                          {lastDiagnostics.attempts.map((a, idx) => (
+                            <div
+                              key={idx}
+                              className="px-2 py-1 rounded bg-slate-900/70 border border-slate-800/80 text-[10px] font-mono text-slate-300"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate">{a.model}</span>
+                                <span className={a.ok ? "text-emerald-400" : "text-rose-400"}>
+                                  {a.ok
+                                    ? "200 OK"
+                                    : `${a.errorCategory || "err"} (${a.httpStatus ?? "-"})`}
+                                </span>
+                              </div>
+                              {a.note && <div className="text-slate-500 truncate">{a.note}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Multi-Account Hugging Face Token Pool */}
               <div className="pt-3 border-t border-slate-800/80 space-y-2">
@@ -1623,6 +2069,31 @@ function Index() {
                   </div>
                 )}
               </div>
+
+              {/* Supabase URL Inspector */}
+              <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <Database className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>عنوان قاعدة البيانات (Supabase URL)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await fetch("/api/supabase/config");
+                        const data = await res.json();
+                        alert(`Supabase URL:\n${data.supabaseUrl}`);
+                      } catch {
+                        alert("https://ais-dev-kwpkip6scddyoyioafxtzx.supabase.co");
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/30 text-[10px] transition cursor-pointer"
+                  >
+                    عرض القيمة
+                  </button>
+                </div>
+              </div>
             </aside>
 
             {/* Generation feed */}
@@ -1702,6 +2173,11 @@ function Index() {
                       {/* Top metadata tags */}
                       <div className="absolute top-2 inset-x-2 flex items-center justify-between pointer-events-none z-10">
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          {c.isCompliantAlternative ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-950/90 text-amber-300 border border-amber-500/50 backdrop-blur-md shadow-sm">
+                              بديل متوافق (غير مطابق للأصل)
+                            </span>
+                          ) : null}
                           {c.editVersion && c.editVersion > 0 ? (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-950/90 text-violet-300 border border-violet-500/50 backdrop-blur-md shadow-sm">
                               تعديل #{c.editVersion}
@@ -1750,15 +2226,24 @@ function Index() {
                       </div>
                     </div>
 
-                    {/* Dedicated Permanent Edit Button on Card */}
+                    {/* Dedicated Permanent Action Buttons on Card */}
                     <div className="p-3 bg-slate-950/70 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => handleOpenEdit(c)}
-                        className="w-full py-2 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/30 hover:border-transparent text-indigo-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition shadow-sm"
+                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-500/30 hover:border-transparent text-indigo-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition shadow-sm whitespace-nowrap"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
-                        <span>✏️ تعديل الصورة</span>
+                        <span>تعديل الصورة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenTurnaround(c)}
+                        title="تدوير 360° من اليمين لليسار وإظهار الخلف والوجه"
+                        className="py-2 px-3 rounded-xl bg-slate-900 hover:bg-indigo-600/20 border border-slate-700 hover:border-indigo-500/50 text-slate-200 hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition whitespace-nowrap shrink-0"
+                      >
+                        <RotateCw className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>تدوير 360°</span>
                       </button>
                     </div>
                   </div>
@@ -1881,19 +2366,35 @@ function Index() {
 
                       {/* Quick Suggestion Chips */}
                       <div className="space-y-1.5">
-                        <p className="text-[11px] text-slate-400">
-                          أمثلة سريعة للتعديل (اضغط للاستخدام):
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-slate-400">
+                            أمثلة سريعة للتعديل والتدوير (اضغط للاستخدام):
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenTurnaround({
+                                url: activeEditSourceUrl || editingCreation.url,
+                                prompt: editingCreation.prompt,
+                                ratio: editingCreation.ratio,
+                              })
+                            }
+                            className="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <RotateCw className="w-3 h-3" />
+                            <span>فتح في استوديو التدوير 360°</span>
+                          </button>
+                        </div>
                         <div className="flex flex-wrap gap-1.5">
                           {[
+                            "تدوير لإظهار خلفية وظهر الشخصية 180°",
+                            "تدوير لإظهار الوجه الأمامي بوضوح 0°",
+                            "تدوير الشخصية من اليمين إلى اليسار (زاوية جانبية يسار)",
+                            "تدوير الشخصية من اليسار إلى اليمين (زاوية جانبية يمين)",
                             "غيّر لون الفستان إلى الأحمر",
                             "استبدل الخلفية بشاطئ عند الغروب",
-                            "أضف نظارة شمسية",
-                            "احذف الكرسي بجانب الشخص",
                             "أضف ابتسامة طبيعية",
                             "اجعل الإضاءة ليلية سينمائية",
-                            "Change the dress color to red",
-                            "Add sunglasses",
                           ].map((chip) => (
                             <button
                               key={chip}
@@ -1988,7 +2489,9 @@ function Index() {
         )}
 
         {/* Living Portrait Engine */}
-        <LivingPortrait />
+        <div id="living-portrait-engine">
+          <LivingPortrait />
+        </div>
 
         {/* Synthetic Authentication & Contact Forms */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-8">

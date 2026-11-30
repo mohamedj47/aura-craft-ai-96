@@ -100,6 +100,22 @@ async function run() {
     `[PASS] Woman detection + Fusha adaptation: ${womanDir.characterLabelAr} -> ${womanDir.resolvedVoice}, text="${womanDir.finalSpeechText}"`,
   );
 
+  // 0d. VoiceDirector: dialectMode "original" preserves literal user speech text
+  const literalText = "أهلاً بيكم، أنا مبسوطة أوي النهاردة";
+  const literalDir = await analyzeCharacterVoiceAndDialect({
+    userPrompt: "امرأة في قاعة سينمائية",
+    speechText: literalText,
+    voicePreference: "auto",
+    dialectMode: "original",
+  });
+  assert.strictEqual(
+    literalDir.finalSpeechText,
+    literalText,
+    "dialectMode='original' must preserve speechText verbatim",
+  );
+  assert.strictEqual(literalDir.wasTextAdapted, false);
+  console.log(`[PASS] Literal 'original' mode preserved speechText verbatim`);
+
   // 1. Synthesize real speech audio
   const speech = await synthesizeSpeechAudio({
     text: "أهلاً بكم في استوديو أوراكرافت",

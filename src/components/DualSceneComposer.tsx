@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -9,6 +9,7 @@ import {
   Images,
   Layers,
   Loader2,
+  ScanFace,
   Sparkles,
   Trash2,
   Upload,
@@ -41,6 +42,18 @@ export interface DualComposerCreationPayload {
   url: string;
   prompt: string;
   ratio: DualRatio;
+}
+
+export interface DetectedCharacterProfile {
+  archetypeAr: string;
+  archetypeEn: string;
+  identitySummaryEn: string;
+  identitySummaryAr: string;
+  bodyAndOutfitEn: string;
+  backgroundEn: string;
+  suggestedPoseAr: string;
+  autoPromptEn: string;
+  detectedBy: string;
 }
 
 interface DualSceneComposerProps {
@@ -112,6 +125,13 @@ export default function DualSceneComposer({
   const [aspectRatio, setAspectRatio] = useState<DualRatio>("1:1");
   const [strictIdentityLock, setStrictIdentityLock] = useState<boolean>(true);
 
+  const [char1Profile, setChar1Profile] = useState<DetectedCharacterProfile | null>(null);
+  const [char2Profile, setChar2Profile] = useState<DetectedCharacterProfile | null>(null);
+  const [analyzing1, setAnalyzing1] = useState<boolean>(false);
+  const [analyzing2, setAnalyzing2] = useState<boolean>(false);
+  const reqIdRef1 = useRef<number>(0);
+  const reqIdRef2 = useRef<number>(0);
+
   const [composing, setComposing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,6 +147,85 @@ export default function DualSceneComposer({
     [],
   );
 
+  const analyzeCharacterSlot = async (slot: 1 | 2, imgUrl: string) => {
+    const reqRef = slot === 1 ? reqIdRef1 : reqIdRef2;
+    const reqId = ++reqRef.current;
+    if (slot === 1) {
+      setAnalyzing1(true);
+      setChar1Profile(null);
+    } else {
+      setAnalyzing2(true);
+      setChar2Profile(null);
+    }
+
+    try {
+      const payload =
+        slot === 1
+          ? {
+              image1Base64: imgUrl.startsWith("data:") ? imgUrl : undefined,
+              image1Url: imgUrl.startsWith("data:") ? undefined : imgUrl,
+            }
+          : {
+              image2Base64: imgUrl.startsWith("data:") ? imgUrl : undefined,
+              image2Url: imgUrl.startsWith("data:") ? undefined : imgUrl,
+            };
+
+      const res = await fetch("/api/image/analyze-characters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        ok?: boolean;
+        person1?: DetectedCharacterProfile;
+        person2?: DetectedCharacterProfile;
+      };
+      if (reqRef.current !== reqId || !data.ok) return;
+
+      const profile = slot === 1 ? data.person1 : data.person2;
+      if (!profile) return;
+
+      if (slot === 1) {
+        setChar1Profile(profile);
+        setPerson1Pose((prev) => {
+          const isDefault = !prev.trim() || INTERACTION_PRESETS.some((p) => p.p1 === prev.trim());
+          return isDefault && profile.suggestedPoseAr ? profile.suggestedPoseAr : prev;
+        });
+      } else {
+        setChar2Profile(profile);
+        setPerson2Pose((prev) => {
+          const isDefault = !prev.trim() || INTERACTION_PRESETS.some((p) => p.p2 === prev.trim());
+          return isDefault && profile.suggestedPoseAr ? profile.suggestedPoseAr : prev;
+        });
+      }
+    } catch {
+      // silent non-blocking auto-detection
+    } finally {
+      if (reqRef.current === reqId) {
+        if (slot === 1) setAnalyzing1(false);
+        else setAnalyzing2(false);
+      }
+    }
+  };
+
+  const handleAnalyzeBothSlots = async () => {
+    await Promise.all([
+      image1 ? analyzeCharacterSlot(1, image1) : Promise.resolve(),
+      image2 ? analyzeCharacterSlot(2, image2) : Promise.resolve(),
+    ]);
+  };
+
+  const handleApplyDetectedPoses = () => {
+    if (char1Profile?.suggestedPoseAr) {
+      setPerson1Pose(char1Profile.suggestedPoseAr);
+    }
+    if (char2Profile?.suggestedPoseAr) {
+      setPerson2Pose(char2Profile.suggestedPoseAr);
+    }
+    setInteractionPreset("custom");
+  };
+
   const handleFileUpload = async (slot: 1 | 2, e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -140,6 +239,7 @@ export default function DualSceneComposer({
       const normalized = await normalizeImageFileToDataUrl(file);
       if (slot === 1) setImage1(normalized.dataUrl);
       else setImage2(normalized.dataUrl);
+      void analyzeCharacterSlot(slot, normalized.dataUrl);
     } catch (err) {
       setError((err as Error)?.message || "تعذر قراءة ملف الصورة.");
     }
@@ -190,8 +290,14 @@ export default function DualSceneComposer({
   };
 
   const handleSwapImages = () => {
+    reqIdRef1.current += 1;
+    reqIdRef2.current += 1;
     setImage1(image2);
     setImage2(image1);
+    setChar1Profile(char2Profile);
+    setChar2Profile(char1Profile);
+    setAnalyzing1(false);
+    setAnalyzing2(false);
     setPerson1Pose(person2Pose);
     setPerson2Pose(person1Pose);
   };
@@ -234,12 +340,48 @@ export default function DualSceneComposer({
         imageUrl?: string;
         provider?: string;
         suggestedVideoPrompt?: string;
+        detectedCharacters?: {
+          person1ArchetypeAr: string;
+          person2ArchetypeAr: string;
+          person1Identity: string;
+          person2Identity: string;
+          person1BodyAndOutfit: string;
+          person2BodyAndOutfit: string;
+        };
         error?: string;
       };
 
       if (!res.ok || !data.ok || !data.imageUrl) {
         setError(data.error || "تعذر دمج الصورتين في مشهد واحد.");
         return;
+      }
+
+      if (data.detectedCharacters) {
+        const dc = data.detectedCharacters;
+        setChar1Profile((prev) => ({
+          archetypeAr: dc.person1ArchetypeAr,
+          archetypeEn: prev?.archetypeEn || dc.person1ArchetypeAr,
+          identitySummaryAr:
+            prev?.identitySummaryAr || `${dc.person1ArchetypeAr} — تم التحقق من الملامح واللبس`,
+          identitySummaryEn: dc.person1Identity,
+          bodyAndOutfitEn: dc.person1BodyAndOutfit,
+          backgroundEn: prev?.backgroundEn || "",
+          suggestedPoseAr: prev?.suggestedPoseAr || person1Pose,
+          autoPromptEn: `${dc.person1Identity}; wearing ${dc.person1BodyAndOutfit}`,
+          detectedBy: prev?.detectedBy || "Gemini Vision",
+        }));
+        setChar2Profile((prev) => ({
+          archetypeAr: dc.person2ArchetypeAr,
+          archetypeEn: prev?.archetypeEn || dc.person2ArchetypeAr,
+          identitySummaryAr:
+            prev?.identitySummaryAr || `${dc.person2ArchetypeAr} — تم التحقق من الملامح واللبس`,
+          identitySummaryEn: dc.person2Identity,
+          bodyAndOutfitEn: dc.person2BodyAndOutfit,
+          backgroundEn: prev?.backgroundEn || "",
+          suggestedPoseAr: prev?.suggestedPoseAr || person2Pose,
+          autoPromptEn: `${dc.person2Identity}; wearing ${dc.person2BodyAndOutfit}`,
+          detectedBy: prev?.detectedBy || "Gemini Vision",
+        }));
       }
 
       setResultUrl(data.imageUrl);
@@ -335,41 +477,95 @@ export default function DualSceneComposer({
     }
   };
 
-  const renderSlot = (slot: 1 | 2, imgUrl: string | null, title: string, hint: string) => (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h4 className="text-sm font-bold text-white">{title}</h4>
-          <p className="text-[11px] text-slate-400">{hint}</p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void handleOpenGalleryPicker(slot)}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-slate-200 transition flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Images className="w-3.5 h-3.5 text-indigo-400" />
-            <span>من المعرض</span>
-          </button>
-          {imgUrl && (
+  const renderSlot = (slot: 1 | 2, imgUrl: string | null, title: string, hint: string) => {
+    const profile = slot === 1 ? char1Profile : char2Profile;
+    const isAnalyzing = slot === 1 ? analyzing1 : analyzing2;
+    const reqRef = slot === 1 ? reqIdRef1 : reqIdRef2;
+
+    return (
+      <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h4 className="text-sm font-bold text-white">{title}</h4>
+              {profile && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-bold text-emerald-300">
+                  {profile.archetypeAr}
+                </span>
+              )}
+              {isAnalyzing && (
+                <span className="text-[11px] text-indigo-300 flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>تحليل...</span>
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400">{hint}</p>
+          </div>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => (slot === 1 ? setImage1(null) : setImage2(null))}
-              title="إزالة الصورة"
-              className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-rose-950/60 hover:border-rose-500/40 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+              onClick={() => void handleOpenGalleryPicker(slot)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-slate-200 transition flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Images className="w-3.5 h-3.5 text-indigo-400" />
+              <span>من المعرض</span>
             </button>
-          )}
+            {imgUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  reqRef.current += 1;
+                  if (slot === 1) {
+                    setImage1(null);
+                    setChar1Profile(null);
+                    setAnalyzing1(false);
+                  } else {
+                    setImage2(null);
+                    setChar2Profile(null);
+                    setAnalyzing2(false);
+                  }
+                }}
+                title="إزالة الصورة"
+                className="p-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-rose-950/60 hover:border-rose-500/40 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {imgUrl ? (
-        <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-900 aspect-[4/3] group">
-          <img src={imgUrl} alt={title} className="w-full h-full object-cover" />
-          <label className="absolute bottom-2 left-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700 hover:border-indigo-500 text-[11px] font-semibold text-white cursor-pointer flex items-center gap-1 transition">
-            <Upload className="w-3 h-3 text-indigo-400" />
-            <span>تغيير الصورة</span>
+        {imgUrl ? (
+          <div className="space-y-2">
+            <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-900 aspect-[4/3] group">
+              <img src={imgUrl} alt={title} className="w-full h-full object-cover" />
+              <label className="absolute bottom-2 left-2 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-slate-700 hover:border-indigo-500 text-[11px] font-semibold text-white cursor-pointer flex items-center gap-1 transition">
+                <Upload className="w-3 h-3 text-indigo-400" />
+                <span>تغيير الصورة</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleFileUpload(slot, e)}
+                />
+              </label>
+            </div>
+            {profile && (
+              <p className="text-[11px] text-slate-300 bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                <span className="text-emerald-300 font-semibold">التعرف التلقائي:</span>{" "}
+                {profile.identitySummaryAr}
+              </p>
+            )}
+          </div>
+        ) : (
+          <label className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/70 bg-slate-900/50 hover:bg-slate-900 transition aspect-[4/3] cursor-pointer p-4 text-center gap-2">
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
+              <Upload className="w-5 h-5 text-indigo-400" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-slate-200">اضغط لرفع صورة {title}</p>
+              <p className="text-[11px] text-slate-500">PNG · JPG · WebP</p>
+            </div>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"
@@ -377,26 +573,10 @@ export default function DualSceneComposer({
               onChange={(e) => void handleFileUpload(slot, e)}
             />
           </label>
-        </div>
-      ) : (
-        <label className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-700 hover:border-indigo-500/70 bg-slate-900/50 hover:bg-slate-900 transition aspect-[4/3] cursor-pointer p-4 text-center gap-2">
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
-            <Upload className="w-5 h-5 text-indigo-400" />
-          </div>
-          <div className="space-y-0.5">
-            <p className="text-xs font-semibold text-slate-200">اضغط لرفع صورة {title}</p>
-            <p className="text-[11px] text-slate-500">PNG · JPG · WebP</p>
-          </div>
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(e) => void handleFileUpload(slot, e)}
-          />
-        </label>
-      )}
-    </div>
-  );
+        )}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -418,21 +598,36 @@ export default function DualSceneComposer({
               <span className="text-indigo-300 font-semibold">
                 Gemini Vision + Qwen-2511 + Face-Lock 1:1
               </span>{" "}
-              — يحافظ على ملامح الوجهين والجسد والملابس الأصلية بدقة متناهية مع إمكانية التحريك
-              بالفيديو.
+              — يتعرف تلقائياً على نوع كل شخصية (رجل/امرأة/فتاة/شاب) ويستخرج مواصفات البرومبت ويحافظ
+              على الملامح واللبس 1:1.
             </p>
           </div>
         </div>
 
         {(image1 || image2) && (
-          <button
-            type="button"
-            onClick={handleSwapImages}
-            className="px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs font-semibold text-slate-200 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-indigo-400" />
-            <span>تبديل اليمين واليسار</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={analyzing1 || analyzing2}
+              onClick={() => void handleAnalyzeBothSlots()}
+              className="px-3 py-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/50 disabled:opacity-50 text-xs font-semibold text-indigo-200 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {analyzing1 || analyzing2 ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-300" />
+              ) : (
+                <ScanFace className="w-3.5 h-3.5 text-indigo-300" />
+              )}
+              <span>تعرف تلقائياً على الشخصية وتحديد البرومبت</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSwapImages}
+              className="px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs font-semibold text-slate-200 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-indigo-400" />
+              <span>تبديل اليمين واليسار</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -445,6 +640,46 @@ export default function DualSceneComposer({
             {renderSlot(1, image1, "الصورة الأولى (الشخص 1)", "يظهر غالباً في الجهة اليسرى")}
             {renderSlot(2, image2, "الصورة الثانية (الشخص 2)", "يظهر غالباً في الجهة اليمنى")}
           </div>
+
+          {(char1Profile || char2Profile) && (
+            <div className="rounded-xl border border-indigo-500/30 bg-slate-950/90 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-indigo-200">
+                  <ScanFace className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>مواصفات البرومبت المستخرجة تلقائياً</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplyDetectedPoses}
+                  className="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-[11px] font-semibold text-indigo-200 transition cursor-pointer"
+                >
+                  تطبيق الوضعيات المقترحة
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                {char1Profile && (
+                  <div className="rounded-lg bg-slate-900 border border-slate-800 p-2.5 space-y-1">
+                    <div className="font-bold text-emerald-300">
+                      الشخص 1: {char1Profile.archetypeAr} ({char1Profile.archetypeEn})
+                    </div>
+                    <p className="text-slate-300 leading-relaxed" dir="ltr">
+                      {char1Profile.autoPromptEn}
+                    </p>
+                  </div>
+                )}
+                {char2Profile && (
+                  <div className="rounded-lg bg-slate-900 border border-slate-800 p-2.5 space-y-1">
+                    <div className="font-bold text-emerald-300">
+                      الشخص 2: {char2Profile.archetypeAr} ({char2Profile.archetypeEn})
+                    </div>
+                    <p className="text-slate-300 leading-relaxed" dir="ltr">
+                      {char2Profile.autoPromptEn}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Step 2: Interaction Presets */}
           <div className="space-y-2">
@@ -758,9 +993,13 @@ export default function DualSceneComposer({
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        if (pickerSlot === 1) setImage1(item.url);
+                        const selectedSlot = pickerSlot;
+                        if (selectedSlot === 1) setImage1(item.url);
                         else setImage2(item.url);
                         setPickerSlot(null);
+                        if (selectedSlot === 1 || selectedSlot === 2) {
+                          void analyzeCharacterSlot(selectedSlot, item.url);
+                        }
                       }}
                       className="group relative rounded-xl overflow-hidden border border-slate-800 hover:border-indigo-500 aspect-square bg-slate-950 transition cursor-pointer text-right"
                     >
