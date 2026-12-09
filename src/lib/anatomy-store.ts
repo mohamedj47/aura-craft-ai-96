@@ -4,10 +4,13 @@ export interface AnatomyData {
   muscleDefinition: number;
   fingerRefinement: number;
   appliedAt: number;
+  characterId?: string;
+  profileName?: string;
 }
 
 const ANATOMY_SOURCE_KEY = "auracraft_anatomy_source_image";
 const ANATOMY_APPLIED_KEY = "auracraft_anatomy_applied_engine_image";
+const CHARACTER_PROFILES_KEY = "auracraft_persistent_character_profiles";
 
 // In-memory state cache for instant, synchronous cross-component reference
 let memorySourceImage: string = "";
@@ -136,5 +139,59 @@ export function setAppliedEngineImage(data: AnatomyData): void {
     }
     // Broadcast event so Generation Engine on "/" catches it in real time
     window.dispatchEvent(new CustomEvent("auracraft:anatomy-applied", { detail: data }));
+  }
+}
+
+/**
+ * Export current character profile and reference image data as a downloadable JSON backup.
+ */
+export function exportCharacterProfileAsJson(
+  profileName = "auracraft-character-profile.json",
+): void {
+  if (typeof window === "undefined") return;
+  const sourceImage = getSourceAnatomyImage();
+  const appliedData = getAppliedEngineImage();
+
+  const backupPayload = {
+    version: "3.3",
+    exportedAt: new Date().toISOString(),
+    sourceImage,
+    appliedData,
+    metadata: {
+      client: "AuraCraft.ai Studio",
+      schema: "persistent-character-profile",
+    },
+  };
+
+  const jsonStr = JSON.stringify(backupPayload, null, 2);
+  const blob = new Blob([jsonStr], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = profileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Import and restore character profile and reference image data from a JSON backup string.
+ */
+export function importCharacterProfileFromJson(jsonString: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const parsed = JSON.parse(jsonString) as {
+      sourceImage?: string;
+      appliedData?: AnatomyData;
+    };
+    if (parsed.sourceImage && isValidImageSource(parsed.sourceImage)) {
+      setSourceAnatomyImage(parsed.sourceImage);
+    }
+    if (parsed.appliedData) {
+      setAppliedEngineImage(parsed.appliedData);
+    }
+    return true;
+  } catch (err) {
+    console.error("[AnatomyStore] Failed to import character profile JSON:", err);
+    return false;
   }
 }

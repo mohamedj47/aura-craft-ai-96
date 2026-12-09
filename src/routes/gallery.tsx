@@ -27,6 +27,7 @@ import {
 } from "@/lib/gallery-store";
 import EpisodeStitcherPanel from "@/components/EpisodeStitcherPanel";
 import EpisodeStudioHub from "@/components/EpisodeStudioHub";
+import ImageToVideo from "@/components/ImageToVideo";
 import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
 
 export const Route = createFileRoute("/gallery")({
@@ -47,7 +48,9 @@ export const Route = createFileRoute("/gallery")({
 });
 
 function GalleryPage() {
-  const [activeTab, setActiveTab] = useState<"images" | "videos" | "episodes" | "studio">("images");
+  const [activeTab, setActiveTab] = useState<
+    "images" | "videos" | "episodes" | "studio" | "video-studio"
+  >("images");
   const [tabHydrated, setTabHydrated] = useState(false);
   const [images, setImages] = useState<SavedImage[]>([]);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
@@ -76,7 +79,8 @@ function GalleryPage() {
         tabParam === "episodes" ||
         tabParam === "videos" ||
         tabParam === "images" ||
-        tabParam === "studio"
+        tabParam === "studio" ||
+        tabParam === "video-studio"
       ) {
         setActiveTab(tabParam);
       } else {
@@ -85,7 +89,8 @@ function GalleryPage() {
           savedTab === "episodes" ||
           savedTab === "videos" ||
           savedTab === "images" ||
-          savedTab === "studio"
+          savedTab === "studio" ||
+          savedTab === "video-studio"
         ) {
           setActiveTab(savedTab);
         }
@@ -239,6 +244,19 @@ function GalleryPage() {
               <Clapperboard className="w-4 h-4" />
               <span>المخرج والمونتاج</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("video-studio")}
+              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                activeTab === "video-studio"
+                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>استوديو الفيديو الاحترافي</span>
+            </button>
           </div>
 
           <span className="text-xs text-slate-500 font-mono hidden sm:inline">
@@ -336,6 +354,8 @@ function GalleryPage() {
               ))}
             </div>
           )
+        ) : activeTab === "video-studio" ? (
+          <ImageToVideo />
         ) : activeTab === "episodes" ? (
           <EpisodeStitcherPanel videos={videos} onRefreshGallery={loadMedia} />
         ) : activeTab === "studio" ? (

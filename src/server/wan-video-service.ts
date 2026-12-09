@@ -271,28 +271,32 @@ function getNextToken(
 
   const excludes = new Set(excludeSources || []);
   const now = Date.now();
+  const reqSec = requiredGpuSeconds || 1;
 
-  // First pass: try available tokens not in excludes
-  for (let attempt = 0; attempt < tokenPool.length; attempt++) {
-    const index = (tokenCursor + attempt) % tokenPool.length;
-    const entry = tokenPool[index];
-    if (!entry || excludes.has(entry.source)) {
+  // Smart Quota-Aware Selection: sort tokens by remaining quota descending (if known),
+  // prioritizing accounts with sufficient quota for the requested operation.
+  const prioritizedPool = [...tokenPool].sort((a, b) => {
+    const remA = a.lastKnownRemaining ?? 9999;
+    const remB = b.lastKnownRemaining ?? 9999;
+    // If both have sufficient quota or unknown, prefer higher remaining
+    return remB - remA;
+  });
+
+  // First pass: try available tokens not in excludes and not in cooldown
+  for (const entry of prioritizedPool) {
+    if (!entry || excludes.has(entry.source) || entry.cooldownUntil > now) {
       continue;
     }
-    tokenCursor = (index + 1) % tokenPool.length;
     entry.requests++;
     entry.lastUsedAt = now;
     return entry;
   }
 
   // Second pass: fallback to any token in pool even if excluded or in cooldown
-  for (let attempt = 0; attempt < tokenPool.length; attempt++) {
-    const index = (tokenCursor + attempt) % tokenPool.length;
-    const entry = tokenPool[index];
+  for (const entry of prioritizedPool) {
     if (!entry) {
       continue;
     }
-    tokenCursor = (index + 1) % tokenPool.length;
     entry.requests++;
     entry.lastUsedAt = now;
     return entry;
@@ -1123,17 +1127,17 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
 
     // Preflight diagnostic check
     const diag = await diagnoseZeroGpuQuota(tokenEntry.token, requiredSeconds);
-    if (diag.quotaStatus === "INSUFFICIENT" || diag.quotaStatus === "UNAVAILABLE") {
+    if (diag.quotaStatus === "INSUFFICIENT") {
       markTokenQuotaExhausted(
         tokenEntry,
-        `ZeroGPU remaining: ${diag.remainingSeconds}s vs ${requiredSeconds}s required (Status: ${diag.quotaStatus})`,
+        `ZeroGPU remaining: ${diag.remainingSeconds}s vs ${requiredSeconds}s required (Status: INSUFFICIENT)`,
         diag.remainingSeconds ?? undefined,
       );
 
       const alternative = getNextToken(undefined, requiredSeconds, triedSources);
       if (alternative && attemptCount <= tokenPool.length + 1) {
         console.log(
-          `[WanTokenPool] Credential ${tokenEntry.source} is ${diag.quotaStatus.toLowerCase()}; rotating sequentially to next key: ${alternative.source}.`,
+          `[WanTokenPool] Credential ${tokenEntry.source} has insufficient quota; rotating to next key: ${alternative.source}.`,
         );
         return startWanVideo({
           ...params,
@@ -1144,15 +1148,6 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
       } else {
         logVideoEvent("PRIMARY_QUOTA_EXHAUSTED");
         const fallback = await evaluateSmartDurationFallback(params);
-        if (diag.quotaStatus === "UNAVAILABLE") {
-          return {
-            ok: false,
-            error: "ZEROGPU_UNAVAILABLE",
-            message:
-              "خدمة Wan 2.2 المجانية غير متاحة حاليًا عبر جميع المفاتيح المتاحة. حاول مرة أخرى لاحقًا.",
-            isZeroGpuUnavailable: true,
-          };
-        }
         return {
           ok: false,
           error: "QUOTA_EXHAUSTED",
@@ -1163,6 +1158,27 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
           ...fallback,
         };
       }
+    } else if (diag.quotaStatus === "UNAVAILABLE") {
+      // Space busy / queue full / 503 — DO NOT mark token quota exhausted! Just rotate to next key or report space busy.
+      const alternative = getNextToken(undefined, requiredSeconds, triedSources);
+      if (alternative && attemptCount <= tokenPool.length + 1) {
+        console.log(
+          `[WanTokenPool] Space busy/unavailable on ${tokenEntry.source}; trying next key: ${alternative.source} without penalty.`,
+        );
+        return startWanVideo({
+          ...params,
+          hfToken: alternative.token,
+          _attemptCount: attemptCount,
+          _triedSources: triedSources,
+        });
+      }
+      return {
+        ok: false,
+        error: "ZEROGPU_UNAVAILABLE",
+        message:
+          "خدمة Wan 2.2 المجانية مشغولة حاليًا أو تعاني من ازدحام في الطابور (Space Busy / Queue Full). حاول مرة أخرى لاحقًا.",
+        isZeroGpuUnavailable: true,
+      };
     }
 
     // 1. Upload reference image to Gradio file staging endpoint
@@ -1251,22 +1267,22 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     console.log(`[WanVideoService] FINAL VIDEO PROMPT: ${promptToSend}`);
 
     // 3. Prepare parameters for distilled Lightning LoRA Wan 2.2
-    const steps = 6;
+    const steps = 8;
     const duration = Math.min(5.0, Math.max(1.0, params.durationSeconds || params.duration || 3.5));
     const negativePrompt =
       params.negativePrompt ||
-      "色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, 最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合, 静止不动的画面, 杂乱的背景, 三条腿, 背景人很多, 倒着走";
+      "blurry, distorted hands, extra fingers, deformed fingers, low quality, motion blur, camera shake, panning, zooming, morphing artifacts, bad anatomy, bad proportions, 色调艳丽, 过曝, 静态, 细节模糊不清, 字幕, 风格, 作品, 画作, 画面, 静止, 整体发灰, 最差质量, 低质量, JPEG压缩残留, 丑陋的, 残缺的, 多余的手指, 画得不好的手部, 画得不好的脸部, 畸形的, 毁容的, 形态畸形的肢体, 手指融合";
 
     const sessionHash = Math.random().toString(36).substring(2, 13);
     const postPayload = {
       data: [
         { path: uploadedPath, meta: { _type: "gradio.FileData" } }, // [0] input_image
         promptToSend, // [1] prompt
-        steps, // [2] steps (1-12, default 6)
+        steps, // [2] steps (1-12, default 8)
         negativePrompt, // [3] negative_prompt
         duration, // [4] duration_seconds (0.5-5.0, default 3.5)
-        1.0, // [5] guidance_scale (0.0-10.0, default 1.0)
-        1.0, // [6] guidance_scale_2 (0.0-10.0, default 1.0)
+        3.5, // [5] guidance_scale (0.0-10.0, default 3.5)
+        3.5, // [6] guidance_scale_2 (0.0-10.0, default 3.5)
         params.seed ?? Math.floor(Math.random() * 1000000), // [7] seed
         true, // [8] randomize_seed (default true)
         null, // [9] end_image

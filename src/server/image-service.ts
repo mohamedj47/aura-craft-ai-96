@@ -49,6 +49,7 @@ import {
 
 export interface ImageGenerateRequest {
   prompt: string;
+  negativePrompt?: string;
   width?: number;
   height?: number;
   style?: string;
@@ -56,6 +57,8 @@ export interface ImageGenerateRequest {
   hfToken?: string;
   direct?: boolean;
   skipPollinationsWait?: boolean;
+  generationMode?: "auto" | "manual";
+  selectedModelId?: string;
 }
 
 export interface ImageGenerateResponse {
@@ -74,6 +77,7 @@ export interface ImageEditRequest {
   imageBase64?: string;
   mimeType?: string;
   imageUrl?: string;
+  maskBase64?: string;
   prompt: string;
   originalPrompt?: string;
   width?: number;
@@ -889,6 +893,83 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
       },
     };
   };
+
+  // Manual Mode Handling (Explicit Provider & Model Selection)
+  const generationMode = req.generationMode || "auto";
+  const selectedModelId = req.selectedModelId;
+
+  if (generationMode === "manual" && selectedModelId) {
+    let manualRes: ProviderAttemptResult = { ok: false, error: "Model not found or unavailable" };
+    let modelName = selectedModelId;
+    let providerName = "manual-provider";
+    let sourceKey: ImageGenerateResponse["source"] = "flux-schnell";
+
+    const token = tokensToTry[0];
+    if (selectedModelId === "flux-schnell-hf") {
+      modelName = "black-forest-labs/FLUX.1-schnell (HF Space)";
+      providerName = "huggingface-space";
+      sourceKey = "flux-schnell";
+      manualRes = await callFluxSchnellSpace(enhancedPrompt, width, height, token, 25000);
+    } else if (selectedModelId === "flux-dev-hf") {
+      modelName = "black-forest-labs/FLUX.1-dev (HF Space)";
+      providerName = "huggingface-space";
+      sourceKey = "flux-dev";
+      manualRes = await callFluxDevSpace(enhancedPrompt, width, height, token, 25000);
+    } else if (selectedModelId === "fal-ai-flux") {
+      modelName = "fal-ai/flux/dev";
+      providerName = "fal-ai";
+      sourceKey = "flux-dev";
+      manualRes = await callFalAiFluxDev(enhancedPrompt, width, height, undefined, 25000);
+    } else if (selectedModelId === "pollinations-flux") {
+      modelName = "pollinations/flux";
+      providerName = "pollinations";
+      sourceKey = "pollinations";
+      const pollRes = await fetchPollinationsWithCooldown(enhancedPrompt, width, height, {
+        skipWait: req.skipPollinationsWait,
+      });
+      manualRes = { ok: pollRes.ok, imageUrl: pollRes.imageUrl, error: pollRes.error };
+    } else if (selectedModelId === "ai-horde-sd") {
+      modelName = "ai-horde/stable-diffusion";
+      providerName = "ai-horde";
+      sourceKey = "ai-horde";
+      const hordeRes = await callAiHordeFastFallback(enhancedPrompt, width, height, 25000);
+      manualRes = { ok: hordeRes.ok, imageUrl: hordeRes.imageUrl, error: hordeRes.error };
+    }
+
+    if (manualRes.ok && manualRes.imageUrl) {
+      return buildSuccess(sourceKey, providerName, modelName, manualRes.imageUrl);
+    } else {
+      const classified = classifyProviderFailure({ rawError: manualRes.error });
+      const diag: ImageGenerationDiagnostics = {
+        traceId,
+        stoppedStage: "manual_provider_request",
+        errorCategory: classified.category,
+        actualModel: modelName,
+        provider: providerName,
+        enhancedApplied,
+        finalPromptUsed: sanitizedPrompt,
+        attempts: [
+          {
+            provider: providerName,
+            model: modelName,
+            stage: "manual_request",
+            ok: false,
+            errorCategory: classified.category,
+            note: sanitizeDiagnosticText(manualRes.error, 140),
+          },
+        ],
+      };
+      return {
+        ok: false,
+        imageUrl: "",
+        source: sourceKey,
+        errorCategory: classified.category,
+        traceId,
+        diagnostics: diag,
+        error: manualRes.error || "Manual provider execution failed without fallback",
+      };
+    }
+  }
 
   // 2. Primary Tier: Black Forest Labs FLUX.1-schnell Space
   for (const token of tokensToTry) {

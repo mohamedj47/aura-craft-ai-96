@@ -352,6 +352,35 @@ export default {
         }
       }
 
+      // Real AI Inpainting Endpoint
+      if (url.pathname === "/api/image/inpainting" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const clientToken = request.headers.get("x-hf-token") || body.hfToken;
+          const result = await editImage({
+            ...body,
+            hfToken: clientToken?.trim() || undefined,
+          });
+          return new Response(JSON.stringify(result), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              imageUrl: "",
+              source: "qwen-image-edit",
+              error: `Inpainting failed: ${String(e)}`,
+            }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
       // 360-Degree Multi-Angle Character Turnaround Endpoint (Front Face, Right, Left, Back View)
       if (url.pathname === "/api/image/turnaround" && request.method === "POST") {
         try {
