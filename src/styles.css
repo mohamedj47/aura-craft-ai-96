@@ -62,6 +62,8 @@
   --color-editor-canvas: var(--editor-canvas);
   --color-editor-stage: var(--editor-stage);
   --font-classical: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+  --font-editorial: "Playfair Display", "Palatino Linotype", Georgia, serif;
+  --font-sans-clean: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
 }
 
 :root {

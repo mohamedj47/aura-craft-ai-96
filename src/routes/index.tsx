@@ -29,6 +29,9 @@ import {
   Eye,
   Activity,
   Database,
+  Maximize2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import LivingPortrait from "@/components/LivingPortrait";
 import PromptArchitect from "@/components/PromptArchitect";
@@ -47,6 +50,11 @@ import {
   type QuickDirectorRecipe,
 } from "@/lib/cinematography-presets";
 import { evaluateLocalContentPolicy } from "@/lib/prompt-policy";
+import {
+  applyPromptGuard,
+  buildRealismWeightedPrompt,
+  REALISM_PRIORITY_KEYWORDS,
+} from "@/lib/prompt-guard";
 import type { ImageGenerationDiagnostics } from "@/server/image-diagnostics";
 
 export const Route = createFileRoute("/")({
@@ -70,7 +78,7 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-type Ratio = "1:1" | "16:9" | "9:16";
+type Ratio = "1:1" | "4:5" | "16:9" | "9:16";
 
 type CulturalBackground =
   | "auto"
@@ -286,6 +294,7 @@ const CHARACTER_COUNTRIES: CharacterCountry[] = [
 
 const RATIOS: Record<Ratio, { width: number; height: number }> = {
   "1:1": { width: 1024, height: 1024 },
+  "4:5": { width: 896, height: 1120 },
   "16:9": { width: 1024, height: 576 },
   "9:16": { width: 576, height: 1024 },
 };
@@ -501,6 +510,9 @@ function Index() {
   const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
   const [imageStyle, setImageStyle] = useState<ImageStyle>("raw");
   const [directMode, setDirectMode] = useState<boolean>(true);
+  const [promptGuardEnabled, setPromptGuardEnabled] = useState<boolean>(false);
+  const [realismMode, setRealismMode] = useState<"creative" | "hyper">("creative");
+  const [realismWeight, setRealismWeight] = useState<number>(85);
   const [negativePrompt, setNegativePrompt] = useState<string>("");
   const [isCompliantAlternativeActive, setIsCompliantAlternativeActive] = useState<boolean>(false);
   const [loading, setLoading] = useState(false);
@@ -509,6 +521,9 @@ function Index() {
   const [lastDiagnostics, setLastDiagnostics] = useState<ImageGenerationDiagnostics | null>(null);
   const [showDiagnostics, setShowDiagnostics] = useState<boolean>(false);
   const [creations, setCreations] = useState<Creation[]>([]);
+  const [previewCreation, setPreviewCreation] = useState<Creation | null>(null);
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
+  const [previewFillMode, setPreviewFillMode] = useState<"contain" | "cover">("contain");
   const [saveStatus, setSaveStatus] = useState<{
     state: "saving" | "success" | "error";
     message: string;
@@ -891,12 +906,45 @@ function Index() {
   const activeCountry: CharacterCountry =
     CHARACTER_COUNTRIES.find((c) => c.code === selectedCountry) ?? fallbackCountry;
 
+  const promptGuardResult = useMemo(() => {
+    return applyPromptGuard(prompt, negativePrompt, promptGuardEnabled);
+  }, [prompt, negativePrompt, promptGuardEnabled]);
+
+  const realismResult = useMemo(() => {
+    return buildRealismWeightedPrompt({
+      prompt: promptGuardEnabled ? promptGuardResult.guardedPrompt : prompt,
+      negativePrompt: promptGuardEnabled ? promptGuardResult.guardedNegativePrompt : negativePrompt,
+      isHyperRealism: realismMode === "hyper",
+      realismWeight,
+      aspectRatio: ratio,
+      warmSepiaGrade: true,
+    });
+  }, [
+    prompt,
+    negativePrompt,
+    promptGuardEnabled,
+    promptGuardResult.guardedPrompt,
+    promptGuardResult.guardedNegativePrompt,
+    realismMode,
+    realismWeight,
+    ratio,
+  ]);
+
+  const isEditorialEnhancementActive = promptGuardEnabled || realismMode === "hyper";
+
   const assembledFinalPrompt = useMemo(() => {
     const text = prompt.trim();
     if (!text) return "";
-    const baseFinalPrompt = directMode
-      ? text
-      : optimizePrompt(text, culturalBackground, imageStyle, selectedCountry);
+    const weightedSource =
+      realismMode === "hyper"
+        ? realismResult.finalPrompt
+        : promptGuardEnabled
+          ? promptGuardResult.guardedPrompt
+          : text;
+    const baseFinalPrompt =
+      directMode && !isEditorialEnhancementActive
+        ? weightedSource
+        : optimizePrompt(weightedSource, culturalBackground, imageStyle, selectedCountry);
     return applyCinematographyToPrompt(baseFinalPrompt, selectedLensId, selectedLightingId, {
       framingId: selectedFramingId,
       poseId: selectedPoseId,
@@ -905,7 +953,12 @@ function Index() {
     });
   }, [
     prompt,
+    realismMode,
+    realismResult.finalPrompt,
+    promptGuardEnabled,
+    promptGuardResult.guardedPrompt,
     directMode,
+    isEditorialEnhancementActive,
     culturalBackground,
     imageStyle,
     selectedCountry,
@@ -916,6 +969,13 @@ function Index() {
     selectedColorGradeId,
     selectedFinishId,
   ]);
+
+  const effectiveNegativePrompt =
+    realismMode === "hyper"
+      ? realismResult.finalNegativePrompt
+      : promptGuardEnabled
+        ? promptGuardResult.guardedNegativePrompt
+        : negativePrompt.trim();
 
   const preflightPolicyCheck = useMemo(() => {
     const trimmed = prompt.trim();
@@ -970,12 +1030,12 @@ function Index() {
           },
           body: JSON.stringify({
             prompt: finalPrompt,
-            negativePrompt: negativePrompt.trim() || undefined,
+            negativePrompt: effectiveNegativePrompt || undefined,
             width,
             height,
             ratio,
             style: imageStyle,
-            direct: directMode,
+            direct: directMode && !isEditorialEnhancementActive,
             generationMode,
             selectedModelId: generationMode === "manual" ? selectedModelId : undefined,
             ...(userToken ? { hfToken: userToken } : {}),
@@ -1172,11 +1232,25 @@ function Index() {
             <span>إضافة HF{savedHfCount > 0 ? ` (${savedHfCount})` : ""}</span>
           </button>
           <Link
-            to="/gallery"
-            className="px-4 py-2 rounded-xl border border-indigo-500/40 bg-indigo-950/40 text-indigo-300 font-bold text-xs hover:bg-indigo-900/50 hover:text-white transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+            to="/editorial"
+            className="px-4 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#2C2621] text-[#D4AF37] font-bold text-xs hover:bg-[#3A312A] transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
           >
-            <span>🖼️ معرض الصور</span>
+            <Sparkles className="w-3.5 h-3.5 text-[#D4AF37]" />
+            <span>Editorial Engine</span>
           </Link>
+          <Link
+            to="/gallery"
+            className="px-4 py-2 rounded-xl border border-amber-500/40 bg-[#2C2621] text-[#D4AF37] font-bold text-xs hover:border-[#D4AF37] transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+          >
+            <span>معرض المحرر</span>
+          </Link>
+          <a
+            href="/gallery?tab=repair-lab"
+            className="px-4 py-2 rounded-xl border border-[#52473E] bg-[#231E1A] text-[#EAEAEA] font-bold text-xs hover:border-[#D4AF37] transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#D4AF37]" />
+            <span>Repair Lab</span>
+          </a>
           <Link
             to="/enhance"
             className="px-4 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 shadow-md transition flex items-center gap-2"
@@ -1601,10 +1675,98 @@ function Index() {
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 leading-snug">
-                    {directMode
+                    {directMode && !promptGuardEnabled
                       ? "وضع الالتزام الحرفي نشط: يُرسل وصفك كما هو بدون أي تحسينات أو إضافات غير مطلوبة."
                       : "سيُضاف سياق الأسلوب/الثقافة المختار تلقائياً مع الالتزام الصارم بتفاصيلك."}
                   </p>
+                </div>
+
+                {/* Realism Toggle: Creative Abstraction <-> Hyper-Realism */}
+                <div className="space-y-2.5 mt-2.5 pt-2.5 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#D4AF37]">
+                      توازن الواقعية (Realism Toggle)
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {realismMode === "hyper"
+                        ? `Hyper-Realism ${realismWeight}%`
+                        : "Creative Abstraction"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setRealismMode("creative")}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                        realismMode === "creative"
+                          ? "bg-indigo-600 text-white"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Creative Abstraction
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRealismMode("hyper")}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                        realismMode === "hyper"
+                          ? "bg-[#D4AF37] text-[#1F1A16]"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Hyper-Realism
+                    </button>
+                  </div>
+                  {realismMode === "hyper" && (
+                    <div className="space-y-1.5 p-2.5 rounded-xl bg-[#231E1A] border border-[#443B34]">
+                      <div className="flex items-center justify-between text-[10px] text-[#C8BFB6]">
+                        <span>شدة الواقعية الفوتوغرافية</span>
+                        <span className="font-mono text-[#D4AF37]">{realismWeight}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={20}
+                        max={100}
+                        step={5}
+                        value={realismWeight}
+                        onChange={(e) => setRealismWeight(Number(e.target.value))}
+                        className="w-full accent-[#D4AF37] cursor-pointer"
+                      />
+                      <p className="text-[10px] font-mono text-[#D4AF37] leading-snug">
+                        {REALISM_PRIORITY_KEYWORDS.join(" · ")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Editorial Prompt Guard Toggle */}
+                <div className="space-y-1.5 mt-2.5 pt-2.5 border-t border-slate-800/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={promptGuardEnabled}
+                        onChange={(e) => setPromptGuardEnabled(e.target.checked)}
+                        className="rounded border-amber-700 bg-slate-950 text-[#D4AF37] focus:ring-0 w-3.5 h-3.5"
+                      />
+                      <span className="text-[11px] font-semibold text-[#D4AF37]">
+                        Prompt Guard · الواقعية التحريرية (Editorial Sepia)
+                      </span>
+                    </label>
+                    <span className="text-[10px] font-mono text-[#EAEAEA]">
+                      {promptGuardEnabled ? "مُفعّل (ON)" : "اختياري (OFF)"}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug">
+                    {promptGuardEnabled
+                      ? "ينقّي مصطلحات الكرتون/الفيكتور ويضيف: hyper-realistic, 8k resolution, editorial fashion, magazine quality, film-grain, warm sepia grading مع الحفاظ على نصك الأصلي."
+                      : "عند التفعيل يفرض معايير التصوير الواقعي التحريري 8K وتدرج السيبيا الدافئ."}
+                  </p>
+                  {promptGuardEnabled && promptGuardResult.scrubbedTerms.length > 0 && (
+                    <p className="text-[10px] text-amber-300 font-mono">
+                      تم تنقية: {promptGuardResult.scrubbedTerms.join(" · ")}
+                    </p>
+                  )}
                 </div>
 
                 {/* Negative Prompt Input Box */}
@@ -1684,7 +1846,7 @@ function Index() {
 
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Aspect Ratio</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-4 gap-2">
                   {(Object.keys(RATIOS) as Ratio[]).map((r) => (
                     <button
                       key={r}
@@ -2250,10 +2412,18 @@ function Index() {
                     key={c.id}
                     className="group relative overflow-hidden rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition shadow-lg flex flex-col"
                   >
-                    <div className="relative overflow-hidden w-full flex-1">
+                    <div
+                      onClick={() => {
+                        setPreviewCreation(c);
+                        setPreviewZoom(1);
+                        setPreviewFillMode("contain");
+                      }}
+                      className="relative overflow-hidden w-full flex-1 cursor-zoom-in"
+                    >
                       <img
                         src={c.url}
                         alt={c.prompt}
+                        referrerPolicy="no-referrer"
                         loading="lazy"
                         className="w-full h-full object-cover transition duration-300 group-hover:scale-105 min-h-[220px]"
                       />
@@ -2282,9 +2452,24 @@ function Index() {
                       </div>
 
                       {/* Hover Overlay with Quick Actions */}
-                      <div className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/85 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2">
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute inset-x-0 bottom-0 p-3 bg-slate-950/85 backdrop-blur opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2"
+                      >
                         <p className="text-xs text-slate-300 line-clamp-2">{c.prompt}</p>
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewCreation(c);
+                              setPreviewZoom(1);
+                              setPreviewFillMode("contain");
+                            }}
+                            title="عرض ملء الشاشة"
+                            className="p-2 rounded-lg bg-[#2C2621] border border-[#D4AF37]/60 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#1F1A16] transition cursor-pointer"
+                          >
+                            <Maximize2 className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(c)}
@@ -2341,6 +2526,92 @@ function Index() {
                   </p>
                 )}
               </div>
+
+              {/* Full-Screen Interactive Scaled Lightbox */}
+              {previewCreation && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="معاينة الصورة بملء الشاشة"
+                  className="fixed inset-0 z-50 bg-[#14100D]/95 backdrop-blur-md flex flex-col"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[#3A322C] bg-[#1F1A16]/95">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-mono text-[#D4AF37]">
+                        {previewCreation.ratio} · {Math.round(previewZoom * 100)}%
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))
+                        }
+                        className="p-2 rounded-lg border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] text-[#EAEAEA] transition cursor-pointer"
+                        title="تصغير"
+                      >
+                        <ZoomOut className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewZoom(1);
+                          setPreviewFillMode((m) => (m === "contain" ? "cover" : "contain"));
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] text-xs font-mono text-[#EAEAEA] transition cursor-pointer"
+                      >
+                        {previewFillMode === "contain" ? "ملء الشاشة" : "ملاءمة الإطار"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))
+                        }
+                        className="p-2 rounded-lg border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] text-[#EAEAEA] transition cursor-pointer"
+                        title="تكبير"
+                      >
+                        <ZoomIn className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownload(previewCreation)}
+                        className="px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تحميل</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewCreation(null)}
+                        className="p-2 rounded-lg border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] text-[#EAEAEA] transition cursor-pointer"
+                        aria-label="إغلاق المعاينة"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    onClick={() => setPreviewCreation(null)}
+                    className="flex-1 overflow-auto flex items-center justify-center p-4 sm:p-8"
+                  >
+                    <img
+                      src={previewCreation.url}
+                      alt={previewCreation.prompt}
+                      referrerPolicy="no-referrer"
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        transform: `scale(${previewZoom})`,
+                        transformOrigin: "center center",
+                      }}
+                      className={`transition-transform duration-200 rounded-lg shadow-2xl ${
+                        previewFillMode === "cover"
+                          ? "w-full h-full object-cover"
+                          : "max-w-full max-h-full object-contain"
+                      }`}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Image Editing Modal (Image-to-Image) */}
               {editingCreation && (

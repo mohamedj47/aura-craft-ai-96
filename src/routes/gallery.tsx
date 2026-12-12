@@ -10,10 +10,11 @@ import {
   Sparkles,
   RefreshCw,
   Clock,
-  Layers,
-  Ratio,
   Camera,
   Clapperboard,
+  SlidersHorizontal,
+  Printer,
+  Check,
 } from "lucide-react";
 import {
   getGalleryImages,
@@ -28,18 +29,23 @@ import {
 import EpisodeStitcherPanel from "@/components/EpisodeStitcherPanel";
 import EpisodeStudioHub from "@/components/EpisodeStudioHub";
 import ImageToVideo from "@/components/ImageToVideo";
+import ImageRepairLab from "@/components/ImageRepairLab";
 import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
 
 export const Route = createFileRoute("/gallery")({
   head: () => ({
     meta: [
-      { title: "معرض الصور والفيديوهات — AuraCraft.ai" },
+      { title: "معرض المحرر واستوديو الفيديو — AuraCraft.ai" },
       {
         name: "description",
-        content: "استعراض وحفظ وتنزيل جميع الصور والفيديوهات المولدة بالذكاء الاصطناعي.",
+        content:
+          "معرض المحرر بنمط السيبيا الدافئ مع مختبر إصلاح الصور واستوديو الفيديو الاحترافي Wan 2.2.",
       },
-      { property: "og:title", content: "معرض الصور والفيديوهات — AuraCraft.ai" },
-      { property: "og:description", content: "استعراض كافة الإبداعات البصرية المولدة." },
+      { property: "og:title", content: "معرض المحرر واستوديو الفيديو — AuraCraft.ai" },
+      {
+        property: "og:description",
+        content: "Editor Gallery, Image Repair Lab, and Wan 2.2 Video Studio.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -47,17 +53,38 @@ export const Route = createFileRoute("/gallery")({
   component: GalleryPage,
 });
 
+type GalleryTab = "images" | "repair-lab" | "videos" | "episodes" | "studio" | "video-studio";
+
+const PROFESSIONAL_PRINTS_KEY = "auracraft_professional_prints_v1";
+
+function loadPrintRegistry(): Record<string, { savedAt: string; spec: string }> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(PROFESSIONAL_PRINTS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, { savedAt: string; spec: string }>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function GalleryPage() {
-  const [activeTab, setActiveTab] = useState<
-    "images" | "videos" | "episodes" | "studio" | "video-studio"
-  >("images");
+  const [activeTab, setActiveTab] = useState<GalleryTab>("images");
   const [tabHydrated, setTabHydrated] = useState(false);
   const [images, setImages] = useState<SavedImage[]>([]);
   const [videos, setVideos] = useState<SavedVideo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedImage, setSelectedImage] = useState<SavedImage | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<SavedVideo | null>(null);
+  const [repairTargetImage, setRepairTargetImage] = useState<SavedImage | null>(null);
+  const [stagedVideoImage, setStagedVideoImage] = useState<{
+    dataUrl: string;
+    label: string;
+  } | null>(null);
   const [downloadingFrame, setDownloadingFrame] = useState(false);
+  const [printRegistry, setPrintRegistry] = useState<
+    Record<string, { savedAt: string; spec: string }>
+  >({});
+  const [printFeedbackId, setPrintFeedbackId] = useState<string | null>(null);
 
   const loadMedia = async () => {
     setLoading(true);
@@ -73,6 +100,8 @@ function GalleryPage() {
   };
 
   useEffect(() => {
+    setPrintRegistry(loadPrintRegistry());
+
     try {
       const tabParam = new URLSearchParams(window.location.search).get("tab");
       if (
@@ -80,7 +109,8 @@ function GalleryPage() {
         tabParam === "videos" ||
         tabParam === "images" ||
         tabParam === "studio" ||
-        tabParam === "video-studio"
+        tabParam === "video-studio" ||
+        tabParam === "repair-lab"
       ) {
         setActiveTab(tabParam);
       } else {
@@ -90,7 +120,8 @@ function GalleryPage() {
           savedTab === "videos" ||
           savedTab === "images" ||
           savedTab === "studio" ||
-          savedTab === "video-studio"
+          savedTab === "video-studio" ||
+          savedTab === "repair-lab"
         ) {
           setActiveTab(savedTab);
         }
@@ -101,10 +132,14 @@ function GalleryPage() {
       setTabHydrated(true);
     }
 
-    loadMedia();
+    void loadMedia();
 
-    const handleImageSaved = () => loadMedia();
-    const handleVideoSaved = () => loadMedia();
+    const handleImageSaved = () => {
+      void loadMedia();
+    };
+    const handleVideoSaved = () => {
+      void loadMedia();
+    };
 
     window.addEventListener("auracraft:image-saved", handleImageSaved);
     window.addEventListener("auracraft:video-saved", handleVideoSaved);
@@ -142,44 +177,64 @@ function GalleryPage() {
     }
   };
 
+  const handleSaveAsProfessionalPrint = async (img: SavedImage, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const spec = `Professional Print · 300 DPI · ${img.ratio || "4:5"} · Archival Sepia Matte`;
+    const nextRegistry = {
+      ...printRegistry,
+      [img.id]: {
+        savedAt: new Date().toISOString(),
+        spec,
+      },
+    };
+    setPrintRegistry(nextRegistry);
+    try {
+      localStorage.setItem(PROFESSIONAL_PRINTS_KEY, JSON.stringify(nextRegistry));
+    } catch {
+      // ignore storage limits
+    }
+    setPrintFeedbackId(img.id);
+    setTimeout(() => setPrintFeedbackId((prev) => (prev === img.id ? null : prev)), 2500);
+    await downloadGeneratedImage(img);
+  };
+
+  const handleOpenInRepairLab = (img: SavedImage, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setRepairTargetImage(img);
+    setSelectedImage(null);
+    setActiveTab("repair-lab");
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-indigo-500 selection:text-white pb-20">
-      {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur sticky top-0 z-30 px-4 sm:px-8 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-[#2C2621] text-[#EAEAEA] selection:bg-[#D4AF37] selection:text-[#1F1A16] pb-20">
+      {/* Header (3-Zone Editorial Top Bar) */}
+      <header className="border-b border-[#443B34] bg-[#231E1A]/95 backdrop-blur sticky top-0 z-30 px-4 sm:px-8 py-4">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-6">
+          <div className="flex items-center gap-3 min-w-0">
             <Link
               to="/"
-              className="p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center justify-center border border-slate-700"
+              className="p-2 rounded-lg bg-[#2C2621] hover:border-[#D4AF37] text-[#EAEAEA] transition flex items-center justify-center border border-[#4A4038] shrink-0"
               title="العودة للاستوديو"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 text-[#D4AF37]" />
             </Link>
-            <div>
-              <h1 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
-                <span>🖼️ معرض الإبداعات</span>
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono">
-                  Gallery
-                </span>
-              </h1>
-              <p className="text-xs text-slate-400">
-                جميع الصور والفيديوهات المولدة محفوظة محلياً وسحابياً بدقة فائقة
-              </p>
-            </div>
+            <h1 className="text-base sm:text-lg font-bold text-[#EAEAEA] whitespace-nowrap shrink-0 tracking-tight">
+              AuraCraft Editor Gallery
+            </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={loadMedia}
-              className="p-2 rounded-xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white transition"
+              onClick={() => void loadMedia()}
+              className="p-2 rounded-lg border border-[#4A4038] bg-[#2C2621] hover:border-[#D4AF37] text-[#EAEAEA] transition cursor-pointer"
               title="تحديث المعرض"
             >
-              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`w-4 h-4 text-[#D4AF37] ${loading ? "animate-spin" : ""}`} />
             </button>
             <Link
               to="/"
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5"
+              className="px-4 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>توليد جديد</span>
@@ -190,29 +245,55 @@ function GalleryPage() {
 
       {/* Main Container */}
       <main className="max-w-7xl mx-auto px-4 sm:px-8 py-8 space-y-8">
-        {/* Tabs switcher */}
-        <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-          <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
+        {/* Editorial Tabs Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#443B34] pb-4">
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#231E1A] p-1.5 rounded-xl border border-[#443B34]">
             <button
               type="button"
               onClick={() => setActiveTab("images")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "images"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
               }`}
             >
               <ImageIcon className="w-4 h-4" />
-              <span>الصور ({images.length})</span>
+              <span>معرض المحرر ({images.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("repair-lab")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "repair-lab"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>مختبر إصلاح الصور</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("video-studio")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === "video-studio"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              <span>استوديو الفيديو الاحترافي</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab("videos")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "videos"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
               }`}
             >
               <VideoIcon className="w-4 h-4" />
@@ -222,10 +303,10 @@ function GalleryPage() {
             <button
               type="button"
               onClick={() => setActiveTab("episodes")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "episodes"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
               }`}
             >
               <Film className="w-4 h-4" />
@@ -235,147 +316,200 @@ function GalleryPage() {
             <button
               type="button"
               onClick={() => setActiveTab("studio")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === "studio"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-[#D4AF37] text-[#1F1A16]"
+                  : "text-[#C8BFB6] hover:text-[#EAEAEA]"
               }`}
             >
               <Clapperboard className="w-4 h-4" />
               <span>المخرج والمونتاج</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("video-studio")}
-              className={`flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-                activeTab === "video-studio"
-                  ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Camera className="w-4 h-4" />
-              <span>استوديو الفيديو الاحترافي</span>
-            </button>
           </div>
 
-          <span className="text-xs text-slate-500 font-mono hidden sm:inline">
-            AuraCraft Visual Vault
+          <span className="text-xs text-[#C8BFB6] hidden sm:inline">
+            Warm Cozy Sepia · High-Resolution Archive
           </span>
         </div>
 
         {/* Content Section */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+          <div className="columns-1 sm:columns-2 md:columns-3 lg:columns-4 gap-5 space-y-5">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
               <div
                 key={n}
-                className="aspect-square rounded-2xl bg-slate-900 border border-slate-800/80 animate-pulse"
+                className="break-inside-avoid aspect-[4/5] rounded-xl bg-[#231E1A] border border-[#443B34] animate-pulse"
               />
             ))}
           </div>
         ) : activeTab === "images" ? (
           images.length === 0 ? (
-            <div className="text-center py-24 rounded-3xl border border-dashed border-slate-800 bg-slate-900/30 p-8 space-y-4">
-              <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mx-auto">
-                <ImageIcon className="w-8 h-8" />
+            <div className="text-center py-24 rounded-2xl border border-dashed border-[#4A4038] bg-[#231E1A] p-8 space-y-4">
+              <div className="w-14 h-14 rounded-xl bg-[#2C2621] border border-[#4A4038] text-[#D4AF37] flex items-center justify-center mx-auto">
+                <ImageIcon className="w-7 h-7" />
               </div>
-              <h3 className="text-base font-bold text-white">لا توجد صور محفوظة بعد</h3>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                كل صورة تقوم بتوليدها من الاستوديو أو تحسينها بدقة 4K تُحفظ هنا تلقائياً لتتمكن من
-                تنزيلها في أي وقت.
+              <h3 className="text-base font-bold text-[#EAEAEA]">لا توجد صور محفوظة بعد</h3>
+              <p className="text-xs text-[#C8BFB6] max-w-sm mx-auto">
+                كل صورة تولّدها أو تعالجها في مختبر الإصلاح تُحفظ هنا بجودة طباعة كاملة.
               </p>
               <Link
                 to="/"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition shadow-lg shadow-indigo-600/25"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs transition"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>ابدأ بتوليد الصور الآن</span>
+                <span>ابدأ التوليد الآن</span>
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-              {images.map((img) => (
-                <div
-                  key={img.id}
-                  onClick={() => setSelectedImage(img)}
-                  className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
-                >
-                  <div className="relative aspect-square overflow-hidden bg-black flex items-center justify-center">
-                    {img.local_data_url || img.image_url ? (
-                      <img
-                        src={img.local_data_url || img.image_url || undefined}
-                        alt={img.prompt}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-500">
-                        <ImageIcon className="w-8 h-8" />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition flex items-end p-3 justify-between">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          downloadGeneratedImage(img);
-                        }}
-                        className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow transition"
-                        title="تنزيل الصورة"
-                      >
-                        <Download className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeleteImage(img.id, e)}
-                        className="p-2 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white shadow transition"
-                        title="حذف"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+            /* Editor Gallery: Mobile-First Responsive Masonry Grid with Sepia Overlay */
+            <div className="columns-1 sm:columns-2 md:columns-3 lg:columns-4 gap-5 space-y-5">
+              {images.map((img) => {
+                const isPrint =
+                  Boolean(printRegistry[img.id]) || img.source === "professional-print";
+                const justSavedPrint = printFeedbackId === img.id;
+                const aspectClass =
+                  img.ratio === "16:9"
+                    ? "aspect-video"
+                    : img.ratio === "9:16"
+                      ? "aspect-[9/16]"
+                      : img.ratio === "1:1"
+                        ? "aspect-square"
+                        : "aspect-[4/5]";
 
-                  <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between">
-                    <p className="text-xs text-slate-300 font-medium line-clamp-2 leading-relaxed">
-                      {img.prompt}
-                    </p>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-800/80 font-mono">
-                      <span>{new Date(img.created_at).toLocaleDateString("ar-EG")}</span>
-                      {img.source && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-                          {img.source}
-                        </span>
+                return (
+                  <article
+                    key={img.id}
+                    onClick={() => setSelectedImage(img)}
+                    className="break-inside-avoid group relative rounded-xl overflow-hidden border border-[#443B34] hover:border-[#D4AF37] bg-[#231E1A] transition duration-200 cursor-pointer shadow-lg flex flex-col"
+                  >
+                    <div
+                      className={`relative ${aspectClass} overflow-hidden bg-[#1A1613] flex items-center justify-center`}
+                    >
+                      {img.local_data_url || img.image_url ? (
+                        <img
+                          src={img.local_data_url || img.image_url || undefined}
+                          alt={img.prompt}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition duration-300 group-hover:scale-[1.03] group-hover:sepia-[0.35]"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-[#231E1A] text-[#C8BFB6]">
+                          <ImageIcon className="w-8 h-8" />
+                        </div>
                       )}
+
+                      {/* Hover Sepia Overlay & Editorial Quick Actions */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#2C2621]/95 via-[#2C2621]/40 to-transparent opacity-0 group-hover:opacity-100 transition duration-200 flex flex-col justify-end p-3 gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => void handleSaveAsProfessionalPrint(img, e)}
+                            className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-[11px] flex items-center justify-center gap-1 transition whitespace-nowrap cursor-pointer"
+                            title="Save as Professional Print"
+                          >
+                            {justSavedPrint ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <Printer className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {justSavedPrint ? "Saved Print" : "Save as Professional Print"}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenInRepairLab(img, e)}
+                            className="p-1.5 rounded-lg bg-[#231E1A]/90 border border-[#D4AF37]/60 text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#1F1A16] transition cursor-pointer"
+                            title="فتح في مختبر إصلاح الصور"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteImage(img.id, e)}
+                            className="p-1.5 rounded-lg bg-[#231E1A]/90 border border-rose-500/40 text-rose-300 hover:bg-rose-600 hover:text-white transition cursor-pointer"
+                            title="حذف"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ))}
+
+                    {/* Clean Unboxed Editorial Metadata */}
+                    <div className="p-3.5 space-y-2">
+                      <p className="text-xs text-[#EAEAEA] font-medium line-clamp-2 leading-relaxed">
+                        {img.prompt}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#C8BFB6] pt-1.5 border-t border-[#3A322C] font-mono tabular-nums">
+                        <span>{new Date(img.created_at).toLocaleDateString("ar-EG")}</span>
+                        {img.ratio && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{img.ratio}</span>
+                          </>
+                        )}
+                        {img.source && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{img.source}</span>
+                          </>
+                        )}
+                        {isPrint && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#D4AF37] font-semibold">
+                              Professional Print · 300 DPI
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )
+        ) : activeTab === "repair-lab" ? (
+          <ImageRepairLab
+            galleryImages={images}
+            initialImage={repairTargetImage}
+            onSavedToGallery={() => void loadMedia()}
+            onSendToVideoStudio={(dataUrl, label) => {
+              setStagedVideoImage({ dataUrl, label });
+              setActiveTab("video-studio");
+            }}
+          />
         ) : activeTab === "video-studio" ? (
-          <ImageToVideo />
+          <ImageToVideo
+            stagedImageDataUrl={stagedVideoImage?.dataUrl}
+            stagedImageLabel={stagedVideoImage?.label}
+            onStagedImageConsumed={() => setStagedVideoImage(null)}
+          />
         ) : activeTab === "episodes" ? (
           <EpisodeStitcherPanel videos={videos} onRefreshGallery={loadMedia} />
         ) : activeTab === "studio" ? (
           <EpisodeStudioHub videos={videos} onRefreshGallery={loadMedia} />
         ) : videos.length === 0 ? (
-          <div className="text-center py-24 rounded-3xl border border-dashed border-slate-800 bg-slate-900/30 p-8 space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mx-auto">
-              <Film className="w-8 h-8" />
+          <div className="text-center py-24 rounded-2xl border border-dashed border-[#4A4038] bg-[#231E1A] p-8 space-y-4">
+            <div className="w-14 h-14 rounded-xl bg-[#2C2621] border border-[#4A4038] text-[#D4AF37] flex items-center justify-center mx-auto">
+              <Film className="w-7 h-7" />
             </div>
-            <h3 className="text-base font-bold text-white">لا توجد فيديوهات محفوظة بعد</h3>
-            <p className="text-xs text-slate-400 max-w-sm mx-auto">
-              حوّل أي صورة إلى فيديو واقعي عبر محرك Wan 2.2 وستظهر مقاطعك هنا تلقائياً.
+            <h3 className="text-base font-bold text-[#EAEAEA]">لا توجد فيديوهات محفوظة بعد</h3>
+            <p className="text-xs text-[#C8BFB6] max-w-sm mx-auto">
+              حوّل أي صورة إلى فيديو عبر محرك Wan 2.2 وستظهر مقاطعك هنا تلقائياً.
             </p>
-            <Link
-              to="/"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition shadow-lg shadow-indigo-600/25"
+            <button
+              type="button"
+              onClick={() => setActiveTab("video-studio")}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs transition cursor-pointer"
             >
               <VideoIcon className="w-4 h-4" />
-              <span>توليد فيديو الآن</span>
-            </Link>
+              <span>فتح استوديو الفيديو الآن</span>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
@@ -383,7 +517,7 @@ function GalleryPage() {
               <div
                 key={vid.id}
                 onClick={() => setSelectedVideo(vid)}
-                className="group relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 hover:border-indigo-500/50 transition cursor-pointer shadow-lg flex flex-col"
+                className="group relative rounded-xl overflow-hidden border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] transition cursor-pointer shadow-lg flex flex-col"
               >
                 <div className="relative aspect-video overflow-hidden bg-black flex items-center justify-center">
                   {vid.local_data_url || vid.video_url ? (
@@ -400,22 +534,22 @@ function GalleryPage() {
                       }}
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-slate-900 text-slate-500">
+                    <div className="w-full h-full flex items-center justify-center bg-[#231E1A] text-[#C8BFB6]">
                       <Film className="w-8 h-8" />
                     </div>
                   )}
-                  <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur text-[10px] font-mono text-white flex items-center gap-1 border border-white/10">
-                    <Clock className="w-3 h-3 text-indigo-400" />
+                  <div className="absolute top-2 right-2 px-2 py-0.5 rounded bg-[#231E1A]/85 text-[10px] font-mono text-[#D4AF37] flex items-center gap-1 border border-[#443B34]">
+                    <Clock className="w-3 h-3" />
                     <span>{vid.duration}</span>
                   </div>
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition flex items-end p-3 justify-between">
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#2C2621]/95 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition flex items-end p-3 justify-between">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         downloadGeneratedVideo(vid);
                       }}
-                      className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow transition"
+                      className="p-2 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] shadow transition cursor-pointer"
                       title="تنزيل الفيديو"
                     >
                       <Download className="w-4 h-4" />
@@ -423,7 +557,7 @@ function GalleryPage() {
                     <button
                       type="button"
                       onClick={(e) => handleDeleteVideo(vid.id, e)}
-                      className="p-2 rounded-xl bg-rose-600/80 hover:bg-rose-600 text-white shadow transition"
+                      className="p-2 rounded-lg bg-rose-600/85 hover:bg-rose-600 text-white shadow transition cursor-pointer"
                       title="حذف"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -432,24 +566,19 @@ function GalleryPage() {
                 </div>
 
                 <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
-                  <p className="text-xs text-slate-300 font-medium line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-[#EAEAEA] font-medium line-clamp-2 leading-relaxed">
                     {vid.prompt}
                   </p>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {vid.camera_motion && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700/60">
-                        {vid.camera_motion}
-                      </span>
-                    )}
-                    {vid.style && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-950/50 text-indigo-300 border border-indigo-500/20">
-                        {vid.style}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1.5 border-t border-slate-800/80 font-mono">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#C8BFB6] pt-1.5 border-t border-[#3A322C] font-mono">
                     <span>{new Date(vid.created_at).toLocaleDateString("ar-EG")}</span>
-                    <span>Wan 2.2</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#D4AF37]">Wan 2.2</span>
+                    {vid.camera_motion && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{vid.camera_motion}</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -466,42 +595,60 @@ function GalleryPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            className="relative max-w-4xl w-full bg-[#231E1A] border border-[#443B34] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
-            <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[300px]">
+            <div className="relative flex-1 bg-[#1A1613] flex items-center justify-center overflow-hidden min-h-[300px]">
               {selectedImage.local_data_url || selectedImage.image_url ? (
                 <img
                   src={selectedImage.local_data_url || selectedImage.image_url || undefined}
                   alt={selectedImage.prompt}
+                  referrerPolicy="no-referrer"
                   className="max-h-[65vh] w-auto object-contain"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                <div className="w-full h-full flex items-center justify-center text-[#C8BFB6]">
                   <ImageIcon className="w-10 h-10" />
                 </div>
               )}
             </div>
-            <div className="p-5 bg-slate-900 border-t border-slate-800 space-y-3">
-              <p className="text-sm text-slate-200 font-medium leading-relaxed">
+            <div className="p-5 bg-[#231E1A] border-t border-[#443B34] space-y-3">
+              <p className="text-sm text-[#EAEAEA] font-medium leading-relaxed">
                 {selectedImage.prompt}
               </p>
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <span className="text-xs text-slate-400 font-mono">
-                  {new Date(selectedImage.created_at).toLocaleString("ar-EG")}
-                </span>
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="text-xs text-[#C8BFB6] font-mono flex flex-wrap items-center gap-2">
+                  <span>{new Date(selectedImage.created_at).toLocaleString("ar-EG")}</span>
+                  {(printRegistry[selectedImage.id] ||
+                    selectedImage.source === "professional-print") && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#D4AF37] font-semibold">
+                        Professional Print · 300 DPI · Archival Editorial
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => downloadGeneratedImage(selectedImage)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition"
+                    onClick={() => void handleSaveAsProfessionalPrint(selectedImage)}
+                    className="px-4 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>تنزيل بدقة عالية</span>
+                    <Printer className="w-4 h-4" />
+                    <span>Save as Professional Print</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenInRepairLab(selectedImage)}
+                    className="px-4 py-2 rounded-lg border border-[#52473E] bg-[#2C2621] hover:border-[#D4AF37] text-[#EAEAEA] font-bold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-[#D4AF37]" />
+                    <span>إصلاح في المختبر</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSelectedImage(null)}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition"
+                    className="px-4 py-2 rounded-lg bg-[#2C2621] hover:bg-[#3A322C] text-[#EAEAEA] font-bold text-xs transition cursor-pointer"
                   >
                     إغلاق
                   </button>
@@ -520,7 +667,7 @@ function GalleryPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+            className="relative max-w-4xl w-full bg-[#231E1A] border border-[#443B34] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
               {selectedVideo.local_data_url || selectedVideo.video_url ? (
@@ -533,19 +680,19 @@ function GalleryPage() {
                   className="max-h-[65vh] w-full object-contain"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                <div className="w-full h-full flex items-center justify-center text-[#C8BFB6]">
                   <Film className="w-10 h-10" />
                 </div>
               )}
             </div>
-            <div className="p-5 bg-slate-900 border-t border-slate-800 space-y-3">
-              <p className="text-sm text-slate-200 font-medium leading-relaxed">
+            <div className="p-5 bg-[#231E1A] border-t border-[#443B34] space-y-3">
+              <p className="text-sm text-[#EAEAEA] font-medium leading-relaxed">
                 {selectedVideo.prompt}
               </p>
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex items-center gap-2 text-xs text-[#C8BFB6] font-mono">
                   <span>{new Date(selectedVideo.created_at).toLocaleString("ar-EG")}</span>
-                  <span>•</span>
+                  <span aria-hidden="true">·</span>
                   <span>{selectedVideo.duration}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -571,15 +718,15 @@ function GalleryPage() {
                         setDownloadingFrame(false);
                       }
                     }}
-                    className="px-4 py-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap"
+                    className="px-4 py-2 rounded-lg border border-[#52473E] bg-[#2C2621] hover:border-[#D4AF37] text-[#EAEAEA] font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer"
                   >
-                    <Camera className="w-4 h-4" />
+                    <Camera className="w-4 h-4 text-[#D4AF37]" />
                     <span>{downloadingFrame ? "جاري السحب..." : "تنزيل آخر فريم"}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => downloadGeneratedVideo(selectedVideo)}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition whitespace-nowrap"
+                    className="px-4 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E0BE4A] text-[#1F1A16] font-bold text-xs flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     <span>تنزيل MP4</span>
@@ -587,7 +734,7 @@ function GalleryPage() {
                   <button
                     type="button"
                     onClick={() => setSelectedVideo(null)}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs transition"
+                    className="px-4 py-2 rounded-lg bg-[#2C2621] hover:bg-[#3A322C] text-[#EAEAEA] font-bold text-xs transition cursor-pointer"
                   >
                     إغلاق
                   </button>
