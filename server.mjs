@@ -170,6 +170,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+if (!serverEntry || typeof serverEntry.fetch !== "function") {
+  throw new Error(
+    "Cloudflare Worker startup failed: dist/server/server.js must export a fetch handler.",
+  );
+}
+
 const isMain =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
