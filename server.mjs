@@ -34,11 +34,18 @@ const MIME_TYPES = {
   ".wav": "audio/wav",
 };
 
+import { execSync } from "node:child_process";
+
 if (!fs.existsSync(SERVER_ENTRY)) {
-  console.error(
-    `Missing server build artifact at ${SERVER_ENTRY}. Run "npm run build" before starting.`,
+  console.log(
+    `[Server] Missing server build artifact at ${SERVER_ENTRY}. Running "npm run build" automatically...`,
   );
-  process.exit(1);
+  try {
+    execSync("npm run build", { stdio: "inherit" });
+  } catch (err) {
+    console.error(`[Server] Automatic build failed:`, err);
+    process.exit(1);
+  }
 }
 
 const serverModule = await import(pathToFileURL(SERVER_ENTRY).href);
@@ -163,6 +170,17 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Server listening on http://${HOST}:${PORT}`);
-});
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  server.listen(PORT, HOST, () => {
+    console.log(`Server listening on http://${HOST}:${PORT}`);
+  });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    return serverEntry.fetch(request, env, ctx);
+  },
+};

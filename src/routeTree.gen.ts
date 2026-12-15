@@ -13,11 +13,14 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AnatomyRouteImport } from './routes/anatomy'
 import { Route as ArchitectRouteImport } from './routes/architect'
 import { Route as ControlStudioRouteImport } from './routes/control-studio'
+import { Route as EditorialRouteImport } from './routes/editorial'
 import { Route as EnhanceRouteImport } from './routes/enhance'
 import { Route as GalleryRouteImport } from './routes/gallery'
+import { Route as HomeRouteImport } from './routes/home'
 import { Route as HumanistStudiesRouteImport } from './routes/humanist-studies'
 import { Route as PresentationRouteImport } from './routes/presentation'
 import { Route as SandboxRouteImport } from './routes/sandbox'
+import { Route as SynthesisRouteImport } from './routes/synthesis'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 
 const IndexRoute = IndexRouteImport.update({
@@ -40,6 +43,11 @@ const ControlStudioRoute = ControlStudioRouteImport.update({
   path: '/control-studio',
   getParentRoute: () => rootRouteImport,
 } as any)
+const EditorialRoute = EditorialRouteImport.update({
+  id: '/editorial',
+  path: '/editorial',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const EnhanceRoute = EnhanceRouteImport.update({
   id: '/enhance',
   path: '/enhance',
@@ -48,6 +56,11 @@ const EnhanceRoute = EnhanceRouteImport.update({
 const GalleryRoute = GalleryRouteImport.update({
   id: '/gallery',
   path: '/gallery',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HomeRoute = HomeRouteImport.update({
+  id: '/home',
+  path: '/home',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HumanistStudiesRoute = HumanistStudiesRouteImport.update({
@@ -65,6 +78,11 @@ const SandboxRoute = SandboxRouteImport.update({
   path: '/sandbox',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SynthesisRoute = SynthesisRouteImport.update({
+  id: '/synthesis',
+  path: '/synthesis',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspaceRoute = WorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -76,11 +94,14 @@ export interface FileRoutesByFullPath {
   '/anatomy': typeof AnatomyRoute
   '/architect': typeof ArchitectRoute
   '/control-studio': typeof ControlStudioRoute
+  '/editorial': typeof EditorialRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
+  '/home': typeof HomeRoute
   '/humanist-studies': typeof HumanistStudiesRoute
   '/presentation': typeof PresentationRoute
   '/sandbox': typeof SandboxRoute
+  '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesByTo {
@@ -88,11 +109,14 @@ export interface FileRoutesByTo {
   '/anatomy': typeof AnatomyRoute
   '/architect': typeof ArchitectRoute
   '/control-studio': typeof ControlStudioRoute
+  '/editorial': typeof EditorialRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
+  '/home': typeof HomeRoute
   '/humanist-studies': typeof HumanistStudiesRoute
   '/presentation': typeof PresentationRoute
   '/sandbox': typeof SandboxRoute
+  '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesById {
@@ -101,11 +125,14 @@ export interface FileRoutesById {
   '/anatomy': typeof AnatomyRoute
   '/architect': typeof ArchitectRoute
   '/control-studio': typeof ControlStudioRoute
+  '/editorial': typeof EditorialRoute
   '/enhance': typeof EnhanceRoute
   '/gallery': typeof GalleryRoute
+  '/home': typeof HomeRoute
   '/humanist-studies': typeof HumanistStudiesRoute
   '/presentation': typeof PresentationRoute
   '/sandbox': typeof SandboxRoute
+  '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRouteTypes {
@@ -115,11 +142,14 @@ export interface FileRouteTypes {
     | '/anatomy'
     | '/architect'
     | '/control-studio'
+    | '/editorial'
     | '/enhance'
     | '/gallery'
+    | '/home'
     | '/humanist-studies'
     | '/presentation'
     | '/sandbox'
+    | '/synthesis'
     | '/workspace'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -127,11 +157,14 @@ export interface FileRouteTypes {
     | '/anatomy'
     | '/architect'
     | '/control-studio'
+    | '/editorial'
     | '/enhance'
     | '/gallery'
+    | '/home'
     | '/humanist-studies'
     | '/presentation'
     | '/sandbox'
+    | '/synthesis'
     | '/workspace'
   id:
     | '__root__'
@@ -139,11 +172,14 @@ export interface FileRouteTypes {
     | '/anatomy'
     | '/architect'
     | '/control-studio'
+    | '/editorial'
     | '/enhance'
     | '/gallery'
+    | '/home'
     | '/humanist-studies'
     | '/presentation'
     | '/sandbox'
+    | '/synthesis'
     | '/workspace'
   fileRoutesById: FileRoutesById
 }
@@ -152,11 +188,14 @@ export interface RootRouteChildren {
   AnatomyRoute: typeof AnatomyRoute
   ArchitectRoute: typeof ArchitectRoute
   ControlStudioRoute: typeof ControlStudioRoute
+  EditorialRoute: typeof EditorialRoute
   EnhanceRoute: typeof EnhanceRoute
   GalleryRoute: typeof GalleryRoute
+  HomeRoute: typeof HomeRoute
   HumanistStudiesRoute: typeof HumanistStudiesRoute
   PresentationRoute: typeof PresentationRoute
   SandboxRoute: typeof SandboxRoute
+  SynthesisRoute: typeof SynthesisRoute
   WorkspaceRoute: typeof WorkspaceRoute
 }
 
@@ -190,6 +229,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ControlStudioRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/editorial': {
+      id: '/editorial'
+      path: '/editorial'
+      fullPath: '/editorial'
+      preLoaderRoute: typeof EditorialRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/enhance': {
       id: '/enhance'
       path: '/enhance'
@@ -202,6 +248,13 @@ declare module '@tanstack/react-router' {
       path: '/gallery'
       fullPath: '/gallery'
       preLoaderRoute: typeof GalleryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/home': {
+      id: '/home'
+      path: '/home'
+      fullPath: '/home'
+      preLoaderRoute: typeof HomeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/humanist-studies': {
@@ -225,6 +278,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SandboxRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/synthesis': {
+      id: '/synthesis'
+      path: '/synthesis'
+      fullPath: '/synthesis'
+      preLoaderRoute: typeof SynthesisRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspace': {
       id: '/workspace'
       path: '/workspace'
@@ -240,11 +300,14 @@ const rootRouteChildren: RootRouteChildren = {
   AnatomyRoute: AnatomyRoute,
   ArchitectRoute: ArchitectRoute,
   ControlStudioRoute: ControlStudioRoute,
+  EditorialRoute: EditorialRoute,
   EnhanceRoute: EnhanceRoute,
   GalleryRoute: GalleryRoute,
+  HomeRoute: HomeRoute,
   HumanistStudiesRoute: HumanistStudiesRoute,
   PresentationRoute: PresentationRoute,
   SandboxRoute: SandboxRoute,
+  SynthesisRoute: SynthesisRoute,
   WorkspaceRoute: WorkspaceRoute,
 }
 export const routeTree = rootRouteImport

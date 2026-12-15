@@ -1239,6 +1239,12 @@ function Index() {
             <span>Editorial Engine</span>
           </Link>
           <Link
+            to="/synthesis"
+            className="px-4 py-2 rounded-xl border border-slate-700 bg-neutral-950 text-slate-200 font-bold text-xs hover:border-slate-500 hover:text-white transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
+          >
+            <span>Synthesis Studio</span>
+          </Link>
+          <Link
             to="/gallery"
             className="px-4 py-2 rounded-xl border border-amber-500/40 bg-[#2C2621] text-[#D4AF37] font-bold text-xs hover:border-[#D4AF37] transition flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0"
           >

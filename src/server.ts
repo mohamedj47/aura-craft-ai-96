@@ -58,6 +58,7 @@ import {
   transferFaceAndMatchBodyTone,
   turnaroundImage,
 } from "./server/image-service";
+import { compileVisualSynthesisTokens } from "./server/visual-synthesis";
 import { parseHfTokenList } from "./server/hf-token-pool";
 import { diagnoseZeroGpuPoolSummary, CACHE_DIR } from "./server/wan-video-service";
 import { synthesizeSpeechAudio } from "./server/tts-service";
@@ -165,6 +166,30 @@ export default {
         } catch (e) {
           return new Response(
             JSON.stringify({ ok: false, error: "Prompt architecture failed: " + String(e) }),
+            {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+
+      // Gemini Visual Synthesis Token Compiler Endpoint
+      if (url.pathname === "/api/synthesis/tokens" && request.method === "POST") {
+        try {
+          const body = await request.json();
+          const { status, body: payload } = await compileVisualSynthesisTokens(body);
+          return new Response(JSON.stringify(payload), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              errorCategory: "upstream",
+              error: "Visual synthesis compilation failed: " + String(e),
+            }),
             {
               status: 500,
               headers: { "Content-Type": "application/json" },
