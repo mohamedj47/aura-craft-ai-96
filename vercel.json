@@ -1,7 +1,14 @@
 {
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist/client",
   "functions": {
-    "**": {
-      "includeFiles": "node_modules/**"
+    "api/index.mjs": {
+      "maxDuration": 60,
+      "includeFiles": "dist/server/**"
     }
-  }
+  },
+  "routes": [
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/api/index" }
+  ]
 }

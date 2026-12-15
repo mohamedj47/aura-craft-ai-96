@@ -1,8 +1,0 @@
-{
-  "handler": "index.mjs",
-  "launcherType": "Nodejs",
-  "shouldAddHelpers": false,
-  "supportsResponseStreaming": true,
-  "includeFiles": "node_modules/**",
-  "runtime": "nodejs22.x"
-}
