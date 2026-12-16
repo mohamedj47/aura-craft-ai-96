@@ -21,6 +21,7 @@ import {
   extractQuotaDetails,
 } from "./video-quota";
 import { parseHfTokenList } from "./hf-token-pool";
+import { synthesizeSpeechAudio, muxAudioIntoMp4 } from "./tts-service";
 
 // Dynamic import helper for sharp to prevent server boot failure on serverless platforms
 async function loadSharpModule(): Promise<typeof sharpNamespace | null> {
@@ -1537,8 +1538,47 @@ async function monitorWanQueueStream(
             const videoFetch = await fetch(remoteVideoUrl, { headers });
             if (videoFetch.ok) {
               const arrayBuf = await videoFetch.arrayBuffer();
-              job.videoBuffer = Buffer.from(arrayBuf);
+              let finalVideoBuffer = Buffer.from(arrayBuf);
               job.videoUrl = remoteVideoUrl;
+
+              // Synthesize speech audio and mux into MP4
+              try {
+                const textToSpeak = (job.params?.userPrompt || job.prompt || "").trim();
+                if (textToSpeak.length > 0) {
+                  console.log(
+                    `[WanVideoService] Synthesizing speech audio for video (${textToSpeak.length} chars)...`,
+                  );
+                  const speechAudio = await synthesizeSpeechAudio({
+                    text: textToSpeak,
+                    voice: (job.params?.voice as string) || "auto",
+                    dialectMode: (job.params?.dialectMode as string) || "auto",
+                    userPrompt: job.params?.userPrompt as string,
+                  });
+                  if (speechAudio && speechAudio.buffer) {
+                    const ext = speechAudio.mimeType === "audio/mpeg" ? "mp3" : "wav";
+                    console.log(`[WanVideoService] Muxing speech audio into MP4...`);
+                    const muxedBuffer = await muxAudioIntoMp4({
+                      videoBuffer: finalVideoBuffer,
+                      audioBuffer: speechAudio.buffer,
+                      audioExt: ext,
+                    });
+                    if (muxedBuffer && muxedBuffer.length > 1024) {
+                      finalVideoBuffer = muxedBuffer;
+                      job.hasAudio = true;
+                      console.log(
+                        `[WanVideoService] Successfully muxed audio into MP4 (${finalVideoBuffer.length} bytes)`,
+                      );
+                    }
+                  }
+                }
+              } catch (audioErr) {
+                console.warn(
+                  "[WanVideoService] Audio synthesis/muxing note (serving video without audio):",
+                  (audioErr as Error)?.message || audioErr,
+                );
+              }
+
+              job.videoBuffer = finalVideoBuffer;
               job.status = "done";
               job.progress = 100;
 
