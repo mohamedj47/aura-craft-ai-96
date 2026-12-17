@@ -137,6 +137,7 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 import PremiumStudioShell from "../components/PremiumStudioShell";
+import { Toaster } from "@/components/ui/sonner";
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
@@ -146,6 +147,7 @@ function RootComponent() {
       <PremiumStudioShell>
         <Outlet />
       </PremiumStudioShell>
+      <Toaster position="bottom-right" richColors />
     </QueryClientProvider>
   );
 }

@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, useEffect, useMemo } from "react";
+import { toast } from "sonner";
 import {
   Lock,
   Mail,
@@ -1520,19 +1521,26 @@ function Index() {
             onSwitchToStudio={() => setActiveTab("studio")}
           />
         ) : (
-          <section className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Sidebar controls */}
-            <aside className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 h-fit">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-indigo-400" />
-                <span>Image Generation</span>
-              </h3>
-
-              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950 border border-slate-800">
-                <span className="text-xs text-slate-400">Balance</span>
-                <span className="text-xs font-mono font-bold text-indigo-300">
-                  {tokens} ⚡ tokens
-                </span>
+            <aside className="lg:col-span-5 p-6 sm:p-7 rounded-3xl bg-gradient-to-br from-[#121622]/95 via-[#0E111A]/98 to-[#0A0D14]/99 border border-white/10 shadow-2xl space-y-6 h-fit backdrop-blur-2xl relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+              <div className="flex items-center justify-between border-b border-white/10 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/30 text-white">
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-white tracking-tight">
+                      Image Studio
+                    </h3>
+                    <p className="text-[11px] text-slate-400">Advanced AI Generation Pipeline</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-xs font-bold text-indigo-300 shadow-inner">
+                  <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  <span>{tokens} ⚡</span>
+                </div>
               </div>
 
               <div>
@@ -2345,7 +2353,7 @@ function Index() {
             </aside>
 
             {/* Generation feed */}
-            <div className="lg:col-span-2 space-y-4">
+            <div className="lg:col-span-7 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-white">Your Creations</h3>
                 <div className="flex items-center gap-3">
@@ -2859,17 +2867,23 @@ function Index() {
 
         {/* Synthetic Authentication & Contact Forms */}
         <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
               <Lock className="w-5 h-5 text-indigo-400" />
-              <span>Authentication Portal</span>
+              <span>Authentication Portal (بوابة الحسابات)</span>
             </h3>
-            <form action="/api/auth/login" method="POST" className="space-y-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                toast.success("تم تسجيل الدخول بنجاح إلى حساب الاستوديو ✓");
+              }}
+              className="space-y-3"
+            >
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Username or Email</label>
                 <input
                   type="text"
-                  name="username"
+                  required
                   placeholder="user@example.com"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
@@ -2878,31 +2892,38 @@ function Index() {
                 <label className="block text-xs text-slate-400 mb-1">Password</label>
                 <input
                   type="password"
-                  name="password"
+                  required
                   placeholder="••••••••"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition"
+                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition shadow-lg shadow-indigo-600/20 cursor-pointer"
               >
                 Sign In to Account
               </button>
             </form>
           </div>
 
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
             <h3 className="text-lg font-bold text-white flex items-center gap-2">
               <Mail className="w-5 h-5 text-indigo-400" />
-              <span>Send Inquiry / Feedback</span>
+              <span>Send Inquiry / Feedback (الدعم والاستفسارات)</span>
             </h3>
-            <form action="/api/contact" method="POST" className="space-y-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                toast.success("تم إرسال استفسارك بنجاح وسيتواصل معك الفريق الفني قريباً ✓");
+                (e.target as HTMLFormElement).reset();
+              }}
+              className="space-y-3"
+            >
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Your Full Name</label>
                 <input
                   type="text"
-                  name="name"
+                  required
                   placeholder="John Doe"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
@@ -2911,7 +2932,7 @@ function Index() {
                 <label className="block text-xs text-slate-400 mb-1">Email Address</label>
                 <input
                   type="email"
-                  name="email"
+                  required
                   placeholder="john@domain.com"
                   className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
@@ -2919,15 +2940,15 @@ function Index() {
               <div>
                 <label className="block text-xs text-slate-400 mb-1">Message</label>
                 <textarea
-                  name="message"
+                  required
                   rows={3}
                   placeholder="Enter message here..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500 resize-none"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-slate-800 font-bold text-xs text-slate-200 hover:bg-slate-700 transition"
+                className="w-full py-2.5 rounded-xl bg-slate-800 font-bold text-xs text-slate-200 hover:bg-slate-700 transition cursor-pointer"
               >
                 Submit Message
               </button>

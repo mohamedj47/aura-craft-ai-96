@@ -214,8 +214,8 @@ function SandboxPage() {
         }
       }
       log("Generation took too long. Try again later.", false);
-    } catch {
-      log("Could not start video generation. Try again.", false);
+    } catch (err: unknown) {
+      log(`Could not start video generation: ${(err as Error)?.message || String(err)}`, false);
     } finally {
       setBusy(false);
     }
