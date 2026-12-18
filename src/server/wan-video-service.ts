@@ -52,6 +52,7 @@ export interface WanVideoParams {
   cameraMotion?: string | undefined;
   motionLevel?: string | undefined;
   style?: string | undefined;
+  qualityMode?: string | undefined;
   seed?: number | undefined;
   negativePrompt?: string | undefined;
   hfToken?: string | undefined;
@@ -172,27 +173,45 @@ function maskToken(token: string): string {
  * Discovers and refreshes the token pool from HF_TOKEN_1..100 and HF_TOKEN.
  * Handles deduplication and empty values safely.
  */
-function refreshTokenPool(): void {
+function refreshTokenPool(preferredToken?: string): void {
   const discovered: Array<{ source: string; token: string }> = [];
   const seenTokens = new Set<string>();
 
+  if (preferredToken) {
+    const clientTokens = parseHfTokenList(preferredToken);
+    clientTokens.forEach((tok, idx) => {
+      if (tok && !seenTokens.has(tok)) {
+        seenTokens.add(tok);
+        discovered.push({ source: `USER_TOKEN_${idx + 1}`, token: tok });
+      }
+    });
+  }
+
   for (let i = 1; i <= 100; i++) {
     const key = `HF_TOKEN_${i}`;
-    const value = process.env[key]?.trim();
-    if (value && !seenTokens.has(value)) {
-      seenTokens.add(value);
-      discovered.push({ source: key, token: value });
+    const vals = parseHfTokenList(process.env[key]);
+    for (const val of vals) {
+      if (val && !seenTokens.has(val)) {
+        seenTokens.add(val);
+        discovered.push({ source: key, token: val });
+      }
     }
   }
 
-  const fallback = process.env["HF_TOKEN"]?.trim();
-  if (fallback && !seenTokens.has(fallback)) {
-    seenTokens.add(fallback);
-    discovered.push({ source: "HF_TOKEN", token: fallback });
+  const fallbacks = parseHfTokenList(
+    process.env["HF_TOKEN"] ||
+      process.env["HUGGING_FACE_HUB_TOKEN"] ||
+      process.env["VITE_HF_TOKEN"],
+  );
+  for (const fallback of fallbacks) {
+    if (fallback && !seenTokens.has(fallback)) {
+      seenTokens.add(fallback);
+      discovered.push({ source: "HF_TOKEN / fallback", token: fallback });
+    }
   }
 
   const signature = discovered.map((item) => `${item.source}:${maskToken(item.token)}`).join("|");
-  if (signature === tokenPoolSignature) {
+  if (signature === tokenPoolSignature && tokenPool.length > 0) {
     return;
   }
   tokenPoolSignature = signature;
@@ -222,7 +241,7 @@ function refreshTokenPool(): void {
   }
 
   console.log(
-    `[WanTokenPool] Loaded ${tokenPool.length} server-side credential(s): ${
+    `[WanTokenPool] Loaded ${tokenPool.length} server-side/client credential(s): ${
       tokenPool.length ? tokenPool.map((x) => x.source).join(", ") : "none"
     }`,
   );
@@ -246,7 +265,7 @@ function getNextToken(
   requiredGpuSeconds?: number,
   excludeSources?: string[],
 ): TokenEntry | null {
-  refreshTokenPool();
+  refreshTokenPool(preferredToken);
 
   if (preferredToken?.trim()) {
     const trimmed = preferredToken.trim();
@@ -1020,10 +1039,12 @@ async function resolveImageBytes(
       throw new Error("أبعاد ملف الصورة غير صالحة للعرض والمعالجة.");
     }
 
-    // Convert to standard 3-channel RGB PNG without alpha channel
+    // Convert to standard 3-channel RGB PNG without alpha channel with maximum native fidelity
     const normalizedBuffer = await sharpImg
       .rotate() // Auto-orient according to EXIF
       .flatten({ background: "#ffffff" }) // Strip alpha channel transparency to prevent Wan pipeline failure
+      .resize({ width: 1280, height: 720, fit: "inside", withoutEnlargement: true })
+      .sharpen({ sigma: 0.8, m1: 1.0, m2: 0.5 })
       .png({ compressionLevel: 6 })
       .toBuffer();
 
@@ -1268,7 +1289,9 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
     console.log(`[WanVideoService] FINAL VIDEO PROMPT: ${promptToSend}`);
 
     // 3. Prepare parameters for distilled Lightning LoRA Wan 2.2
-    const steps = 8;
+    const qualityMode = (params.qualityMode || "hq").toLowerCase();
+    const steps = qualityMode === "max" ? 16 : qualityMode === "standard" ? 8 : 12;
+    console.log(`[WanVideoService] QUALITY MODE: ${qualityMode} (steps: ${steps})`);
     const duration = Math.min(5.0, Math.max(1.0, params.durationSeconds || params.duration || 3.5));
     const negativePrompt =
       params.negativePrompt ||
@@ -1543,7 +1566,7 @@ async function monitorWanQueueStream(
 
               // Synthesize speech audio and mux into MP4
               try {
-                const textToSpeak = (job.params?.userPrompt || job.prompt || "").trim();
+                const textToSpeak = (job.params?.speechText || "").trim();
                 if (textToSpeak.length > 0) {
                   console.log(
                     `[WanVideoService] Synthesizing speech audio for video (${textToSpeak.length} chars)...`,

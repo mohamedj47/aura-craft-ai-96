@@ -39,6 +39,7 @@ export default function LivingPortrait() {
   const [motionLevel, setMotionLevel] = useState<MotionLevel>("medium");
   const [style, setStyle] = useState<VideoStyle>("cinematic");
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "16:9" | "9:16">("1:1");
+  const [qualityMode, setQualityMode] = useState<"standard" | "hq" | "max">("hq");
 
   const [stagedVoice, setStagedVoice] = useState<string>("auto");
   const [stagedDialectMode, setStagedDialectMode] = useState<string>("original");
@@ -65,6 +66,16 @@ export default function LivingPortrait() {
   const [isSavedToGallery, setIsSavedToGallery] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isQuotaExhausted, setIsQuotaExhausted] = useState(false);
+  const [savedAudioLibrary, setSavedAudioLibrary] = useState<
+    Array<{
+      id: string;
+      url: string;
+      label: string;
+      voice: string;
+      timestamp: number;
+      mime: string;
+    }>
+  >([]);
   const [fallbackOffer, setFallbackOffer] = useState<{
     requestedDuration: number;
     requestedGpuSeconds: number;
@@ -439,6 +450,17 @@ export default function LivingPortrait() {
       }
       setPreviewAudioUrl(nextUrl);
       setPreviewAudioMime(audioMime);
+
+      const newItem = {
+        id: `audio_${Date.now()}`,
+        url: nextUrl,
+        label: data.voiceDirection?.characterLabelAr || "صوت الشخصية",
+        voice: data.voiceDirection?.resolvedVoice || data.voiceName || stagedVoice,
+        timestamp: Date.now(),
+        mime: audioMime,
+      };
+      setSavedAudioLibrary((prev) => [newItem, ...prev]);
+
       setVoiceDirectionInfo({
         characterLabelAr: data.voiceDirection?.characterLabelAr || "صوت الشخصية",
         resolvedVoice: data.voiceDirection?.resolvedVoice || data.voiceName || stagedVoice,
@@ -549,6 +571,7 @@ export default function LivingPortrait() {
             cameraMotion,
             motionLevel,
             style,
+            qualityMode,
             ...(normalizedTokenHeader ? { hfToken: normalizedTokenHeader } : {}),
           },
         });
@@ -667,6 +690,7 @@ export default function LivingPortrait() {
           durationSeconds: activeDuration,
           style,
           aspectRatio,
+          qualityMode,
           ...(userHfToken.trim() ? { hfToken: userHfToken.trim() } : {}),
         }),
       });
@@ -1122,6 +1146,57 @@ export default function LivingPortrait() {
                     </div>
                   </div>
                 )}
+
+                {/* Separate Audio Files Library */}
+                {savedAudioLibrary.length > 0 && (
+                  <div className="pt-2.5 border-t border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-300 font-medium">
+                      <span>مكتبة ملفات الصوت المنفصلة ({savedAudioLibrary.length})</span>
+                      <span className="text-[10px] text-emerald-400">جاهزة للاستخدام مرة أخرى</span>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                      {savedAudioLibrary.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`p-2 rounded-lg border flex items-center justify-between gap-2 text-xs transition ${
+                            previewAudioUrl === item.url
+                              ? "border-indigo-500/50 bg-indigo-500/10 text-white"
+                              : "border-slate-800 bg-slate-900/80 text-slate-300 hover:bg-slate-900"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Volume2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                            <div className="truncate">
+                              <div className="font-semibold text-slate-200 truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                {item.voice} · {new Date(item.timestamp).toLocaleTimeString()}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAudioUrl(item.url)}
+                              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition cursor-pointer"
+                            >
+                              تشغيل
+                            </button>
+                            <a
+                              href={item.url}
+                              download={`auracraft-audio-${item.id}.${item.mime.includes("mpeg") ? "mp3" : "wav"}`}
+                              className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
+                              title="تحميل الملف"
+                            >
+                              <Download className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1204,6 +1279,33 @@ export default function LivingPortrait() {
                   }`}
                 >
                   {lvl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Quality Mode */}
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              Quality / الجودة ودقة المعالجة
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { id: "standard", label: "Standard (8 steps)" },
+                { id: "hq", label: "High Quality (12 steps)" },
+                { id: "max", label: "Maximum Native (16 steps)" },
+              ].map((q) => (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => setQualityMode(q.id as "standard" | "hq" | "max")}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition ${
+                    qualityMode === q.id
+                      ? "bg-indigo-600 text-white font-bold shadow-md"
+                      : "bg-slate-950 border border-slate-800 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {q.label}
                 </button>
               ))}
             </div>

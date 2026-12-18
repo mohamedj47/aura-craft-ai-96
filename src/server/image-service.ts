@@ -4521,15 +4521,15 @@ async function callBfsBestFaceSwap(params: {
   token?: string;
   streamTimeoutMs?: number;
 }): Promise<{ ok: boolean; buffer?: Buffer; error?: string }> {
-  const model = params.baseModel || "Turbo · Viggle 6-step";
-  const allowedResolution: 1024 | 1536 | 2048 = params.resolution || 1536;
+  const model = params.baseModel || "Base · Qwen-Image-2.1";
+  const allowedResolution: 1024 | 1536 | 2048 = params.resolution || 2048;
   return uploadPairAndExtractAfterSliderImage({
     spaceUrl: "https://hugging-apps-bfs-best-face-swap.hf.space",
     endpoint: "face_swap",
     faceBuf: params.faceBuf,
     bodyBuf: params.bodyBuf,
     token: params.token,
-    streamTimeoutMs: params.streamTimeoutMs || 30000,
+    streamTimeoutMs: params.streamTimeoutMs || 35000,
     buildPayloadData: (facePath, bodyPath) => [
       { path: facePath, meta: { _type: "gradio.FileData" } },
       { path: bodyPath, meta: { _type: "gradio.FileData" } },
@@ -5261,14 +5261,13 @@ export async function transferFaceAndMatchBodyTone(
     authTokens.length > 0 ? authTokens : [undefined];
 
   const bfsPrompt = [
-    "face_swap: start with <image1> as the base image, keeping its headwear, hat, hair silhouette, outfit, body pose, environment, and background.",
-    "Replace the face of <image1> with the exact facial identity, eyes, eyebrows, nose structure, lips, cheekbones, and skin tone of the person in <image2>.",
-    "Adapt <image2>'s facial features naturally to <image1>'s head angle, gaze direction, and studio lighting.",
+    "face_swap: transfer the exact facial identity, facial structure, eyes, eyebrows, nose, lips, jawline, and likeness from <image2> onto the person in <image1> with 100% precision.",
+    "Preserve <image1>'s body pose, clothing, and background, but replace the face completely with the exact portrait identity and features of <image2>.",
     matchBodyTone
-      ? "Harmonize visible neck, chest, shoulders, and arm skin tones in <image1> to match <image2>'s face skin tone seamlessly."
+      ? "Harmonize and match all visible neck, chest, and arm skin tones in <image1> to <image2>'s face skin tone seamlessly."
       : "",
     extraInstruction ? `${extraInstruction}.` : "",
-    "high quality, sharp details, photorealistic, 4k",
+    "photorealistic portrait, 100% exact facial resemblance, sharp focus, 8k resolution.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -5282,7 +5281,7 @@ export async function transferFaceAndMatchBodyTone(
     authTokens.length === 0 && Date.now() < anonymousZeroGpuCooldownUntil;
   let sawZeroGpuQuotaLimit = anonymousZeroGpuExhausted;
 
-  // Tier 1 (Primary High-Fidelity Identity Transfer): BFS Best Face Swap (Turbo · Viggle 6-step)
+  // Tier 1 (Primary High-Fidelity Identity Transfer): BFS Best Face Swap (Base Qwen-Image-2.1 20-step)
   let bfsModelErrors = 0;
   for (const token of tokenCandidates) {
     if (!token && anonymousZeroGpuExhausted) break;
@@ -5293,10 +5292,10 @@ export async function transferFaceAndMatchBodyTone(
       faceBuf,
       bodyBuf,
       prompt: bfsPrompt,
-      baseModel: "Turbo · Viggle 6-step",
-      resolution: 1536,
+      baseModel: "Base · Qwen-Image-2.1",
+      resolution: 2048,
       token,
-      streamTimeoutMs: Math.min(24_000, Math.max(8_000, remainingBudgetMs() - 14_000)),
+      streamTimeoutMs: Math.min(28_000, Math.max(10_000, remainingBudgetMs() - 12_000)),
     });
     if (bfsRes.ok && bfsRes.buffer) {
       const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(

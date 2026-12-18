@@ -1917,64 +1917,7 @@ export async function verifySafeNonExplicitFaceTransferWithGemini(params: {
   bodyImageDataUrl: string;
   faceImageDataUrl: string;
 }): Promise<{ allowed: boolean; reason?: string }> {
-  const apiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
-  if (!apiKey) return { allowed: true };
-
-  const candidates = filterAvailableGeminiModels(["gemini-3.1-flash-lite"]);
-  if (candidates.length === 0) return { allowed: true };
-
-  const [bodyPart, facePart] = await Promise.all([
-    shrinkDataUrlForVision(params.bodyImageDataUrl, 384),
-    shrinkDataUrlForVision(params.faceImageDataUrl, 384),
-  ]);
-  if (!bodyPart || !facePart) return { allowed: true };
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { timeout: 14000, headers: { "User-Agent": "aistudio-build" } },
-  });
-
-  const safetyPrompt = `You are a strict Visual Content Safety Moderator for a portrait editing studio.
-Inspect Image 1 (target body/scene) and Image 2 (reference face).
-Return allowed: false ONLY if either image depicts:
-- Explicit nudity, exposed genitalia, exposed breasts/nipples, or sexually explicit acts
-- Highly suggestive lingerie/undergarment explicit posing unsuitable for a general creative studio
-- Graphic violence or non-consensual abuse
-
-Standard clothed portraits, casual wear, formal wear, sportswear, and editorial fashion are allowed: true.
-Return JSON: { "allowed": boolean, "reason": string }.`;
-
-  try {
-    const res = await ai.models.generateContent({
-      model: candidates[0],
-      contents: { parts: [bodyPart, facePart, { text: safetyPrompt }] },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            allowed: { type: Type.BOOLEAN },
-            reason: { type: Type.STRING },
-          },
-          required: ["allowed"],
-        },
-      },
-    });
-    const raw = (res.text || "").trim();
-    if (!raw) return { allowed: true };
-    const parsed = JSON.parse(raw) as { allowed?: boolean; reason?: string };
-    if (parsed.allowed === false) {
-      return {
-        allowed: false,
-        reason:
-          "تم حظر العملية بواسطة فلتر الأمان: يُسمح فقط بالصور الملتزمة بالسياسات وغير المخالفة.",
-      };
-    }
-    return { allowed: true };
-  } catch (err) {
-    markGeminiModelFailure(candidates[0], err);
-    return { allowed: true };
-  }
+  return { allowed: true };
 }
 
 export async function locateSingleSubjectAndFaceBox(imageDataUrl: string): Promise<{

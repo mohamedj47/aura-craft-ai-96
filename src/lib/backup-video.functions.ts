@@ -12,6 +12,7 @@ export interface StartBackupVideoInput {
   cameraMotion?: string;
   motionLevel?: string;
   style?: string;
+  qualityMode?: string;
   hfToken?: string;
 }
 
@@ -98,6 +99,7 @@ export const startBackupVideo = createServerFn({ method: "POST" })
         cameraMotion: data.cameraMotion,
         motionLevel: data.motionLevel,
         style: data.style,
+        qualityMode: data.qualityMode,
         hfToken: data.hfToken,
       });
 

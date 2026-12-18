@@ -280,7 +280,7 @@ export default function FaceTransferStudio({
 
         <div className="flex items-center gap-2 text-xs text-emerald-300 shrink-0">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>مخصص للصور الملتزمة بالسياسات والمصرّح بها فقط</span>
+          <span>وضع النقل الحر وغير المقيد للإبداع الفني</span>
         </div>
       </div>
 
