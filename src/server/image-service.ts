@@ -5262,12 +5262,13 @@ export async function transferFaceAndMatchBodyTone(
 
   const bfsPrompt = [
     "face_swap: transfer the exact facial identity, facial structure, eyes, eyebrows, nose, lips, jawline, and likeness from <image2> onto the person in <image1> with 100% precision.",
-    "Preserve <image1>'s body pose, clothing, and background, but replace the face completely with the exact portrait identity and features of <image2>.",
+    "Ensure perfect anatomical head-to-body proportion: scale the head size, skull width, and jawline harmoniously to match <image1>'s muscular shoulder width and chest build naturally, avoiding any oversized or undersized head mismatch.",
+    "Preserve <image1>'s body pose, chest structure, and background, seamlessly blending the neck anatomy between the face and shoulders.",
     matchBodyTone
       ? "Harmonize and match all visible neck, chest, and arm skin tones in <image1> to <image2>'s face skin tone seamlessly."
       : "",
     extraInstruction ? `${extraInstruction}.` : "",
-    "photorealistic portrait, 100% exact facial resemblance, sharp focus, 8k resolution.",
+    "photorealistic portrait, perfect anatomical proportions, 100% exact facial resemblance, sharp focus, 8k resolution.",
   ]
     .filter(Boolean)
     .join(" ");
