@@ -19,6 +19,7 @@ import {
   Cpu,
   Home,
   Palette,
+  Megaphone,
 } from "lucide-react";
 
 interface PremiumStudioShellProps {
@@ -97,6 +98,7 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
   const navigationItems = [
     { nameAr: "الرئيسية", nameEn: "Home Dashboard", path: "/home", icon: Home },
     { nameAr: "استوديو الصور", nameEn: "Image Studio", path: "/", icon: ImageIcon },
+    { nameAr: "استوديو الإعلانات", nameEn: "Aura Ad Studio", path: "/ad-studio", icon: Megaphone },
     { nameAr: "استوديو الفيديو", nameEn: "Video Studio", path: "/synthesis", icon: Video },
     { nameAr: "المعرض الفني", nameEn: "Gallery & Vault", path: "/gallery", icon: Layers },
     { nameAr: "مساحة العمل", nameEn: "Workspace", path: "/workspace", icon: LayoutDashboard },
@@ -113,6 +115,12 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
       items: [
         { nameAr: "لوحة التحكم", nameEn: "Home / Dashboard", path: "/home", icon: Home },
         { nameAr: "استوديو الصور", nameEn: "Image Studio", path: "/", icon: ImageIcon },
+        {
+          nameAr: "استوديو الإعلانات",
+          nameEn: "Aura Ad Studio",
+          path: "/ad-studio",
+          icon: Megaphone,
+        },
         { nameAr: "استوديو الفيديو", nameEn: "Video Studio", path: "/synthesis", icon: Video },
         {
           nameAr: "المعرض الفني",
@@ -127,6 +135,12 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
       titleAr: "أدوات الإبداع",
       titleEn: "Creative Tools",
       items: [
+        {
+          nameAr: "استوديو الإعلانات",
+          nameEn: "Aura Ad Studio",
+          path: "/ad-studio",
+          icon: Megaphone,
+        },
         {
           nameAr: "مهندس الأوامر",
           nameEn: "Creative Prompt Architect",

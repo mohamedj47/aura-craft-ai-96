@@ -79,6 +79,7 @@ import { suggestCompliantAlternative } from "./server/compliant-alternative";
 import { stitchEpisodeClips } from "./server/episode-stitcher";
 import { generateEpisodePlan } from "./server/episode-director";
 import { postProduceVideo } from "./server/post-production";
+import { createGeminiClient } from "./server/gemini-client";
 import path from "path";
 import fs from "fs";
 
@@ -771,6 +772,162 @@ export default {
               status: 500,
               headers: { "Content-Type": "application/json" },
             },
+          );
+        }
+      }
+
+      if (url.pathname === "/api/ad/strategy" && request.method === "POST") {
+        try {
+          const contentLength = Number(request.headers.get("content-length") || "0");
+          if (contentLength > 10 * 1024) {
+            return new Response(
+              JSON.stringify({ ok: false, error: "Payload too large (max 10KB allowed)." }),
+              { status: 413, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          const rawTextBody = await request.text();
+          if (rawTextBody.length > 12 * 1024) {
+            return new Response(JSON.stringify({ ok: false, error: "Payload too large." }), {
+              status: 413,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+
+          let body: Record<string, unknown>;
+          try {
+            body = JSON.parse(rawTextBody);
+          } catch {
+            return new Response(
+              JSON.stringify({ ok: false, error: "Invalid JSON request body." }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          if (!body || typeof body !== "object" || Array.isArray(body)) {
+            return new Response(
+              JSON.stringify({ ok: false, error: "Invalid request body structure." }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          const brandName = typeof body.brandName === "string" ? body.brandName.trim() : "";
+          const offer = typeof body.offer === "string" ? body.offer.trim() : "";
+          const category = typeof body.category === "string" ? body.category.trim() : "general";
+          const targetAudience =
+            typeof body.targetAudience === "string" ? body.targetAudience.trim() : "";
+          const location = typeof body.location === "string" ? body.location.trim() : "";
+          const objective = typeof body.objective === "string" ? body.objective.trim() : "";
+          const primaryLang = body.primaryLang;
+
+          if (primaryLang !== "ar" && primaryLang !== "en") {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: "Invalid or unsupported primaryLang (must be 'ar' or 'en').",
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          if (!brandName || !offer || brandName.length > 300 || offer.length > 300) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error:
+                  "Invalid or missing required advertising parameters (brandName and offer are required, max 300 chars).",
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          if (
+            (category && category.length > 100) ||
+            (targetAudience && targetAudience.length > 300) ||
+            (location && location.length > 150) ||
+            (objective && objective.length > 150)
+          ) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: "One or more advertising parameters exceeded maximum length limits.",
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          const ai = createGeminiClient();
+          if (!ai) {
+            return new Response(
+              JSON.stringify({
+                ok: false,
+                error: "AI service configuration is unavailable on the server.",
+              }),
+              { status: 503, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          const prompt = `You are a professional senior advertising strategist and copywriter.
+Create a powerful, persuasive commercial advertising campaign in ${primaryLang === "en" ? "English" : "Arabic"} for:
+- Brand Name: "${brandName}"
+- Category: "${category}"
+- Main Offer / Advantage: "${offer}"
+- Target Audience: "${targetAudience}"
+- Location: "${location}"
+- Objective: "${objective}"
+
+Return JSON matching this exact schema with non-empty string values:
+{
+  "concept": "...",
+  "angle": "...",
+  "hook": "...",
+  "headline": "...",
+  "subheadline": "...",
+  "bodyCopy": "...",
+  "visualDirection": "..."
+}`;
+
+          const response = await ai.models.generateContent({
+            model: "gemini-3.1-flash-lite",
+            contents: prompt,
+            config: { responseMimeType: "application/json" },
+          });
+
+          const resText = (response.text || "").trim();
+          if (!resText) {
+            throw new Error("Empty response from Gemini AI");
+          }
+
+          const parsed = JSON.parse(resText) as Record<string, unknown>;
+          const requiredKeys = [
+            "concept",
+            "angle",
+            "hook",
+            "headline",
+            "subheadline",
+            "bodyCopy",
+            "visualDirection",
+          ];
+          for (const key of requiredKeys) {
+            if (typeof parsed[key] !== "string" || !String(parsed[key]).trim()) {
+              throw new Error(`Missing or invalid field: ${key}`);
+            }
+          }
+
+          return new Response(JSON.stringify({ ok: true, strategy: parsed }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        } catch (e) {
+          console.error("[AdStrategyServerApiError]:", {
+            message: (e as Error)?.message || String(e),
+          });
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: "Failed to generate advertising strategy. Please try again later.",
+            }),
+            { status: 502, headers: { "Content-Type": "application/json" } },
           );
         }
       }

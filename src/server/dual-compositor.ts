@@ -2051,12 +2051,10 @@ function computeSkinConfidence(
   cb: number,
   cr: number,
 ): number {
-  if (y < 24 || y > 248 || cb < 72 || cb > 134 || cr < 129 || cr > 178) return 0;
-  // Require natural warm skin balance: exclude blue-shifted shadows and pure crimson clothing/lipstick
-  if (r < b - 4 || r - g > 78 || g < b - 10) return 0;
-  // Exclude near-neutral grayscale background/walls except very deep skin
+  if (y < 20 || y > 252 || cb < 65 || cb > 142 || cr < 122 || cr > 185) return 0;
+  if (r < b - 15 || r - g > 90 || g < b - 20) return 0;
   const chromaDist = Math.abs(cb - 128) + Math.abs(cr - 128);
-  if (chromaDist < 10 && y > 70) return 0;
+  if (chromaDist < 8 && y > 60) return 0;
 
   const smoothRamp = (
     val: number,
@@ -2071,9 +2069,9 @@ function computeSkinConfidence(
     return 1;
   };
 
-  const wY = smoothRamp(y, 24, 40, 232, 248);
-  const wCb = smoothRamp(cb, 72, 82, 124, 134);
-  const wCr = smoothRamp(cr, 129, 137, 169, 178);
+  const wY = smoothRamp(y, 20, 35, 235, 252);
+  const wCb = smoothRamp(cb, 65, 75, 132, 142);
+  const wCr = smoothRamp(cr, 122, 130, 175, 185);
   return Math.max(0, Math.min(1, wY * wCb * wCr));
 }
 
@@ -2143,7 +2141,7 @@ export async function harmonizeBodySkinToneToFace(params: {
         const b = fData[idx + 2];
         const [y, cb, cr] = rgbToYCbCr(r, g, b);
         const conf = computeSkinConfidence(r, g, b, y, cb, cr);
-        if (conf >= 0.35) {
+        if (conf >= 0.25) {
           wSum += conf;
           ySum += y * conf;
           cbSum += cb * conf;
@@ -2152,7 +2150,7 @@ export async function harmonizeBodySkinToneToFace(params: {
         }
       }
     }
-    if (wSum < 15) return null;
+    if (wSum < 10) return null;
     const meanY = ySum / wSum;
     let varSum = 0;
     for (const yv of yVals) varSum += (yv - meanY) * (yv - meanY);
@@ -2164,7 +2162,10 @@ export async function harmonizeBodySkinToneToFace(params: {
     };
   };
 
-  const refSkin = sampleSkinStats(0.2, 0.14, 0.8, 0.78) || sampleSkinStats(0.05, 0.05, 0.95, 0.95);
+  const refSkin =
+    sampleSkinStats(0.25, 0.12, 0.75, 0.85) ||
+    sampleSkinStats(0.15, 0.08, 0.85, 0.92) ||
+    sampleSkinStats(0.02, 0.02, 0.98, 0.98);
 
   if (!refSkin) {
     return {
