@@ -37,6 +37,20 @@ jobs:
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
 
+      - name: Verify the custom Cloudflare proxy is the compiled Worker entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -q 'CloudflareBackendProxy' dist/server/index.js; then
+            echo "ERROR: The generated Worker entry does not contain src/server.cloudflare.ts proxy logic."
+            echo "Generated Wrangler configuration:"
+            cat dist/server/wrangler.json
+            exit 1
+          fi
+          echo "Confirmed: dist/server/index.js contains the custom Cloudflare proxy handler."
+          echo "Generated Wrangler configuration:"
+          cat dist/server/wrangler.json
+
       - name: Verify Cloudflare bundle excludes Node media services
         shell: bash
         run: |
