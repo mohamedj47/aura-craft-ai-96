@@ -63,6 +63,7 @@ export default function FaceTransferStudio({
   const [resultMeta, setResultMeta] = useState<{
     provider: string;
     toneHarmonized: boolean;
+    toneMatchRequested: boolean;
   } | null>(null);
   const [compareBefore, setCompareBefore] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -200,6 +201,7 @@ export default function FaceTransferStudio({
       setResultMeta({
         provider: data.provider || "Face-Transfer Engine",
         toneHarmonized: Boolean(data.toneHarmonized),
+        toneMatchRequested: matchBodyTone,
       });
 
       const newId = Date.now();
@@ -523,7 +525,11 @@ export default function FaceTransferStudio({
               {resultMeta && (
                 <p className="text-xs text-slate-400">
                   {resultMeta.provider}
-                  {resultMeta.toneHarmonized ? " · تم توحيد لون الجسد مع الوجه" : ""}
+                  {resultMeta.toneHarmonized
+                    ? " · تم توحيد لون الجسد مع الوجه المرجعي"
+                    : resultMeta.toneMatchRequested
+                      ? " · تنبيه: لم يتم تأكيد تعديل لون البشرة؛ راجع النتيجة قبل اعتمادها"
+                      : ""}
                 </p>
               )}
             </div>
