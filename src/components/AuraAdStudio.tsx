@@ -223,6 +223,7 @@ export default function AuraAdStudio() {
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [badgeText, setBadgeText] = useState("عروض لفترة محدودة");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [adImageSaved, setAdImageSaved] = useState(false);
 
   // Storyboard state
   const [storyboard, setStoryboard] = useState<StoryboardScene[]>([
@@ -309,8 +310,28 @@ export default function AuraAdStudio() {
         throw new Error(data?.error || "تعذر توليد الصورة الإعلانية.");
       }
 
+      // Every successful generation is a new gallery item. Never overwrite the
+      // previous result when the user asks for a variation.
       setAdImageUrl(data.imageUrl);
+      setAdImageSaved(false);
       setStep("visuals");
+
+      try {
+        await autoSaveGeneratedImage({
+          id: `ad_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          image_url: data.imageUrl,
+          prompt: `إعلان تجاري - ${brief.brandName}: ${brief.offer}`,
+          ratio: aspectRatio,
+          width: 1024,
+          height: 1024,
+          source: "aura-ad-studio",
+        });
+        setAdImageSaved(true);
+        setSavedNotice("تم حفظ الصورة تلقائياً في المعرض الفني.");
+      } catch (saveError) {
+        console.error("[Aura Ad Studio] Automatic gallery save failed:", saveError);
+        setSavedNotice("تم توليد الصورة، لكن تعذر حفظها تلقائياً. يمكنك إعادة محاولة الحفظ.");
+      }
     } catch (err) {
       setGenerationError((err as Error)?.message || "حدث خطأ أثناء توليد التصميم الإعلاني.");
     } finally {
@@ -320,9 +341,13 @@ export default function AuraAdStudio() {
 
   const handleSaveToGallery = async () => {
     if (!adImageUrl) return;
+    if (adImageSaved) {
+      setSavedNotice("الصورة محفوظة بالفعل في المعرض الفني.");
+      return;
+    }
     try {
       await autoSaveGeneratedImage({
-        id: `ad_${Date.now()}`,
+        id: `ad_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         image_url: adImageUrl,
         prompt: `إعلان تجاري - ${brief.brandName}: ${brief.offer}`,
         ratio: aspectRatio,
@@ -330,9 +355,11 @@ export default function AuraAdStudio() {
         height: 1024,
         source: "aura-ad-studio",
       });
+      setAdImageSaved(true);
       setSavedNotice("تم حفظ الإعلان بنجاح في المعرض الفني!");
-    } catch {
-      setSavedNotice("تعذر الحفظ في المعرض.");
+    } catch (saveError) {
+      console.error("[Aura Ad Studio] Manual gallery save failed:", saveError);
+      setSavedNotice("تعذر الحفظ في المعرض. حاول مرة أخرى.");
     }
   };
 
