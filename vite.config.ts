@@ -83,6 +83,11 @@ export default defineConfig({
     },
   },
   vite: {
+    // Compile-time flag lets Rollup remove Node-only server-function imports
+    // from the Cloudflare proxy bundle while retaining them in the Vercel build.
+    define: {
+      __CLOUDFLARE_BUILD__: JSON.stringify(isCloudflareBuild),
+    },
     plugins: [cloudflare({ viteEnvironment: { name: "ssr" } })],
     customLogger,
     ssr: {
