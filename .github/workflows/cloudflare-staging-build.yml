@@ -27,6 +27,9 @@ jobs:
       - name: Install dependencies and refresh Bun lockfile
         run: bun install
 
+      - name: Validate the existing Node/Vercel build variant
+        run: bun run build
+
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
 
