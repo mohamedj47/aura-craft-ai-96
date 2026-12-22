@@ -54,7 +54,7 @@ export default function FaceTransferStudio({
   const [bodyImage, setBodyImage] = useState<string | null>(null);
   const [faceImage, setFaceImage] = useState<string | null>(null);
   const [matchBodyTone, setMatchBodyTone] = useState<boolean>(true);
-  const [toneMatchStrength, setToneMatchStrength] = useState<number>(85);
+  const [toneMatchStrength, setToneMatchStrength] = useState<number>(100);
   const [extraNote, setExtraNote] = useState<string>("");
 
   const [processing, setProcessing] = useState<boolean>(false);
@@ -463,7 +463,7 @@ export default function FaceTransferStudio({
             />
             <div className="flex justify-between text-[11px] text-slate-500">
               <span>توازن خفيف</span>
-              <span>مطابقة طبيعية (85%)</span>
+              <span>مطابقة مرجعية كاملة (100%)</span>
               <span>تطابق كامل</span>
             </div>
           </div>
