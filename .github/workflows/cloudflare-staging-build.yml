@@ -30,6 +30,8 @@ jobs:
 
       - name: Inspect resolved TanStack server entry before building
         continue-on-error: true
+        env:
+          CLOUDFLARE_BUILD: "1"
         shell: bash
         run: |
           node --input-type=module <<'NODE'
