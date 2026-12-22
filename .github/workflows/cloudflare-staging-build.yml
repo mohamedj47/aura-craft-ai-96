@@ -41,9 +41,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if find dist/server -type f \\( -name '*video-service*' -o -name '*image-service*' -o -name '*wan-video-service*' \\) | grep -q .; then
+          if find dist/server -type f | grep -E '/(video-service|image-service|wan-video-service)[^/]*
+          echo "Cloudflare bundle contains no Node-only media service chunks."
+
+      - name: Validate Worker package without deploying
+        run: bunx wrangler deploy --dry-run
+
+      - name: Deploy staging Worker only
+        run: bunx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+; then
             echo "Cloudflare bundle unexpectedly contains Node-only media services."
-            find dist/server -type f \\( -name '*video-service*' -o -name '*image-service*' -o -name '*wan-video-service*' \\)
             exit 1
           fi
           echo "Cloudflare bundle contains no Node-only media service chunks."
