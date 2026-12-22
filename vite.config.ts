@@ -69,15 +69,19 @@ const customLogger = (() => {
   return logger;
 })();
 
+const isCloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
+
 export default defineConfig({
   nitro: false,
   tanstackStart: {
-    // Explicit client and server entries in src/
+    // Keep the existing Node.js server entry for Vercel.
+    // Cloudflare gets a separate proxy-safe entry so Node-only media services
+    // continue to execute exclusively on Vercel.
     client: { entry: "client" },
-    server: { entry: "server" },
+    server: { entry: isCloudflareBuild ? "server.cloudflare" : "server" },
   },
   vite: {
-    plugins: [cloudflare()],
+    plugins: [cloudflare({ viteEnvironment: { name: "ssr" } })],
     customLogger,
     ssr: {
       noExternal: ["tslib"],
