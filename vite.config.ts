@@ -78,7 +78,7 @@ export default defineConfig({
     // Cloudflare gets a separate proxy-safe entry so Node-only media services
     // continue to execute exclusively on Vercel.
     client: { entry: "client" },
-    server: { entry: isCloudflareBuild ? "server.cloudflare" : "server" },
+    server: { entry: "server" },
   },
   vite: {
     plugins: [cloudflare({ viteEnvironment: { name: "ssr" } })],
