@@ -37,6 +37,53 @@ jobs:
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
 
+      - name: Diagnose actual Worker entry from source maps
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const root = 'dist/server';
+          const maps = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith('.js.map')) maps.push(full);
+            }
+          }
+          walk(root);
+
+          console.log('Source maps found:', maps.length);
+          let matched = 0;
+          for (const file of maps) {
+            let map;
+            try { map = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch (error) {
+              console.log('Unreadable source map:', file, String(error));
+              continue;
+            }
+            const sources = map.sources ?? [];
+            const interesting = sources.filter((source) =>
+              /server(?:\\.cloudflare)?\\.ts|video-service|image-service|wan-video-service/i.test(source)
+            );
+            if (interesting.length) {
+              matched += interesting.length;
+              console.log('MAP:', file);
+              for (const source of interesting) console.log('  SOURCE:', source);
+            }
+            const contents = map.sourcesContent ?? [];
+            for (let i = 0; i < sources.length; i++) {
+              if (/server\\.cloudflare\\.ts/i.test(sources[i]) && contents[i]) {
+                console.log('  CLOUDFLARE_ENTRY_SOURCE_CONTAINS_PROXY_MARKER:',
+                  contents[i].includes('CloudflareBackendProxy'));
+              }
+            }
+          }
+          console.log('Relevant source-map entries:', matched);
+          NODE
+
       - name: Verify the custom Cloudflare proxy is present in the Worker bundle
         shell: bash
         run: |
@@ -54,6 +101,7 @@ jobs:
           printf '%s\\n' "$matches"
           echo "Generated Wrangler configuration:"
           cat dist/server/wrangler.json
+
       - name: Verify Cloudflare bundle excludes Node media services
         shell: bash
         run: |
