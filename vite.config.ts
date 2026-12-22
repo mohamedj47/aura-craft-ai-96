@@ -79,7 +79,7 @@ export default defineConfig({
     // TanStack resolves this path relative to srcDirectory.
     client: { entry: "client" },
     server: {
-      entry: isCloudflareBuild ? "server.cloudflare" : "server",
+      entry: isCloudflareBuild ? "./server.cloudflare.ts" : "./server.ts",
     },
   },
   vite: {
