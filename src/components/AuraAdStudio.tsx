@@ -59,7 +59,7 @@ const CATEGORIES = [
     nameAr: "عيادات الأسنان والطب",
     nameEn: "Dental & Medical",
     style:
-      "Award-winning commercial advertising portrait of a confident smiling model with a pristine Hollywood smile, modern luxury dental clinic background, soft cinematic warm lighting, vibrant natural skin tones, crystal clear 8k resolution, high-end advertising art direction.",
+      "Premium dental-care advertising photograph inside a real modern dental clinic. Show a qualified dentist in a clean white coat consulting with an adult patient in a contemporary treatment room; visible dental chair and authentic clinical equipment in the background. Natural candid interaction, reassuring professional atmosphere, realistic healthy smile, accurate dental setting, premium healthcare brand art direction, soft clean daylight, crisp realistic details. The main subject must be clearly related to dentistry, not fashion, bridal, wedding, beauty, or glamour photography. No wedding dress, no veil, no tiara, no bridal styling.",
   },
   {
     id: "restaurant",
@@ -280,7 +280,17 @@ export default function AuraAdStudio() {
     setSavedNotice(null);
     try {
       const selectedCat = CATEGORIES.find((c) => c.id === brief.category) || CATEGORIES[0];
-      const finalPrompt = `Ultra-high-end commercial advertising masterclass photograph for ${brief.brandName}, featuring ${brief.offer}. ${selectedCat.style}. Vibrant rich color grading, cinematic volumetric studio lighting, photorealistic textures, award-winning global advertising campaign art direction, sharp focus, 8k resolution, flawless professional model and styling.`;
+      const finalPrompt = [
+        "Create one premium, photorealistic commercial advertisement background image. Follow the selected business category literally; do not substitute an unrelated model portrait or generic glamour image.",
+        `Business: ${brief.brandName}.`,
+        `Offer: ${brief.offer}.`,
+        `Target audience: ${brief.targetAudience}.`,
+        `Location context: ${brief.location}.`,
+        `Campaign objective: ${brief.objective}.`,
+        `Visual art direction: ${selectedCat.style}`,
+        "Use a believable real-world commercial scene, category-specific props and environment, intentional composition with clear negative space for Arabic ad copy to be added by the app. Premium professional photography, natural human anatomy, realistic skin and material textures, balanced exposure, precise focus, polished but not overprocessed color grading.",
+        "Do not render any words, letters, logos, phone numbers, watermarks, signatures, UI, borders, or mockup frames. Do not introduce wedding, bridal, fashion, or beauty imagery unless the selected category explicitly requests it.",
+      ].join("\\n");
 
       const res = await fetch("/api/image/generate", {
         method: "POST",
@@ -288,7 +298,11 @@ export default function AuraAdStudio() {
         body: JSON.stringify({
           prompt: finalPrompt,
           ratio: aspectRatio,
-          provider: "auto",
+          // Use FLUX.1-dev directly for ad artwork. This prevents the generic
+          // auto chain from silently returning a watermarked Pollinations image.
+          generationMode: "manual",
+          selectedModelId: "flux-dev-hf",
+          direct: true,
         }),
       });
 
