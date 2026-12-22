@@ -1195,7 +1195,16 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     errorCategory: finalCategory,
     traceId,
     diagnostics,
-    error: formatClassifiedGenerationError(finalCategory, primaryAttempt?.note || primaryAttempt?.errorCode),
+    error: formatClassifiedGenerationError({
+      category: finalCategory,
+      traceId,
+      retryAfterSeconds: retryAfter,
+      provider: primaryAttempt?.provider,
+      httpStatus: primaryAttempt?.httpStatus,
+      errorCode: primaryAttempt?.errorCode,
+      finishReason: primaryAttempt?.finishReason,
+      rawDetail: primaryAttempt?.note || primaryAttempt?.errorCode,
+    }),
   };
 }
 
