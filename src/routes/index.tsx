@@ -509,7 +509,7 @@ function Index() {
   const [ratio, setRatio] = useState<Ratio>("1:1");
   const [selectedCountry, setSelectedCountry] = useState<string>("none");
   const [culturalBackground, setCulturalBackground] = useState<CulturalBackground>("auto");
-  const [imageStyle, setImageStyle] = useState<ImageStyle>("raw");
+  const [imageStyle, setImageStyle] = useState<ImageStyle>("photo");
   const [directMode, setDirectMode] = useState<boolean>(true);
   const [promptGuardEnabled, setPromptGuardEnabled] = useState<boolean>(false);
   const [realismMode, setRealismMode] = useState<"creative" | "hyper">("creative");
@@ -898,8 +898,15 @@ function Index() {
 
       img.src = targetUrl;
     } catch (err) {
-      setEditError("حدث خطأ أثناء إرسال طلب التعديل: " + String(err));
-      setEditLoading(false);
+      console.error("[ImageGenerator] Generation request failed:", err);
+      setError(
+        err instanceof Error && err.name === "AbortError"
+          ? "انتهت مهلة الاتصال بمحرك التوليد. لم يتم إنشاء صورة أو خصم الرصيد."
+          : "تعذر الاتصال بمحرك التوليد. لم يتم إنشاء صورة بديلة أو خصم الرصيد. حاول مرة أخرى لاحقًا.",
+      );
+      setShowDiagnostics(true);
+      setLoading(false);
+      setSaveStatus(null);
     }
   };
 
@@ -942,8 +949,10 @@ function Index() {
         : promptGuardEnabled
           ? promptGuardResult.guardedPrompt
           : text;
+    // Direct mode avoids Gemini rewriting, but the selected photo finish is still applied locally.
+    // optimizePrompt respects explicit artistic media such as anime, watercolor, and illustration.
     const baseFinalPrompt =
-      directMode && !isEditorialEnhancementActive
+      directMode && !isEditorialEnhancementActive && imageStyle !== "photo"
         ? weightedSource
         : optimizePrompt(weightedSource, culturalBackground, imageStyle, selectedCountry);
     return applyCinematographyToPrompt(baseFinalPrompt, selectedLensId, selectedLightingId, {
@@ -1071,12 +1080,15 @@ function Index() {
         targetUrl = data.imageUrl;
       }
       if (!targetUrl) {
-        console.warn(
-          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
-        );
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          text || "masterpiece, highly detailed, 8k resolution",
-        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+        const failureMessage =
+          typeof data?.error === "string" && data.error.trim()
+            ? data.error
+            : "تعذر إنشاء الصورة من محرك التوليد. لم يتم إنشاء صورة بديلة أو خصم الرصيد.";
+        setError(failureMessage);
+        setShowDiagnostics(true);
+        setLoading(false);
+        setSaveStatus(null);
+        return;
       }
 
       const img = new Image();
