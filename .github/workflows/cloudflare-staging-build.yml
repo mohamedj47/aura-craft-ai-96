@@ -37,6 +37,27 @@ jobs:
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
 
+      - name: Inspect TanStack server-entry configuration and generated sources
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "=== Installed Lovable config package ==="
+          find node_modules/@lovable.dev/vite-tanstack-config -maxdepth 3 -type f -print | sort | head -40
+          echo "=== TanStack plugin entry handling ==="
+          grep -R -n -E "serverEntry|server\.entry|serverEntryPath|entry:.*server" node_modules/@tanstack/react-start node_modules/@tanstack/start-plugin-core node_modules/@tanstack/start-server-core 2>/dev/null | head -100 || true
+          echo "=== Compiled Worker entry header ==="
+          head -c 5000 dist/server/index.js || true
+          echo
+          echo "=== Source map source list (first 120) ==="
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const map = JSON.parse(fs.readFileSync('dist/server/index.js.map', 'utf8'));
+          console.log('file:', map.file);
+          console.log('sources count:', map.sources?.length ?? 0);
+          for (const source of (map.sources ?? []).slice(0, 120)) console.log(source);
+          console.log('sourcesContent count:', map.sourcesContent?.length ?? 0);
+          NODE
+
       - name: Diagnose actual Worker entry from source maps
         shell: bash
         run: |
@@ -114,6 +135,21 @@ jobs:
 
       - name: Validate Worker package without deploying
         run: bunx wrangler deploy --dry-run
+
+      - name: Preserve Cloudflare build diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-staging-build-diagnostics
+          if-no-files-found: warn
+          retention-days: 3
+          path: |
+            dist/server/index.js
+            dist/server/index.js.map
+            dist/server/wrangler.json
+            node_modules/@lovable.dev/vite-tanstack-config/
+            node_modules/@tanstack/react-start/
+            node_modules/@tanstack/start-plugin-core/
 
       - name: Deploy staging Worker only
         run: bunx wrangler deploy
