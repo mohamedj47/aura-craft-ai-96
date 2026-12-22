@@ -298,11 +298,9 @@ export default function AuraAdStudio() {
         body: JSON.stringify({
           prompt: finalPrompt,
           ratio: aspectRatio,
-          // Use FLUX.1-dev directly for ad artwork. This prevents the generic
-          // auto chain from silently returning a watermarked Pollinations image.
-          generationMode: "manual",
-          selectedModelId: "flux-dev-hf",
-          direct: true,
+          // Keep the established automatic provider chain: FLUX Schnell first,
+          // then FLUX Dev and configured fallbacks if an upstream Space is unavailable.
+          provider: "auto",
         }),
       });
 
