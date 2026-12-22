@@ -1,0 +1,60 @@
+name: Validate main fixes
+
+on:
+  push:
+    branches:
+      - fix/main-image-fallback-and-ad-video
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/server/image-service.ts"
+      - "src/components/AuraAdStudio.tsx"
+      - ".github/workflows/validate-main-fixes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-main-fixes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build production app
+        run: bun run build
+
+      - name: Verify image failures cannot masquerade as stock-image success
+        run: |
+          grep -q 'ok: false' src/server/image-service.ts
+          ! grep -q 'commercial-fallback' src/server/image-service.ts
+          ! grep -q 'FALLBACK_COMMERCIAL_IMAGES' src/server/image-service.ts
+
+      - name: Verify video generation remains user-triggered
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('src/components/AuraAdStudio.tsx', 'utf8');
+          const start = source.indexOf('const handleTransitionToVideoStudio');
+          const end = source.indexOf('};', start);
+          if (start < 0 || end < 0) throw new Error('Transition handler not found');
+          const handler = source.slice(start, end);
+          if (!handler.includes('setStep("video")')) throw new Error('Video navigation missing');
+          if (handler.includes('handleGenerateVideoAd')) throw new Error('Navigation unexpectedly starts generation');
+          console.log('Video generation is explicit on the video studio screen.');
+          NODE
