@@ -2309,10 +2309,12 @@ export async function harmonizeBodySkinToneToFace(params: {
   const swappedFaceCb = faceWSum >= 20 ? faceCbSum / faceWSum : refSkin.cb;
   const swappedFaceCr = faceWSum >= 20 ? faceCrSum / faceWSum : refSkin.cr;
 
-  // Goal skin tone blends 82% Image-2 reference face + 18% swapped face lighting so neck & body match seamlessly
-  const goalY = refSkin.y * 0.82 + swappedFaceY * 0.18;
-  const goalCb = refSkin.cb * 0.85 + swappedFaceCb * 0.15;
-  const goalCr = refSkin.cr * 0.85 + swappedFaceCr * 0.15;
+  // The supplied face reference is the single source of truth for skin tone.
+  // Keep the swapped face pixels untouched; adapt visible body skin to the reference face,
+  // while the per-pixel luminance variation below preserves natural body shading.
+  const goalY = refSkin.y;
+  const goalCb = refSkin.cb;
+  const goalCr = refSkin.cr;
 
   const deltaY = Math.max(-42, Math.min(42, goalY - bodyMeanY));
   const deltaCb = Math.max(-28, Math.min(28, goalCb - bodyMeanCb));
