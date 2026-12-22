@@ -444,11 +444,10 @@ export default function AuraAdStudio() {
     }
   };
 
-  const handleTransitionToVideoStudio = async () => {
+  // Navigation must not consume video-generation quota. Generation remains
+  // an explicit action on the video studio screen.
+  const handleTransitionToVideoStudio = () => {
     setStep("video");
-    if (adImageUrl && !videoUrl && !generatingVideo) {
-      await handleGenerateVideoAd();
-    }
   };
 
   return (
