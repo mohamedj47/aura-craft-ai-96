@@ -5263,7 +5263,7 @@ export async function transferFaceAndMatchBodyTone(
   const bodyBuf = toBuffer(cleanBodyUrl, normBody?.buffer);
   const faceBuf = toBuffer(cleanFaceUrl, normFace?.buffer);
   const matchBodyTone = req.matchBodyTone !== false;
-  const rawStrength = typeof req.toneMatchStrength === "number" ? req.toneMatchStrength : 85;
+  const rawStrength = typeof req.toneMatchStrength === "number" ? req.toneMatchStrength : 100;
   const strength = Math.max(0, Math.min(1, rawStrength / 100));
 
   const regions = await locateSingleSubjectAndFaceBox(cleanBodyUrl);
