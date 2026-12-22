@@ -31,6 +31,9 @@ jobs:
       - name: Validate the existing Node/Vercel build variant
         run: bun run build
 
+      - name: Isolate Cloudflare build output
+        run: rm -rf dist
+
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
 
