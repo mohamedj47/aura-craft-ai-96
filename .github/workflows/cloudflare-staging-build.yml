@@ -28,6 +28,30 @@ jobs:
       - name: Install dependencies and refresh Bun lockfile
         run: bun install
 
+      - name: Inspect resolved TanStack server entry before building
+        continue-on-error: true
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { resolveConfig } from "vite";
+          const config = await resolveConfig(
+            { configFile: "vite.config.ts", mode: "production" },
+            "build",
+          );
+          const ssr = config.environments?.ssr;
+          const input = ssr?.build?.rollupOptions?.input ?? ssr?.build?.rolldownOptions?.input;
+          const aliases = config.resolve?.alias ?? [];
+          console.log("RESOLVED_ROOT:", config.root);
+          console.log("RESOLVED_SSR_INPUT:", JSON.stringify(input));
+          console.log("TANSTACK_SERVER_ENTRY_ALIAS:", JSON.stringify(
+            aliases.filter((item) =>
+              String(item.find).includes("tanstack-start-server-entry") ||
+              String(item.replacement).includes("server.cloudflare") ||
+              String(item.replacement).includes("server.ts")
+            )
+          ));
+          NODE
+
       - name: Validate the existing Node/Vercel build variant
         run: bun run build
 
