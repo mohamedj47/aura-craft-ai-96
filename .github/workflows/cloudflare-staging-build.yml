@@ -182,3 +182,47 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Smoke-test deployed staging Worker
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const origin = "https://aura-craft-ai-96.mohamedmaqled559.workers.dev";
+
+          const home = await fetch(origin, { redirect: "follow" });
+          const homeType = home.headers.get("content-type") || "";
+          const homeBody = await home.text();
+          if (!home.ok || !homeType.includes("text/html") || !homeBody.trim()) {
+            throw new Error(
+              `Homepage smoke test failed: HTTP ${home.status}, content-type=${homeType}, body=${homeBody.slice(0, 300)}`,
+            );
+          }
+          console.log("PASS homepage:", home.status, homeType, `bytes=${homeBody.length}`);
+
+          const api = await fetch(`${origin}/api/supabase/config`, {
+            headers: { accept: "application/json" },
+            redirect: "follow",
+          });
+          const apiType = api.headers.get("content-type") || "";
+          const apiBody = await api.text();
+          if (!api.ok || !apiType.includes("application/json")) {
+            throw new Error(
+              `Supabase config API failed: HTTP ${api.status}, content-type=${apiType}, body=${apiBody.slice(0, 500)}`,
+            );
+          }
+          let payload;
+          try {
+            payload = JSON.parse(apiBody);
+          } catch {
+            throw new Error(`Supabase config API returned invalid JSON: ${apiBody.slice(0, 500)}`);
+          }
+          if (
+            payload?.ok !== true ||
+            typeof payload.supabaseUrl !== "string" ||
+            payload.hasPublishableKey !== true
+          ) {
+            throw new Error(`Supabase config API returned an unexpected payload: ${apiBody.slice(0, 500)}`);
+          }
+          console.log("PASS Supabase config API:", api.status, apiType, "ok=true", "publishable-key-present=true");
+          NODE
+
