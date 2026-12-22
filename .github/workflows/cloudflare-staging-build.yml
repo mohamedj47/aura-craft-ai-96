@@ -1,0 +1,44 @@
+name: Cloudflare staging build validation
+
+on:
+  push:
+    branches:
+      - cloudflare-worker-proxy-staging
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: cloudflare-worker-proxy-staging
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies and refresh Bun lockfile
+        run: bun install
+
+      - name: Commit lockfile update on staging branch
+        run: |
+          if ! git diff --quiet -- bun.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bun.lock
+            git commit -m "chore: refresh Cloudflare staging lockfile"
+            git push origin HEAD:cloudflare-worker-proxy-staging
+          fi
+
+      - name: Build Cloudflare variant
+        run: bun run build:cloudflare
+
+      - name: Validate Worker package without deploying
+        run: bunx wrangler deploy --dry-run
