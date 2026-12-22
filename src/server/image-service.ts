@@ -1211,9 +1211,17 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     lowerPrompt.includes("model") ||
     lowerPrompt.includes("أزياء") ||
     lowerPrompt.includes("موضة")
-  )
-    fallbackKey = "fashion";
-  else if (
+  ) {
+    if (
+      lowerPrompt.includes("summer") ||
+      lowerPrompt.includes("صيف") ||
+      lowerPrompt.includes("صيفية")
+    ) {
+      fallbackKey = "fashion_summer";
+    } else {
+      fallbackKey = "fashion";
+    }
+  } else if (
     lowerPrompt.includes("travel") ||
     lowerPrompt.includes("hotel") ||
     lowerPrompt.includes("سياحة") ||
@@ -1237,6 +1245,8 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
       "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1200&q=85",
     fashion:
       "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85",
+    fashion_summer:
+      "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1200&q=85",
     tourism:
       "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=85",
     ecommerce:

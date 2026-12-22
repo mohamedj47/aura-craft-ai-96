@@ -260,15 +260,49 @@ export default function AuraAdStudio() {
     setGeneratingStrategy(true);
     setTimeout(() => {
       const selectedCat = CATEGORIES.find((c) => c.id === brief.category) || CATEGORIES[0];
+      const brand = brief.brandName || "علامتنا التجارية";
+      const offer = brief.offer || "أفضل العروض الحصرية";
+      const location = brief.location || "المنطقة";
+      const target = brief.targetAudience || "الجمهور المستهدف";
+      const cta = brief.ctaText || "اطلب الآن";
+
       setStrategy({
-        concept: `حملة إعلانية تسويقية مركزة لـ "${brief.brandName}" تستهدف ${brief.targetAudience} لتعزيز ${brief.objective}.`,
-        angle: `التركيز على القيمة التنافسية والعرض الرئيسي: ${brief.offer}.`,
-        hook: `اكتشف الفرق الحقيقي والجودة الاستثنائية مع ${brief.brandName} في ${brief.location}.`,
-        headline: `ارتقِ بتجربتك مع ${brief.brandName}`,
-        subheadline: brief.offer,
-        bodyCopy: `نحن نقدم أفضل الحلول المتكاملة لتلبية احتياجاتك في ${brief.location} بأعلى معايير الجودة والاحترافية.`,
+        concept: `حملة إعلانية تسويقية مبتكرة لـ "${brand}" تستهدف ${target} في ${location} للترويج لـ "${offer}".`,
+        angle: `التركيز على القيمة التنافسية الاستثنائية والتميز في الجودة: ${offer}.`,
+        hook: `هل تبحث عن الأفضل؟ اكتشف الآن ما يقدمه ${brand} حصرياً في ${location}.`,
+        headline: `ارتقِ بتجربتك مع ${brand}`,
+        subheadline: offer,
+        bodyCopy: `في ${brand}، نقدم لك تجربة استثنائية مصممة خصيصاً لتلبي تطلعاتك في ${location} بأعلى معايير الجودة والفخامة.`,
         visualDirection: selectedCat.style,
       });
+
+      setStoryboard([
+        {
+          sceneNumber: 1,
+          duration: 3,
+          visualDesc: `لقطة سينمائية مبهرة تعكس هوية ${brand} وأجواء الفخامة في ${location}.`,
+          motionInstruction: "Slow cinematic zoom in, smooth focus pull",
+          voiceover: `اكتشف معنا عالم الجودة والتميز مع ${brand}.`,
+          onScreenText: brand,
+        },
+        {
+          sceneNumber: 2,
+          duration: 4,
+          visualDesc: `استعراض جذاب ومقرب للمنتج أو الخدمة المميزة مع التركيز على العرض: ${offer}.`,
+          motionInstruction: "Subtle pan right, elegant subject tracking",
+          voiceover: offer,
+          onScreenText: offer.slice(0, 35),
+        },
+        {
+          sceneNumber: 3,
+          duration: 3,
+          visualDesc: `مشهد ختامي احترافي يبرز شعار ${brand} مع دعوة واضحة للتفاعل.`,
+          motionInstruction: "Static epic portrait with soft lighting pulse",
+          voiceover: `لا تفوت الفرصة، ${cta} ولاحظ الفرق بنفسك.`,
+          onScreenText: cta,
+        },
+      ]);
+
       setGeneratingStrategy(false);
       setStep("strategy");
     }, 1200);
@@ -280,7 +314,17 @@ export default function AuraAdStudio() {
     setSavedNotice(null);
     try {
       const selectedCat = CATEGORIES.find((c) => c.id === brief.category) || CATEGORIES[0];
-      const finalPrompt = `Ultra-high-end commercial advertising masterclass photograph for ${brief.brandName}, featuring ${brief.offer}. ${selectedCat.style}. Vibrant rich color grading, cinematic volumetric studio lighting, photorealistic textures, award-winning global advertising campaign art direction, sharp focus, 8k resolution, flawless professional model and styling.`;
+      const isSummer =
+        brief.offer.includes("صيف") ||
+        brief.offer.includes("summer") ||
+        brief.targetAudience.includes("صيف") ||
+        brief.targetAudience.includes("summer");
+
+      const seasonalStyle = isSummer
+        ? "Summer fashion editorial, lightweight airy designer clothing, linen and silk fabrics, bright sunny outdoor lighting, vibrant Mediterranean summer mood, absolutely zero heavy coats or winter wear."
+        : selectedCat.style;
+
+      const finalPrompt = `Ultra-high-end commercial advertising masterclass photograph for ${brief.brandName}, featuring ${brief.offer}. ${seasonalStyle}. Vibrant rich color grading, cinematic volumetric studio lighting, photorealistic textures, award-winning global advertising campaign art direction, sharp focus, 8k resolution, flawless professional model and styling.`;
 
       const res = await fetch("/api/image/generate", {
         method: "POST",
@@ -397,6 +441,13 @@ export default function AuraAdStudio() {
     } catch (err) {
       setGeneratingVideo(false);
       setGenerationError((err as Error)?.message || "حدث خطأ في خدمة الفيديو.");
+    }
+  };
+
+  const handleTransitionToVideoStudio = async () => {
+    setStep("video");
+    if (adImageUrl && !videoUrl && !generatingVideo) {
+      await handleGenerateVideoAd();
     }
   };
 
@@ -916,7 +967,7 @@ export default function AuraAdStudio() {
 
                   <button
                     type="button"
-                    onClick={() => setStep("video")}
+                    onClick={handleTransitionToVideoStudio}
                     className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/30"
                   >
                     <Video className="w-4 h-4" />
