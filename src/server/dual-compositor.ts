@@ -2254,11 +2254,6 @@ export async function harmonizeBodySkinToneToFace(params: {
   let bodyCrSum = 0;
   const bodyYVals: number[] = [];
 
-  let faceWSum = 0;
-  let faceYSum = 0;
-  let faceCbSum = 0;
-  let faceCrSum = 0;
-
   for (let py = 0; py < th; py++) {
     for (let px = 0; px < tw; px++) {
       const sMask = getSpatialMask(px, py);
@@ -2273,19 +2268,15 @@ export async function harmonizeBodySkinToneToFace(params: {
       if (conf < 0.3) continue;
 
       const ell = Math.pow((px - fCx) / fRx, 2) + Math.pow((py - fCy) / fRy, 2);
-      if (ell <= 0.9) {
-        faceWSum += conf;
-        faceYSum += y * conf;
-        faceCbSum += cb * conf;
-        faceCrSum += cr * conf;
-      } else {
-        const w = conf * sMask;
-        bodyWSum += w;
-        bodyYSum += y * w;
-        bodyCbSum += cb * w;
-        bodyCrSum += cr * w;
-        bodyYVals.push(y);
-      }
+      // Exclude the face region from body statistics; the face reference must never be recolored.
+      if (ell <= 0.9) continue;
+
+      const w = conf * sMask;
+      bodyWSum += w;
+      bodyYSum += y * w;
+      bodyCbSum += cb * w;
+      bodyCrSum += cr * w;
+      bodyYVals.push(y);
     }
   }
 
@@ -2304,10 +2295,6 @@ export async function harmonizeBodySkinToneToFace(params: {
   let bodyVarY = 0;
   for (const yv of bodyYVals) bodyVarY += (yv - bodyMeanY) * (yv - bodyMeanY);
   const bodyStdY = Math.sqrt(bodyVarY / Math.max(1, bodyYVals.length));
-
-  const swappedFaceY = faceWSum >= 20 ? faceYSum / faceWSum : refSkin.y;
-  const swappedFaceCb = faceWSum >= 20 ? faceCbSum / faceWSum : refSkin.cb;
-  const swappedFaceCr = faceWSum >= 20 ? faceCrSum / faceWSum : refSkin.cr;
 
   // The supplied face reference is the single source of truth for skin tone.
   // Keep the swapped face pixels untouched; adapt visible body skin to the reference face,
