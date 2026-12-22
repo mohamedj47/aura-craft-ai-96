@@ -74,11 +74,11 @@ const isCloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
 export default defineConfig({
   nitro: false,
   tanstackStart: {
-    // Keep the existing Node.js server entry for Vercel.
-    // Cloudflare gets a separate proxy-safe entry so Node-only media services
-    // continue to execute exclusively on Vercel.
+    // The production Vercel build keeps the existing Node.js server entry.
+    // The Cloudflare build uses a lightweight entry that proxies backend work
+    // to Vercel instead of importing Node-only media services into the Worker.
     client: { entry: "client" },
-    server: { entry: "server" },
+    server: { entry: isCloudflareBuild ? "server.cloudflare" : "server" },
   },
   vite: {
     plugins: [cloudflare({ viteEnvironment: { name: "ssr" } })],
