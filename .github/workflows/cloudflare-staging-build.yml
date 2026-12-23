@@ -13,6 +13,8 @@ on:
       - "bun.lock"
       - "wrangler.toml"
       - "src/server.cloudflare.ts"
+      - "src/lib/video.functions.ts"
+      - "src/lib/backup-video.functions.ts"
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
