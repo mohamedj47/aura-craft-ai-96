@@ -237,5 +237,37 @@ jobs:
             throw new Error(`Supabase config API returned an unexpected payload: ${apiBody.slice(0, 500)}`);
           }
           console.log("PASS Supabase config API:", api.status, apiType, "ok=true", "publishable-key-present=true");
+
+          // Send an intentionally empty payload. The server validates both image inputs
+          // before any provider is called, so this checks routing/JSON handling without
+          // uploading user images or consuming generation quota.
+          const faceTransfer = await fetch(`${origin}/api/image/face-transfer`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({}),
+            redirect: "manual",
+          });
+          const faceType = faceTransfer.headers.get("content-type") || "";
+          const faceBody = await faceTransfer.text();
+          console.log("FACE_TRANSFER_DIAGNOSTIC:", JSON.stringify({
+            status: faceTransfer.status,
+            contentType: faceType,
+            body: faceBody.slice(0, 1200),
+          }));
+          if (!faceType.includes("application/json")) {
+            throw new Error(
+              `Face-transfer endpoint returned non-JSON: HTTP ${faceTransfer.status}, content-type=${faceType}, body=${faceBody.slice(0, 500)}`,
+            );
+          }
+          let facePayload;
+          try {
+            facePayload = JSON.parse(faceBody);
+          } catch {
+            throw new Error(`Face-transfer endpoint returned invalid JSON: ${faceBody.slice(0, 500)}`);
+          }
+          if (facePayload?.ok !== false || typeof facePayload?.error !== "string") {
+            throw new Error(`Face-transfer endpoint returned an unexpected validation response: ${faceBody.slice(0, 500)}`);
+          }
+          console.log("PASS face-transfer route: JSON validation error returned without invoking image providers.");
           NODE
 
