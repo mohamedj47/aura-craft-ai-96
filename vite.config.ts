@@ -5,6 +5,7 @@
 //     React/TanStack dedupe, error logger plugins, and sandbox detection (port/host/strictPort).
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { cloudflare } from "@cloudflare/vite-plugin";
 import { createLogger } from "vite";
 
 interface WarningObject {
@@ -68,14 +69,26 @@ const customLogger = (() => {
   return logger;
 })();
 
+const isCloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
+
 export default defineConfig({
   nitro: false,
   tanstackStart: {
-    // Explicit client and server entries in src/
+    // Keep the production Vercel build on the existing Node.js server entry.
+    // The Cloudflare build must use the lightweight backend-proxy entry.
+    // TanStack resolves this path relative to srcDirectory.
     client: { entry: "client" },
-    server: { entry: "server" },
+    server: {
+      entry: isCloudflareBuild ? "./server.cloudflare.ts" : "./server.ts",
+    },
   },
   vite: {
+    // Compile-time flag lets Rollup remove Node-only server-function imports
+    // from the Cloudflare proxy bundle while retaining them in the Vercel build.
+    define: {
+      __CLOUDFLARE_BUILD__: JSON.stringify(isCloudflareBuild),
+    },
+    plugins: [cloudflare({ viteEnvironment: { name: "ssr" } })],
     customLogger,
     ssr: {
       noExternal: ["tslib"],
