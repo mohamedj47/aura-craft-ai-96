@@ -5190,19 +5190,6 @@ export async function transferFaceAndMatchBodyTone(
   const cleanBodyUrl = normBody?.dataUrl || bodyImg.dataUrl;
   const cleanFaceUrl = normFace?.dataUrl || faceImg.dataUrl;
 
-  const safety = await verifySafeNonExplicitFaceTransferWithGemini({
-    bodyImageDataUrl: cleanBodyUrl,
-    faceImageDataUrl: cleanFaceUrl,
-  });
-  if (!safety.allowed) {
-    return {
-      ok: false,
-      imageUrl: "",
-      source: "face-transfer",
-      error: safety.reason || "تم حظر العملية بواسطة فلتر الأمان.",
-    };
-  }
-
   const toBuffer = (dataUrl: string, fallbackBuf?: Buffer): Buffer => {
     if (fallbackBuf) return fallbackBuf;
     const idx = dataUrl.indexOf(",");
@@ -5215,12 +5202,52 @@ export async function transferFaceAndMatchBodyTone(
   const rawStrength = typeof req.toneMatchStrength === "number" ? req.toneMatchStrength : 85;
   const strength = Math.max(0, Math.min(1, rawStrength / 100));
 
-  const regions = await locateSingleSubjectAndFaceBox(cleanBodyUrl);
+  // These independent preflight tasks used to run sequentially, consuming most
+  // of the short serverless request window before the diffusion providers began.
+  // Run them concurrently, and skip face-region analysis when tone matching is off.
+  const regionsPromise =
+    matchBodyTone && strength > 0.01
+      ? locateSingleSubjectAndFaceBox(cleanBodyUrl)
+      : Promise.resolve(null);
+  const bodyDimensionsPromise = (async () => {
+    try {
+      const sharpFn = await loadSharpFn();
+      const m = await sharpFn(bodyBuf).metadata();
+      const rawW = m.width || 1024;
+      const rawH = m.height || 1024;
+      const scale = Math.min(1280 / Math.max(rawW, rawH), 1.5);
+      const snap8 = (n: number) => Math.max(512, Math.min(1280, Math.round((n * scale) / 8) * 8));
+      return { width: snap8(rawW), height: snap8(rawH) };
+    } catch {
+      return { width: 1024, height: 1024 };
+    }
+  })();
+
+  const [safety, regions, bodyDimRes] = await Promise.all([
+    verifySafeNonExplicitFaceTransferWithGemini({
+      bodyImageDataUrl: cleanBodyUrl,
+      faceImageDataUrl: cleanFaceUrl,
+    }),
+    regionsPromise,
+    bodyDimensionsPromise,
+  ]);
+
+  if (!safety.allowed) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "face-transfer",
+      error: safety.reason || "تم حظر العملية بواسطة فلتر الأمان.",
+    };
+  }
 
   const applyToneHarmonization = async (
     resultBuf: Buffer,
   ): Promise<{ finalBuf: Buffer; adjustedPixelCount: number; harmonized: boolean }> => {
     if (!matchBodyTone || strength <= 0.01) {
+      return { finalBuf: resultBuf, adjustedPixelCount: 0, harmonized: false };
+    }
+    if (!regions) {
       return { finalBuf: resultBuf, adjustedPixelCount: 0, harmonized: false };
     }
     try {
@@ -5245,23 +5272,6 @@ export async function transferFaceAndMatchBodyTone(
       return { finalBuf: resultBuf, adjustedPixelCount: 0, harmonized: false };
     }
   };
-
-  const bodyDimRes = await (async () => {
-    try {
-      const sharpFn = await loadSharpFn();
-      const m = await sharpFn(bodyBuf).metadata();
-      const rawW = m.width || 1024;
-      const rawH = m.height || 1024;
-      const scale = Math.min(1280 / Math.max(rawW, rawH), 1.5);
-      const snap8 = (n: number) => Math.max(512, Math.min(1280, Math.round((n * scale) / 8) * 8));
-      return {
-        width: snap8(rawW),
-        height: snap8(rawH),
-      };
-    } catch {
-      return { width: 1024, height: 1024 };
-    }
-  })();
 
   const authTokens = getRotatedHfTokens(req.hfToken)
     .map((t) => t.token)
