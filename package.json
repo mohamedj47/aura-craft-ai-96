@@ -10,7 +10,8 @@
     "start": "node server.mjs",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "build:cloudflare": "CLOUDFLARE_BUILD=1 NODE_ENV=production vite build"
   },
   "dependencies": {
     "@google/genai": "^3.6.0",
@@ -92,6 +93,7 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "^8.1.5",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.173.1",
+    "@cloudflare/vite-plugin": "^1.72.1"
   }
 }
