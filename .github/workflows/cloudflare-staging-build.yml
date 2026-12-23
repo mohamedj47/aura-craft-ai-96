@@ -5,6 +5,7 @@ on:
     branches:
       - fix/cloudflare-vite-proxy-validation
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches:
       - main
     paths:
