@@ -1,0 +1,228 @@
+name: Cloudflare isolated staging validation and deploy
+
+on:
+  push:
+    branches:
+      - fix/cloudflare-vite-proxy-validation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    if: github.ref == 'refs/heads/fix/cloudflare-vite-proxy-validation'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/cloudflare-vite-proxy-validation
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies and refresh Bun lockfile
+        run: bun install
+
+      - name: Inspect resolved TanStack server entry before building
+        continue-on-error: true
+        env:
+          CLOUDFLARE_BUILD: "1"
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { resolveConfig } from "vite";
+          const config = await resolveConfig(
+            { configFile: "vite.config.ts", mode: "production" },
+            "build",
+          );
+          const ssr = config.environments?.ssr;
+          const input = ssr?.build?.rollupOptions?.input ?? ssr?.build?.rolldownOptions?.input;
+          const aliases = config.resolve?.alias ?? [];
+          console.log("RESOLVED_ROOT:", config.root);
+          console.log("RESOLVED_SSR_INPUT:", JSON.stringify(input));
+          console.log("TANSTACK_SERVER_ENTRY_ALIAS:", JSON.stringify(
+            aliases.filter((item) =>
+              String(item.find).includes("tanstack-start-server-entry") ||
+              String(item.replacement).includes("server.cloudflare") ||
+              String(item.replacement).includes("server.ts")
+            )
+          ));
+          NODE
+
+      - name: Validate the existing Node/Vercel build variant
+        run: bun run build
+
+      - name: Isolate Cloudflare build output
+        run: rm -rf dist
+
+      - name: Build Cloudflare variant
+        run: bun run build:cloudflare
+
+      - name: Inspect TanStack server-entry configuration and generated sources
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "=== Installed Lovable config package ==="
+          find node_modules/@lovable.dev/vite-tanstack-config -maxdepth 3 -type f -print | sort | head -40
+          echo "=== TanStack plugin entry handling ==="
+          grep -R -n -E "serverEntry|server\.entry|serverEntryPath|entry:.*server" node_modules/@tanstack/react-start node_modules/@tanstack/start-plugin-core node_modules/@tanstack/start-server-core 2>/dev/null | head -100 || true
+          echo "=== Compiled Worker entry header ==="
+          head -c 5000 dist/server/index.js || true
+          echo
+          echo "=== Source map source list (first 120) ==="
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const map = JSON.parse(fs.readFileSync('dist/server/index.js.map', 'utf8'));
+          console.log('file:', map.file);
+          console.log('sources count:', map.sources?.length ?? 0);
+          for (const source of (map.sources ?? []).slice(0, 120)) console.log(source);
+          console.log('sourcesContent count:', map.sourcesContent?.length ?? 0);
+          NODE
+
+      - name: Diagnose actual Worker entry from source maps
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const root = 'dist/server';
+          const maps = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith('.js.map')) maps.push(full);
+            }
+          }
+          walk(root);
+
+          console.log('Source maps found:', maps.length);
+          let matched = 0;
+          for (const file of maps) {
+            let map;
+            try { map = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch (error) {
+              console.log('Unreadable source map:', file, String(error));
+              continue;
+            }
+            const sources = map.sources ?? [];
+            const interesting = sources.filter((source) =>
+              /server(?:\\.cloudflare)?\\.ts|video-service|image-service|wan-video-service/i.test(source)
+            );
+            if (interesting.length) {
+              matched += interesting.length;
+              console.log('MAP:', file);
+              for (const source of interesting) console.log('  SOURCE:', source);
+            }
+            const contents = map.sourcesContent ?? [];
+            for (let i = 0; i < sources.length; i++) {
+              if (/server\\.cloudflare\\.ts/i.test(sources[i]) && contents[i]) {
+                console.log('  CLOUDFLARE_ENTRY_SOURCE_CONTAINS_PROXY_MARKER:',
+                  contents[i].includes('CloudflareBackendProxy'));
+              }
+            }
+          }
+          console.log('Relevant source-map entries:', matched);
+          NODE
+
+      - name: Verify the custom Cloudflare proxy is present in the Worker bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          matches="$(grep -R -l --include='*.js' --include='*.mjs' 'CloudflareBackendProxy' dist/server || true)"
+          if [ -z "$matches" ]; then
+            echo "ERROR: Proxy marker not found in any generated Worker JavaScript chunk."
+            echo "Generated server files:"
+            find dist/server -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
+            echo "Generated Wrangler configuration:"
+            cat dist/server/wrangler.json
+            exit 1
+          fi
+          echo "Confirmed: proxy marker found in generated Worker bundle:"
+          printf '%s\\n' "$matches"
+          echo "Generated Wrangler configuration:"
+          cat dist/server/wrangler.json
+
+      - name: Verify Cloudflare bundle excludes Node media services
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find dist/server -type f -print | grep -E '/(video-service|image-service|wan-video-service)[^/]*$'; then
+            echo "Cloudflare bundle unexpectedly contains Node-only media services."
+            exit 1
+          fi
+          echo "Cloudflare bundle contains no Node-only media service chunks."
+
+      - name: Validate Worker package without deploying
+        run: bunx wrangler deploy --dry-run
+
+      - name: Preserve Cloudflare build diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-staging-build-diagnostics
+          if-no-files-found: warn
+          retention-days: 3
+          path: |
+            dist/server/index.js
+            dist/server/index.js.map
+            dist/server/wrangler.json
+            node_modules/@lovable.dev/vite-tanstack-config/
+            node_modules/@tanstack/react-start/
+            node_modules/@tanstack/start-plugin-core/
+
+      - name: Deploy staging Worker only
+        run: bunx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Smoke-test deployed staging Worker
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const origin = "https://aura-craft-ai-96-staging.mohamedmaqled559.workers.dev";
+
+          const home = await fetch(origin, { redirect: "follow" });
+          const homeType = home.headers.get("content-type") || "";
+          const homeBody = await home.text();
+          if (!home.ok || !homeType.includes("text/html") || !homeBody.trim()) {
+            throw new Error(
+              `Homepage smoke test failed: HTTP ${home.status}, content-type=${homeType}, body=${homeBody.slice(0, 300)}`,
+            );
+          }
+          console.log("PASS homepage:", home.status, homeType, `bytes=${homeBody.length}`);
+
+          const api = await fetch(`${origin}/api/supabase/config`, {
+            headers: { accept: "application/json" },
+            redirect: "follow",
+          });
+          const apiType = api.headers.get("content-type") || "";
+          const apiBody = await api.text();
+          if (!api.ok || !apiType.includes("application/json")) {
+            throw new Error(
+              `Supabase config API failed: HTTP ${api.status}, content-type=${apiType}, body=${apiBody.slice(0, 500)}`,
+            );
+          }
+          let payload;
+          try {
+            payload = JSON.parse(apiBody);
+          } catch {
+            throw new Error(`Supabase config API returned invalid JSON: ${apiBody.slice(0, 500)}`);
+          }
+          if (
+            payload?.ok !== true ||
+            typeof payload.supabaseUrl !== "string" ||
+            payload.hasPublishableKey !== true
+          ) {
+            throw new Error(`Supabase config API returned an unexpected payload: ${apiBody.slice(0, 500)}`);
+          }
+          console.log("PASS Supabase config API:", api.status, apiType, "ok=true", "publishable-key-present=true");
+          NODE
+
