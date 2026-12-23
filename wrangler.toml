@@ -4,7 +4,7 @@ compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
-BACKEND_ORIGIN = "https://aura-craft-ai-96-a3sq.vercel.app"
+BACKEND_ORIGIN = "https://aura-craft-ai-96-a3sq-git-fix-cloudfla-b7c5cd-mido-dos-projects.vercel.app"
 
 # API and server-function requests must reach the Worker before SPA asset fallback.
 [assets]
