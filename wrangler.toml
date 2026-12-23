@@ -1,3 +1,14 @@
-name = "aura-craft-ai"
-main = "server.mjs"
-compatibility_date = "2024-09-23"
+name = "aura-craft-ai-96-staging"
+main = "src/server.cloudflare.ts"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+BACKEND_ORIGIN = "https://aura-craft-ai-96-a3sq.vercel.app"
+
+# API and server-function requests must reach the Worker before SPA asset fallback.
+[assets]
+run_worker_first = ["/api", "/api/*", "/upload", "/upload/*", "/_serverFn", "/_serverFn/*"]
+
+[observability]
+enabled = true
