@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
+declare const __CLOUDFLARE_BUILD__: boolean;
+
 export interface StartBackupVideoInput {
   image: string;
   prompt: string;
@@ -43,6 +45,14 @@ export interface CheckBackupVideoResult {
 export const startBackupVideo = createServerFn({ method: "POST" })
   .validator((data: StartBackupVideoInput) => data)
   .handler(async ({ data }): Promise<StartBackupVideoResult> => {
+    // Cloudflare proxies /_serverFn to Vercel; never bundle Node media code here.
+    if (__CLOUDFLARE_BUILD__) {
+      return {
+        ok: false,
+        error: "Backup video generation must be executed by the configured backend.",
+      };
+    }
+
     try {
       const { startVideoGeneration } = await import("@/server/video-service");
       const rawImage = (data.image || "").trim();
@@ -133,6 +143,14 @@ export const startBackupVideo = createServerFn({ method: "POST" })
 export const checkBackupVideo = createServerFn({ method: "POST" })
   .validator((data: { id: string }) => data)
   .handler(async ({ data }): Promise<CheckBackupVideoResult> => {
+    // Cloudflare proxies /_serverFn to Vercel; never bundle Node media code here.
+    if (__CLOUDFLARE_BUILD__) {
+      return {
+        status: "failed",
+        error: "Backup video status must be checked by the configured backend.",
+      };
+    }
+
     try {
       const { checkVideoStatus } = await import("@/server/video-service");
       const status = await checkVideoStatus(data.id);
