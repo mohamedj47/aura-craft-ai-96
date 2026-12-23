@@ -4,6 +4,16 @@ on:
   push:
     branches:
       - fix/cloudflare-vite-proxy-validation
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "vite.config.ts"
+      - "package.json"
+      - "bun.lock"
+      - "wrangler.toml"
+      - "src/server.cloudflare.ts"
+      - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +21,7 @@ permissions:
 
 jobs:
   build-and-deploy:
-    if: github.ref == 'refs/heads/fix/cloudflare-vite-proxy-validation'
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/fix/cloudflare-vite-proxy-validation' || github.event.pull_request.head.ref == 'fix/cloudflare-vite-proxy-validation'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout staging branch
@@ -25,8 +35,8 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Install dependencies and refresh Bun lockfile
-        run: bun install
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
 
       - name: Inspect resolved TanStack server entry before building
         continue-on-error: true
