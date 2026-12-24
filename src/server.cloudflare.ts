@@ -473,22 +473,30 @@ async function proxyVideoStream(request: Request, url: URL): Promise<Response> {
   if (!backendResponse.ok || !backendResponse.body) return backendResponse;
 
   const contentLength = Number(backendResponse.headers.get("content-length") || 0);
+  let durableVideoStored = false;
   if (contentLength > 0 && contentLength <= 25 * 1024 * 1024) {
     try {
       const bytes = await backendResponse.clone().arrayBuffer();
       if (bytes.byteLength > 0 && bytes.byteLength <= 25 * 1024 * 1024) {
-        await callWanJobStore(operationName, "/cache", {
+        const cacheResponse = await callWanJobStore(operationName, "/cache", {
           method: "POST",
           headers: { "Content-Type": "video/mp4" },
           body: bytes,
         });
+        durableVideoStored = Boolean(cacheResponse?.ok);
       }
     } catch (error) {
       console.warn("[WanDurableStorage] Could not cache completed MP4 in R2:", error);
     }
   }
 
-  return backendResponse;
+  const responseHeaders = new Headers(backendResponse.headers);
+  responseHeaders.set("x-aura-durable-video", durableVideoStored ? "true" : "false");
+  return new Response(backendResponse.body, {
+    status: backendResponse.status,
+    statusText: backendResponse.statusText,
+    headers: responseHeaders,
+  });
 }
 
 export default {
