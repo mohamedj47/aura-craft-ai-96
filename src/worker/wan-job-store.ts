@@ -130,7 +130,7 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
           progress: 100,
           hasAudio: job.hasAudio,
           videoUri: `/api/video/stream?uri=${encodeURIComponent(job.operationName)}`,
-          durable: true,
+          durable: Boolean(job.videoKey),
         });
       }
       if (job.status === "failed") {
