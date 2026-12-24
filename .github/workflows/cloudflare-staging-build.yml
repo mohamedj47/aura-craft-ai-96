@@ -18,6 +18,8 @@ on:
       - "src/lib/backup-video.functions.ts"
       - "src/routes/index.tsx"
       - "src/lib/gallery-store.ts"
+      - "src/components/AuraAdStudio.tsx"
+      - "src/server.ts"
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
@@ -118,6 +120,32 @@ jobs:
           }
           console.log("PASS: local gallery persistence precedes auth and cloud upload.");
           NODE
+      - name: Verify Ad Studio uses real AI strategy and bounded video polling
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const ui = fs.readFileSync("src/components/AuraAdStudio.tsx", "utf8");
+          const server = fs.readFileSync("src/server.ts", "utf8");
+          const strategyStart = ui.indexOf("const handleGenerateStrategy = async () => {");
+          const strategyEnd = ui.indexOf("const handleGenerateAdVisual", strategyStart);
+          if (strategyStart < 0 || strategyEnd < 0) throw new Error("Ad strategy handler not found");
+          const strategy = ui.slice(strategyStart, strategyEnd);
+          if (!strategy.includes('fetch("/api/ad/strategy"')) throw new Error("Ad Studio must call the real AI strategy endpoint");
+          if (!strategy.includes('primaryLang: "ar"')) throw new Error("Ad strategy language must be explicit");
+          if (!server.includes('url.pathname === "/api/ad/strategy"')) throw new Error("AI strategy server endpoint is missing");
+          if (strategy.includes("setTimeout(")) throw new Error("Canned timer-based strategy generation remains");
+          const videoStart = ui.indexOf("const handleGenerateVideoAd");
+          const videoEnd = ui.indexOf("// Navigation must not consume video-generation quota", videoStart);
+          if (videoStart < 0 || videoEnd < 0) throw new Error("Ad video handler not found");
+          const video = ui.slice(videoStart, videoEnd);
+          if (!video.includes("pollAttempts >= 60") || !video.includes("clearInterval(pollInterval)")) {
+            throw new Error("Ad video polling must terminate after a bounded wait");
+          }
+          if (!video.includes("pollInFlight")) throw new Error("Ad video polling must prevent overlapping status requests");
+          console.log("PASS: Ad Studio uses the server AI strategy and has bounded, non-overlapping video polling.");
+          NODE
+
       - name: Run Gallery image and video persistence regression tests
         run: |
           bun tests/gallery-comprehensive-persistence.ts
