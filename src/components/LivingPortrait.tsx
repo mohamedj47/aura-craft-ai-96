@@ -99,7 +99,7 @@ export default function LivingPortrait() {
       if (staged.speechText !== undefined) setSpeechText(staged.speechText);
       if (staged.voice) setStagedVoice(staged.voice);
       if (staged.dialectMode) setStagedDialectMode(staged.dialectMode);
-      if (staged.duration) setDuration(staged.duration);
+      if (staged.duration) setDuration(Math.min(5, Math.max(1, Number(staged.duration) || 5)));
       if (staged.cameraMotion) setCameraMotion(staged.cameraMotion as CameraMotion);
       if (staged.style) setStyle(staged.style as VideoStyle);
       if (staged.aspectRatio) setAspectRatio(staged.aspectRatio);
@@ -1207,7 +1207,7 @@ export default function LivingPortrait() {
               Duration (المدة)
             </label>
             <div className="grid grid-cols-2 gap-2">
-              {[5, 10].map((d) => (
+              {[3, 5].map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -1225,7 +1225,7 @@ export default function LivingPortrait() {
                 </button>
               ))}
             </div>
-            {duration !== 5 && duration !== 10 && (
+            {duration !== 3 && duration !== 5 && (
               <div className="mt-1.5 flex items-center justify-between px-2.5 py-1 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-300">
                 <span>المدة المحددة حاليًا حسب الرصيد:</span>
                 <span className="font-bold">{duration} ثوانٍ</span>
