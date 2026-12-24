@@ -5218,6 +5218,11 @@ export async function transferFaceAndMatchBodyTone(
 ): Promise<FaceTransferResponse> {
   // Enforce one end-to-end deadline, including image resolution and preflight work.
   // The browser aborts this request after 58s, so keep server processing within 48s.
+  const transferStartedAt = Date.now();
+  const TRANSFER_BUDGET_MS = 48_000;
+  const remainingBudgetMs = () =>
+    Math.max(0, TRANSFER_BUDGET_MS - (Date.now() - transferStartedAt));
+
   const extraInstruction = (req.instruction || "").trim();
   if (extraInstruction) {
     const policy = checkPromptContentPolicy(extraInstruction);
@@ -5345,11 +5350,6 @@ export async function transferFaceAndMatchBodyTone(
   ]
     .filter(Boolean)
     .join(" ");
-
-  const transferStartedAt = Date.now();
-  const TRANSFER_BUDGET_MS = 48_000;
-  const remainingBudgetMs = () =>
-    Math.max(0, TRANSFER_BUDGET_MS - (Date.now() - transferStartedAt));
 
   let anonymousZeroGpuExhausted =
     authTokens.length === 0 && Date.now() < anonymousZeroGpuCooldownUntil;
