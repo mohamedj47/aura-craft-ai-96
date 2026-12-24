@@ -1,0 +1,183 @@
+name: Validate main fixes
+
+on:
+  push:
+    branches:
+      - fix/main-image-fallback-and-ad-video
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/server/image-service.ts"
+      - "src/routes/index.tsx"
+      - "src/lib/gallery-store.ts"
+      - "src/components/AuraAdStudio.tsx"
+      - "src/server.ts"
+      - "src/components/FaceTransferStudio.tsx"
+      - "src/integrations/supabase/client.ts"
+      - "src/integrations/supabase/client.server.ts"
+      - "src/integrations/supabase/auth-middleware.ts"
+      - ".github/workflows/validate-main-fixes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-main-fixes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build production app
+        run: bun run build
+
+      - name: Verify image failures cannot masquerade as stock-image success
+        run: |
+          grep -q 'ok: false' src/server/image-service.ts
+          ! grep -q 'commercial-fallback' src/server/image-service.ts
+          ! grep -q 'FALLBACK_COMMERCIAL_IMAGES' src/server/image-service.ts
+
+      - name: Verify Image Studio never fakes a successful generation
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const source = readFileSync("src/routes/index.tsx", "utf8");
+          const start = source.indexOf("const handleGenerate = async () => {");
+          const end = source.indexOf("const handleDownload =", start);
+          if (start < 0 || end < 0) throw new Error("Image generation handler not found");
+          const handler = source.slice(start, end);
+          if (handler.includes("image.pollinations.ai/prompt")) throw new Error("Fake fallback URL remains");
+          if (!handler.includes("if (!res.ok || !data?.ok")) throw new Error("Failed provider response is not rejected");
+          if (!handler.includes("لم يتم خصم أي توكنز")) throw new Error("Failure path does not preserve credits");
+          console.log("Image Studio rejects failures without fake output or credit deduction.");
+          NODE
+
+      - name: Verify Gallery persists locally before optional cloud sync
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const source = fs.readFileSync("src/lib/gallery-store.ts", "utf8");
+          const start = source.indexOf("export async function saveGeneratedImage");
+          const end = source.indexOf("// Canonical and backwards-compatible aliases", start);
+          if (start < 0 || end < 0) throw new Error("Image save function not found");
+          const save = source.slice(start, end);
+          const local = save.indexOf("await persistLocally(record)");
+          const auth = save.indexOf("await supabase.auth.getSession()");
+          const cloud = save.indexOf("await supabase.storage");
+          if (local < 0 || auth < 0 || cloud < 0 || local > auth || local > cloud) {
+            throw new Error("Gallery must persist locally before auth or Supabase network calls");
+          }
+          console.log("PASS: local gallery persistence precedes auth and cloud upload.");
+          NODE
+      - name: Verify Ad Studio uses real AI strategy and bounded video polling
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const ui = readFileSync("src/components/AuraAdStudio.tsx", "utf8");
+          const server = readFileSync("src/server.ts", "utf8");
+          const strategyStart = ui.indexOf("const handleGenerateStrategy = async () => {");
+          const strategyEnd = ui.indexOf("const handleGenerateAdVisual", strategyStart);
+          if (strategyStart < 0 || strategyEnd < 0) throw new Error("Ad strategy handler not found");
+          const strategy = ui.slice(strategyStart, strategyEnd);
+          if (!strategy.includes('fetch("/api/ad/strategy"')) throw new Error("Ad Studio must call the real AI strategy endpoint");
+          if (!strategy.includes('primaryLang: "ar"')) throw new Error("Ad strategy language must be explicit");
+          if (!server.includes('url.pathname === "/api/ad/strategy"')) throw new Error("AI strategy server endpoint is missing");
+          if (strategy.includes("setTimeout(")) throw new Error("Canned timer-based strategy generation remains");
+          const videoStart = ui.indexOf("const handleGenerateVideoAd");
+          const videoEnd = ui.indexOf("// Navigation must not consume video-generation quota", videoStart);
+          if (videoStart < 0 || videoEnd < 0) throw new Error("Ad video handler not found");
+          const video = ui.slice(videoStart, videoEnd);
+          if (!video.includes("pollAttempts >= 60") || !video.includes("clearInterval(pollInterval)")) {
+            throw new Error("Ad video polling must terminate after a bounded wait");
+          }
+          if (!video.includes("pollInFlight")) throw new Error("Ad video polling must prevent overlapping status requests");
+          console.log("PASS: Ad Studio uses the server AI strategy and has bounded, non-overlapping video polling.");
+          NODE
+
+      - name: Verify Face Transfer respects the serverless execution budget
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const service = readFileSync("src/server/image-service.ts", "utf8");
+          const ui = readFileSync("src/components/FaceTransferStudio.tsx", "utf8");
+          const start = service.indexOf("export async function transferFaceAndMatchBodyTone");
+          const end = service.length;
+          if (start < 0 || end < 0) throw new Error("Face Transfer service not found");
+          const transfer = service.slice(start, end);
+          const clock = transfer.indexOf("const transferStartedAt = Date.now()");
+          const imagePrep = transfer.indexOf("resolveImageInputToDataUrl");
+          if (clock < 0 || imagePrep < 0 || clock > imagePrep) {
+            throw new Error("Face Transfer time budget must include image preparation and preflight");
+          }
+          if (!transfer.includes("const TRANSFER_BUDGET_MS = 48_000")) {
+            throw new Error("Face Transfer must stay within the 60-second Vercel function budget");
+          }
+          if (!ui.includes("controller.abort(), 55_000") || !ui.includes("أكثر من 55 ثانية")) {
+            throw new Error("Face Transfer client timeout must leave margin below the serverless limit");
+          }
+          console.log("Face Transfer full-request execution budget is guarded.");
+          NODE
+
+      - name: Verify missing Supabase config never reports fake cloud success
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const source = readFileSync("src/integrations/supabase/client.ts", "utf8");
+          const admin = readFileSync("src/integrations/supabase/client.server.ts", "utf8");
+          const auth = readFileSync("src/integrations/supabase/auth-middleware.ts", "utf8");
+          if (!source.includes("createUnavailableQueryBuilder(unavailableError)")) {
+            throw new Error("Missing Supabase configuration must make database queries fail explicitly");
+          }
+          if (!source.includes("upload: async () => ({ data: null, error: unavailableError })")) {
+            throw new Error("Missing Supabase configuration must not fake successful Storage uploads");
+          }
+          if (!source.includes("signInWithPassword: async () => ({") || !source.includes("error: unavailableError")) {
+            throw new Error("Missing Supabase configuration must not fake successful authentication");
+          }
+          if (source.includes("data: [], error: null, count: 0")) {
+            throw new Error("Silent mock query success is still present");
+          }
+          if (!admin.includes("createUnavailableQueryBuilder(unavailableError)") ||
+              !admin.includes("upload: async () => ({ data: null, error: unavailableError })") ||
+              admin.includes("data: [], error: null, count: 0")) {
+            throw new Error("Missing Supabase service-role configuration must not fake successful admin operations");
+          }
+          if (!auth.includes('process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"]') ||
+              !auth.includes('process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["VITE_SUPABASE_PUBLISHABLE_KEY"]')) {
+            throw new Error("Server auth middleware must accept the configured VITE Supabase variables");
+          }
+          console.log("PASS: missing Supabase configuration reports errors instead of simulated cloud success.");
+          NODE
+
+      - name: Verify video generation remains user-triggered
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const source = readFileSync('src/components/AuraAdStudio.tsx', 'utf8');
+          const start = source.indexOf('const handleTransitionToVideoStudio');
+          const end = source.indexOf('};', start);
+          if (start < 0 || end < 0) throw new Error('Transition handler not found');
+          const handler = source.slice(start, end);
+          if (!handler.includes('setStep("video")')) throw new Error('Video navigation missing');
+          if (handler.includes('handleGenerateVideoAd')) throw new Error('Navigation unexpectedly starts generation');
+          console.log('Video generation is explicit on the video studio screen.');
+          NODE

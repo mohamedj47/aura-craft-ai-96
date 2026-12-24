@@ -151,7 +151,7 @@ export default function FaceTransferStudio({
     setCompareBefore(false);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 58_000);
+    const timeoutId = setTimeout(() => controller.abort(), 55_000);
 
     try {
       const tokenHeader = getStoredHfTokenHeader();
@@ -232,7 +232,7 @@ export default function FaceTransferStudio({
       const isTimeout = err instanceof Error && err.name === "AbortError";
       setError(
         isTimeout
-          ? "انتهت مهلة معالجة نقل الوجه (58 ثانية). يرجى المحاولة مرة أخرى أو إضافة رمز Hugging Face للحصول على أولوية أسرع."
+          ? "استغرقت معالجة نقل الوجه أكثر من 55 ثانية. لم يتم اعتماد نتيجة غير مكتملة؛ يرجى المحاولة مرة أخرى بعد قليل."
           : (err as Error)?.message || "حدث خطأ في الاتصال بالخادم أثناء معالجة الصور.",
       );
     } finally {

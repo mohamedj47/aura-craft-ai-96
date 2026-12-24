@@ -34,6 +34,7 @@ export interface StartVideoRequest {
   mimeType?: string | undefined;
   prompt: string;
   durationSeconds?: number | undefined;
+  qualityMode?: "standard" | "hq" | "max" | undefined;
   aspectRatio?: "16:9" | "9:16" | "1:1" | undefined;
   resolution?: "720p" | "1080p" | undefined;
   analysis?: ImageAnalysisResult | undefined;
@@ -199,6 +200,7 @@ export async function startVideoGeneration(req: StartVideoRequest) {
     prompt: req.prompt,
     userPrompt: userPromptText,
     durationSeconds: req.durationSeconds,
+    qualityMode: req.qualityMode,
     aspectRatio: req.aspectRatio,
     cameraMotion: req.cameraMotion,
     motionLevel: req.motionLevel,

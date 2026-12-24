@@ -1,0 +1,569 @@
+name: Cloudflare isolated staging validation and deploy
+
+on:
+  push:
+    branches:
+      - fix/cloudflare-vite-proxy-validation-v2
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - main
+    paths:
+      - "vite.config.ts"
+      - "package.json"
+      - "bun.lock"
+      - "wrangler.toml"
+      - "src/server.cloudflare.ts"
+      - "src/worker/**"
+      - "src/server/wan-video-service.ts"
+      - "tests/wan-durable-storage-validation.ts"
+      - "src/lib/video.functions.ts"
+      - "src/lib/backup-video.functions.ts"
+      - "src/routes/index.tsx"
+      - "src/lib/gallery-store.ts"
+      - "src/components/AuraAdStudio.tsx"
+      - "src/server.ts"
+      - "src/server/image-service.ts"
+      - "tests/face-skin-tone-validation.ts"
+      - "src/components/FaceTransferStudio.tsx"
+      - "src/integrations/supabase/client.ts"
+      - "src/integrations/supabase/client.server.ts"
+      - "src/integrations/supabase/auth-middleware.ts"
+      - ".github/workflows/cloudflare-staging-build.yml"
+  workflow_dispatch:
+
+# Keep only the newest validation/deploy for this branch; older commits must not
+# race and overwrite the isolated staging Worker after a newer build.
+concurrency:
+  group: cloudflare-staging-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/fix/cloudflare-vite-proxy-validation-v2' || github.event.pull_request.head.ref == 'fix/cloudflare-vite-proxy-validation-v2'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/cloudflare-vite-proxy-validation-v2
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Inspect resolved TanStack server entry before building
+        continue-on-error: true
+        env:
+          CLOUDFLARE_BUILD: "1"
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { resolveConfig } from "vite";
+          const config = await resolveConfig(
+            { configFile: "vite.config.ts", mode: "production" },
+            "build",
+          );
+          const ssr = config.environments?.ssr;
+          const input = ssr?.build?.rollupOptions?.input ?? ssr?.build?.rolldownOptions?.input;
+          const aliases = config.resolve?.alias ?? [];
+          console.log("RESOLVED_ROOT:", config.root);
+          console.log("RESOLVED_SSR_INPUT:", JSON.stringify(input));
+          console.log("TANSTACK_SERVER_ENTRY_ALIAS:", JSON.stringify(
+            aliases.filter((item) =>
+              String(item.find).includes("tanstack-start-server-entry") ||
+              String(item.replacement).includes("server.cloudflare") ||
+              String(item.replacement).includes("server.ts")
+            )
+          ));
+          NODE
+
+      - name: Validate the existing Node/Vercel build variant
+        run: bun run build
+
+      - name: Verify Image Studio never fakes a successful generation
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const source = fs.readFileSync("src/routes/index.tsx", "utf8");
+          const start = source.indexOf("const handleGenerate = async () => {");
+          const end = source.indexOf("const handleDownload =", start);
+          if (start < 0 || end < 0) throw new Error("Image generation handler not found");
+          const handler = source.slice(start, end);
+          if (handler.includes("image.pollinations.ai/prompt")) {
+            throw new Error("Image Studio still contains a client-side fake fallback URL");
+          }
+          if (!handler.includes("if (!res.ok || !data?.ok")) {
+            throw new Error("Image Studio must reject failed or malformed provider responses");
+          }
+          if (!handler.includes("لم يتم خصم أي توكنز")) {
+            throw new Error("Image Studio failure path must explicitly preserve credits");
+          }
+          console.log("PASS: failed generation cannot become a fallback image or consume credits.");
+          NODE
+
+      - name: Verify Gallery persists locally before optional cloud sync
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const source = fs.readFileSync("src/lib/gallery-store.ts", "utf8");
+          const start = source.indexOf("export async function saveGeneratedImage");
+          const end = source.indexOf("// Canonical and backwards-compatible aliases", start);
+          if (start < 0 || end < 0) throw new Error("Image save function not found");
+          const save = source.slice(start, end);
+          const local = save.indexOf("await persistLocally(record)");
+          const auth = save.indexOf("await supabase.auth.getSession()");
+          const cloud = save.indexOf("await supabase.storage");
+          if (local < 0 || auth < 0 || cloud < 0 || local > auth || local > cloud) {
+            throw new Error("Gallery must persist locally before auth or Supabase network calls");
+          }
+          console.log("PASS: local gallery persistence precedes auth and cloud upload.");
+          NODE
+      - name: Verify Ad Studio uses real AI strategy and bounded video polling
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const ui = fs.readFileSync("src/components/AuraAdStudio.tsx", "utf8");
+          const server = fs.readFileSync("src/server.ts", "utf8");
+          const strategyStart = ui.indexOf("const handleGenerateStrategy = async () => {");
+          const strategyEnd = ui.indexOf("const handleGenerateAdVisual", strategyStart);
+          if (strategyStart < 0 || strategyEnd < 0) throw new Error("Ad strategy handler not found");
+          const strategy = ui.slice(strategyStart, strategyEnd);
+          if (!strategy.includes('fetch("/api/ad/strategy"')) throw new Error("Ad Studio must call the real AI strategy endpoint");
+          if (!strategy.includes('primaryLang: "ar"')) throw new Error("Ad strategy language must be explicit");
+          if (!server.includes('url.pathname === "/api/ad/strategy"')) throw new Error("AI strategy server endpoint is missing");
+          if (strategy.includes("setTimeout(")) throw new Error("Canned timer-based strategy generation remains");
+          const videoStart = ui.indexOf("const handleGenerateVideoAd");
+          const videoEnd = ui.indexOf("// Navigation must not consume video-generation quota", videoStart);
+          if (videoStart < 0 || videoEnd < 0) throw new Error("Ad video handler not found");
+          const video = ui.slice(videoStart, videoEnd);
+          if (!video.includes("pollAttempts >= 60") || !video.includes("clearInterval(pollInterval)")) {
+            throw new Error("Ad video polling must terminate after a bounded wait");
+          }
+          if (!video.includes("pollInFlight")) throw new Error("Ad video polling must prevent overlapping status requests");
+          console.log("PASS: Ad Studio uses the server AI strategy and has bounded, non-overlapping video polling.");
+          NODE
+
+      - name: Verify Face Transfer respects the serverless execution budget
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const service = fs.readFileSync("src/server/image-service.ts", "utf8");
+          const ui = fs.readFileSync("src/components/FaceTransferStudio.tsx", "utf8");
+          const start = service.indexOf("export async function transferFaceAndMatchBodyTone");
+          const end = service.length;
+          if (start < 0 || end < 0) throw new Error("Face Transfer service not found");
+          const transfer = service.slice(start, end);
+          const clock = transfer.indexOf("const transferStartedAt = Date.now()");
+          const imagePrep = transfer.indexOf("resolveImageInputToDataUrl");
+          if (clock < 0 || imagePrep < 0 || clock > imagePrep) {
+            throw new Error("Face Transfer time budget must include image preparation and preflight");
+          }
+          if (!transfer.includes("const TRANSFER_BUDGET_MS = 48_000")) {
+            throw new Error("Face Transfer must stay within the 60-second Vercel function budget");
+          }
+          if (!ui.includes("controller.abort(), 55_000") || !ui.includes("أكثر من 55 ثانية")) {
+            throw new Error("Face Transfer client timeout must leave margin below the serverless limit");
+          }
+          console.log("PASS: Face Transfer's full server work and client timeout fit within the serverless limit.");
+          NODE
+
+      - name: Run Gallery image and video persistence regression tests
+        run: |
+          bun tests/gallery-comprehensive-persistence.ts
+          bun tests/video-gallery-save.ts
+          bun tests/face-skin-tone-validation.ts
+          bun tests/wan-durable-storage-validation.ts
+
+      - name: Isolate Cloudflare build output
+        run: rm -rf dist
+
+      - name: Load browser-safe Supabase config from the existing Vercel deployment
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const origin = "https://aura-craft-ai-96-eight.vercel.app";
+          const configResponse = await fetch(`${origin}/api/supabase/config`, {
+            headers: { accept: "application/json" },
+            redirect: "follow",
+          });
+          if (!configResponse.ok) {
+            throw new Error(`Vercel Supabase config endpoint failed: HTTP ${configResponse.status}`);
+          }
+          const config = await configResponse.json();
+          if (config?.ok !== true || typeof config.supabaseUrl !== "string" || config.hasPublishableKey !== true) {
+            throw new Error("Vercel did not confirm a configured Supabase URL and publishable key.");
+          }
+
+          const homeResponse = await fetch(origin, { redirect: "follow" });
+          if (!homeResponse.ok) throw new Error(`Vercel homepage failed: HTTP ${homeResponse.status}`);
+          const html = await homeResponse.text();
+          const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+\.js(?:\?[^"']*)?)["']/g)]
+            .map((match) => match[1])
+            .filter(Boolean);
+          const assets = await Promise.all(assetPaths.map(async (assetPath) => {
+            try {
+              const response = await fetch(new URL(assetPath, origin));
+              return response.ok ? await response.text() : "";
+            } catch {
+              return "";
+            }
+          }));
+          const bundle = assets.join("\n");
+          if (!bundle.includes(config.supabaseUrl)) {
+            throw new Error("The deployed Vercel browser bundle does not contain the configured Supabase URL.");
+          }
+
+          const candidates = [...bundle.matchAll(/sb_publishable_[A-Za-z0-9_-]+/g)].map((match) => match[0]);
+          const legacyCandidates = [...bundle.matchAll(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g)]
+            .map((match) => match[0])
+            .filter((token) => {
+              try {
+                const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+                return payload.role === "anon";
+              } catch {
+                return false;
+              }
+            });
+          const publishableKey = candidates[0] || legacyCandidates[0];
+          if (!publishableKey || publishableKey.startsWith("sb_secret_")) {
+            throw new Error("Could not safely recover a browser-publishable Supabase key from the deployed Vercel bundle.");
+          }
+
+          console.log("::add-mask::" + publishableKey);
+          fs.appendFileSync(process.env.GITHUB_ENV, `VITE_SUPABASE_URL=${config.supabaseUrl}\nVITE_SUPABASE_PUBLISHABLE_KEY=${publishableKey}\n`);
+          console.log("Loaded browser-safe Supabase configuration for", new URL(config.supabaseUrl).host, "(key masked).");
+          NODE
+
+      - name: Build Cloudflare variant
+        run: bun run build:cloudflare
+
+      - name: Verify Supabase client configuration is embedded in Cloudflare assets
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const root = "dist/client";
+          const files = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith(".js")) files.push(full);
+            }
+          }
+          walk(root);
+          const bundle = files.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+          const url = process.env.VITE_SUPABASE_URL;
+          const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+          if (!url || !key || !bundle.includes(url) || !bundle.includes(key)) {
+            throw new Error("Cloudflare browser bundle is missing the configured Supabase URL or publishable key.");
+          }
+          console.log("PASS: Cloudflare client bundle contains the configured Supabase URL and publishable key (not printed).");
+          NODE
+
+      - name: Verify missing Supabase config never reports fake cloud success
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const source = readFileSync("src/integrations/supabase/client.ts", "utf8");
+          const admin = readFileSync("src/integrations/supabase/client.server.ts", "utf8");
+          const auth = readFileSync("src/integrations/supabase/auth-middleware.ts", "utf8");
+          if (!source.includes("createUnavailableQueryBuilder(unavailableError)")) {
+            throw new Error("Missing Supabase configuration must make database queries fail explicitly");
+          }
+          if (!source.includes("upload: async () => ({ data: null, error: unavailableError })")) {
+            throw new Error("Missing Supabase configuration must not fake successful Storage uploads");
+          }
+          if (!source.includes("signInWithPassword: async () => ({") || !source.includes("error: unavailableError")) {
+            throw new Error("Missing Supabase configuration must not fake successful authentication");
+          }
+          if (source.includes("data: [], error: null, count: 0")) {
+            throw new Error("Silent mock query success is still present");
+          }
+          if (!admin.includes("createUnavailableQueryBuilder(unavailableError)") ||
+              !admin.includes("upload: async () => ({ data: null, error: unavailableError })") ||
+              admin.includes("data: [], error: null, count: 0")) {
+            throw new Error("Missing Supabase service-role configuration must not fake successful admin operations");
+          }
+          if (!auth.includes('process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"]') ||
+              !auth.includes('process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["VITE_SUPABASE_PUBLISHABLE_KEY"]')) {
+            throw new Error("Server auth middleware must accept the configured VITE Supabase variables");
+          }
+          console.log("PASS: missing Supabase configuration reports errors instead of simulated cloud success.");
+          NODE
+
+      - name: Inspect TanStack server-entry configuration and generated sources
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "=== Installed Lovable config package ==="
+          find node_modules/@lovable.dev/vite-tanstack-config -maxdepth 3 -type f -print | sort | head -40
+          echo "=== TanStack plugin entry handling ==="
+          grep -R -n -E "serverEntry|server\.entry|serverEntryPath|entry:.*server" node_modules/@tanstack/react-start node_modules/@tanstack/start-plugin-core node_modules/@tanstack/start-server-core 2>/dev/null | head -100 || true
+          echo "=== Compiled Worker entry header ==="
+          head -c 5000 dist/server/index.js || true
+          echo
+          echo "=== Source map source list (first 120) ==="
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const map = JSON.parse(fs.readFileSync('dist/server/index.js.map', 'utf8'));
+          console.log('file:', map.file);
+          console.log('sources count:', map.sources?.length ?? 0);
+          for (const source of (map.sources ?? []).slice(0, 120)) console.log(source);
+          console.log('sourcesContent count:', map.sourcesContent?.length ?? 0);
+          NODE
+
+      - name: Diagnose actual Worker entry from source maps
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+
+          const root = 'dist/server';
+          const maps = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith('.js.map')) maps.push(full);
+            }
+          }
+          walk(root);
+
+          console.log('Source maps found:', maps.length);
+          let matched = 0;
+          for (const file of maps) {
+            let map;
+            try { map = JSON.parse(fs.readFileSync(file, 'utf8')); }
+            catch (error) {
+              console.log('Unreadable source map:', file, String(error));
+              continue;
+            }
+            const sources = map.sources ?? [];
+            const interesting = sources.filter((source) =>
+              /server(?:\\.cloudflare)?\\.ts|video-service|image-service|wan-video-service/i.test(source)
+            );
+            if (interesting.length) {
+              matched += interesting.length;
+              console.log('MAP:', file);
+              for (const source of interesting) console.log('  SOURCE:', source);
+            }
+            const contents = map.sourcesContent ?? [];
+            for (let i = 0; i < sources.length; i++) {
+              if (/server\\.cloudflare\\.ts/i.test(sources[i]) && contents[i]) {
+                console.log('  CLOUDFLARE_ENTRY_SOURCE_CONTAINS_PROXY_MARKER:',
+                  contents[i].includes('CloudflareBackendProxy'));
+              }
+            }
+          }
+          console.log('Relevant source-map entries:', matched);
+          NODE
+
+      - name: Verify the custom Cloudflare proxy is present in the Worker bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          matches="$(grep -R -l --include='*.js' --include='*.mjs' 'CloudflareBackendProxy' dist/server || true)"
+          if [ -z "$matches" ]; then
+            echo "ERROR: Proxy marker not found in any generated Worker JavaScript chunk."
+            echo "Generated server files:"
+            find dist/server -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
+            echo "Generated Wrangler configuration:"
+            cat dist/server/wrangler.json
+            exit 1
+          fi
+          echo "Confirmed: proxy marker found in generated Worker bundle:"
+          printf '%s\\n' "$matches"
+          echo "Generated Wrangler configuration:"
+          cat dist/server/wrangler.json
+
+      - name: Verify Cloudflare bundle excludes Node media services
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find dist/server -type f -print | grep -E '/(video-service|image-service|wan-video-service)[^/]*$'; then
+            echo "Cloudflare bundle unexpectedly contains Node-only media services."
+            exit 1
+          fi
+          echo "Cloudflare bundle contains no Node-only media service chunks."
+
+      - name: Validate Worker package without deploying
+        run: bunx wrangler deploy --dry-run
+
+      - name: Preserve Cloudflare build diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-staging-build-diagnostics
+          if-no-files-found: warn
+          retention-days: 3
+          path: |
+            dist/server/index.js
+            dist/server/index.js.map
+            dist/server/wrangler.json
+            node_modules/@lovable.dev/vite-tanstack-config/
+            node_modules/@tanstack/react-start/
+            node_modules/@tanstack/start-plugin-core/
+
+      - name: Ensure isolated staging R2 bucket exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          bucket="aura-craft-ai-96-staging-wan-videos"
+          if ! bunx wrangler r2 bucket list | grep -Fq "$bucket"; then
+            bunx wrangler r2 bucket create "$bucket"
+          else
+            echo "Staging R2 bucket already exists: $bucket"
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Deploy staging Worker only
+        run: bunx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Smoke-test deployed staging Worker
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const origin = "https://aura-craft-ai-96-staging.mohamedmaqled559.workers.dev";
+
+          const home = await fetch(origin, { redirect: "follow" });
+          const homeType = home.headers.get("content-type") || "";
+          const homeBody = await home.text();
+          if (!home.ok || !homeType.includes("text/html") || !homeBody.trim()) {
+            throw new Error(
+              `Homepage smoke test failed: HTTP ${home.status}, content-type=${homeType}, body=${homeBody.slice(0, 300)}`,
+            );
+          }
+          console.log("PASS homepage:", home.status, homeType, `bytes=${homeBody.length}`);
+
+          const api = await fetch(`${origin}/api/supabase/config`, {
+            headers: { accept: "application/json" },
+            redirect: "follow",
+          });
+          const apiType = api.headers.get("content-type") || "";
+          const apiBody = await api.text();
+          if (!api.ok || !apiType.includes("application/json")) {
+            throw new Error(
+              `Supabase config API failed: HTTP ${api.status}, content-type=${apiType}, body=${apiBody.slice(0, 500)}`,
+            );
+          }
+          let payload;
+          try {
+            payload = JSON.parse(apiBody);
+          } catch {
+            throw new Error(`Supabase config API returned invalid JSON: ${apiBody.slice(0, 500)}`);
+          }
+          if (
+            payload?.ok !== true ||
+            typeof payload.supabaseUrl !== "string" ||
+            payload.hasPublishableKey !== true
+          ) {
+            throw new Error(`Supabase config API returned an unexpected payload: ${apiBody.slice(0, 500)}`);
+          }
+          console.log("PASS Supabase config API:", api.status, apiType, "ok=true", "publishable-key-present=true");
+
+          const storage = await fetch(`${origin}/api/video/storage-health`, {
+            headers: { accept: "application/json" },
+            redirect: "manual",
+          });
+          const storageType = storage.headers.get("content-type") || "";
+          const storageBody = await storage.text();
+          if (!storage.ok || !storageType.includes("application/json")) {
+            throw new Error(`Durable video storage health failed: HTTP ${storage.status}, content-type=${storageType}, body=${storageBody.slice(0, 500)}`);
+          }
+          let storagePayload;
+          try {
+            storagePayload = JSON.parse(storageBody);
+          } catch {
+            throw new Error(`Durable video storage health returned invalid JSON: ${storageBody.slice(0, 500)}`);
+          }
+          if (storagePayload?.ok !== true || storagePayload?.durableObject !== true || storagePayload?.r2Readable !== true) {
+            throw new Error(`Durable video storage is not fully available: ${storageBody.slice(0, 500)}`);
+          }
+          console.log("PASS durable Wan storage:", "SQLite Durable Object available", "R2 write/read/delete verified.");
+
+          // Send an intentionally empty payload. The server validates both image inputs
+          // before any provider is called, so this checks routing/JSON handling without
+          // uploading user images or consuming generation quota.
+          const faceTransfer = await fetch(`${origin}/api/image/face-transfer`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({}),
+            redirect: "manual",
+          });
+          const faceType = faceTransfer.headers.get("content-type") || "";
+          const faceBody = await faceTransfer.text();
+          console.log("FACE_TRANSFER_DIAGNOSTIC:", JSON.stringify({
+            status: faceTransfer.status,
+            contentType: faceType,
+            body: faceBody.slice(0, 1200),
+          }));
+          if (!faceType.includes("application/json")) {
+            throw new Error(
+              `Face-transfer endpoint returned non-JSON: HTTP ${faceTransfer.status}, content-type=${faceType}, body=${faceBody.slice(0, 500)}`,
+            );
+          }
+          let facePayload;
+          try {
+            facePayload = JSON.parse(faceBody);
+          } catch {
+            throw new Error(`Face-transfer endpoint returned invalid JSON: ${faceBody.slice(0, 500)}`);
+          }
+          if (facePayload?.ok !== false || typeof facePayload?.error !== "string") {
+            throw new Error(`Face-transfer endpoint returned an unexpected validation response: ${faceBody.slice(0, 500)}`);
+          }
+          console.log("PASS face-transfer route: JSON validation error returned without invoking image providers.");
+
+          // Invalid operation IDs must fail deterministically without contacting Wan or consuming ZeroGPU quota.
+          const videoStatus = await fetch(`${origin}/api/video/status`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ operationName: "wan_ci_invalid_operation" }),
+            redirect: "manual",
+          });
+          const videoStatusType = videoStatus.headers.get("content-type") || "";
+          const videoStatusBody = await videoStatus.text();
+          if (!videoStatusType.includes("application/json")) {
+            throw new Error(`Video status endpoint returned non-JSON: HTTP ${videoStatus.status}, content-type=${videoStatusType}, body=${videoStatusBody.slice(0, 500)}`);
+          }
+          let videoStatusPayload;
+          try {
+            videoStatusPayload = JSON.parse(videoStatusBody);
+          } catch {
+            throw new Error(`Video status endpoint returned invalid JSON: ${videoStatusBody.slice(0, 500)}`);
+          }
+          if (videoStatusPayload?.ok !== false || videoStatusPayload?.error !== "invalid_operation") {
+            throw new Error(`Video status endpoint returned an unexpected response: ${videoStatusBody.slice(0, 500)}`);
+          }
+          console.log("PASS video status route: invalid job rejected without contacting Wan.");
+
+          const videoStream = await fetch(`${origin}/api/video/stream`, { redirect: "manual" });
+          const videoStreamBody = await videoStream.text();
+          if (videoStream.status !== 400 || !videoStreamBody.includes("Missing video uri")) {
+            throw new Error(`Video stream validation failed: HTTP ${videoStream.status}, body=${videoStreamBody.slice(0, 300)}`);
+          }
+          console.log("PASS video stream route: missing URI rejected before file access.");
+          NODE
+

@@ -8,6 +8,21 @@ import { isQuotaExhaustedError, isZeroGpuUnavailableError } from "../src/server/
 async function runTests() {
   console.log("=== Starting Wan 2.2 Video Service Tests ===");
 
+  // Test 0: UI must only offer supported Wan durations and forward quality selection.
+  console.log("\n--- Test 0: Wan UI duration and quality contract ---");
+  const portraitSource = fs.readFileSync(
+    path.join(process.cwd(), "src/components/LivingPortrait.tsx"),
+    "utf8",
+  );
+  const videoServiceSource = fs.readFileSync(
+    path.join(process.cwd(), "src/server/video-service.ts"),
+    "utf8",
+  );
+  assert.ok(portraitSource.includes("{[3, 5].map((d) => ("), "UI must not offer unsupported 10-second Wan generation");
+  assert.ok(portraitSource.includes("Math.min(5, Math.max(1, Number(staged.duration) || 5))"), "Staged scenes must be clamped to Wan supported duration");
+  assert.ok(videoServiceSource.includes("qualityMode: req.qualityMode"), "Selected quality mode must reach the Wan service");
+  console.log("[PASS] Wan duration and quality settings are consistent end-to-end");
+
   // Test 1: Unknown operationName with no cached MP4
   console.log("\n--- Test 1: Unknown operationName with no cached MP4 ---");
   const unknownResult = await checkVideoStatus("wan_unknown_test_job_12345");

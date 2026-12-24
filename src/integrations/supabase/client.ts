@@ -30,15 +30,15 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function createMockQueryBuilder(): unknown {
-  const promise = Promise.resolve({ data: [], error: null, count: 0 });
+function createUnavailableQueryBuilder(error: Error): unknown {
+  const promise = Promise.resolve({ data: null, error, count: 0 });
   const builder: unknown = new Proxy(promise, {
     get(target, prop) {
       if (prop === "then") return (target as Promise<unknown>).then.bind(target);
       if (prop === "catch") return (target as Promise<unknown>).catch.bind(target);
       if (prop === "finally") return (target as Promise<unknown>).finally.bind(target);
       if (prop === "single" || prop === "maybeSingle") {
-        return () => Promise.resolve({ data: null, error: null });
+        return () => Promise.resolve({ data: null, error });
       }
       return () => builder;
     },
@@ -61,37 +61,47 @@ function createSupabaseClient() {
       ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
       ...(!SUPABASE_PUBLISHABLE_KEY ? ["SUPABASE_PUBLISHABLE_KEY"] : []),
     ];
-    console.warn(
-      `[Supabase] Missing environment variable(s): ${missing.join(", ")}. Using mock fallback client.`,
+    const unavailableError = new Error(
+      `Supabase is not configured: missing ${missing.join(", ")}. Authentication and cloud persistence are disabled; local gallery storage remains available.`,
     );
-    const mockAuth: unknown = new Proxy(
+    console.error("[Supabase] Configuration missing; refusing to simulate successful auth or cloud writes.", unavailableError.message);
+
+    const authUnavailable = new Proxy(
       {
-        getSession: async () => ({ data: { session: null }, error: null }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-        getUser: async () => ({ data: { user: null }, error: null }),
-        signInWithPassword: async () => ({ data: { user: null, session: null }, error: null }),
-        signOut: async () => ({ error: null }),
-        setSession: async () => ({ data: { session: null, user: null }, error: null }),
+        getSession: async () => ({ data: { session: null }, error: unavailableError }),
+        onAuthStateChange: () => ({
+          data: { subscription: { unsubscribe: () => {} } },
+        }),
+        getUser: async () => ({ data: { user: null }, error: unavailableError }),
+        signInWithPassword: async () => ({
+          data: { user: null, session: null },
+          error: unavailableError,
+        }),
+        signOut: async () => ({ error: unavailableError }),
+        setSession: async () => ({
+          data: { session: null, user: null },
+          error: unavailableError,
+        }),
       },
       {
         get(target: Record<string, unknown>, prop: string) {
           if (prop in target) return target[prop];
-          return async () => ({ data: null, error: null });
+          return async () => ({ data: null, error: unavailableError });
         },
       },
     );
 
     return {
-      auth: mockAuth,
-      from: () => createMockQueryBuilder(),
+      auth: authUnavailable,
+      from: () => createUnavailableQueryBuilder(unavailableError),
       channel: () => ({
         on: () => ({ subscribe: () => ({ unsubscribe: () => {} }) }),
         subscribe: () => ({ unsubscribe: () => {} }),
       }),
       storage: {
         from: () => ({
-          upload: async () => ({ data: null, error: null }),
-          download: async () => ({ data: null, error: null }),
+          upload: async () => ({ data: null, error: unavailableError }),
+          download: async () => ({ data: null, error: unavailableError }),
           getPublicUrl: () => ({ data: { publicUrl: "" } }),
         }),
       },

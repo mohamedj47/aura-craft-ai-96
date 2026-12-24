@@ -1063,21 +1063,23 @@ function Index() {
         ({ res, data } = await executeRequest());
       }
 
-      let targetUrl = "";
       if (data?.diagnostics) {
         setLastDiagnostics(data.diagnostics as ImageGenerationDiagnostics);
       }
-      if (res.ok && data?.ok && data?.imageUrl) {
-        targetUrl = data.imageUrl;
-      }
-      if (!targetUrl) {
-        console.warn(
-          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
+
+      // A failed or malformed provider response is a real failure, never a prompt URL fallback.
+      // Keep credits untouched and do not add a phantom creation to the gallery.
+      if (!res.ok || !data?.ok || typeof data?.imageUrl !== "string" || !data.imageUrl.trim()) {
+        setError(
+          data?.error ||
+            `فشل توليد الصورة (HTTP ${res.status}). لم يتم خصم أي توكنز؛ يمكنك المحاولة مرة أخرى.`,
         );
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          text || "masterpiece, highly detailed, 8k resolution",
-        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+        setShowDiagnostics(true);
+        setLoading(false);
+        return;
       }
+
+      const targetUrl = data.imageUrl;
 
       const img = new Image();
       img.onload = async () => {
@@ -1147,41 +1149,16 @@ function Index() {
 
       img.src = targetUrl;
     } catch (err) {
-      console.warn(
-        "[ImageGenerator] Generation request failed, using guaranteed fallback URL:",
-        err,
+      const isTimeout = err instanceof Error && err.name === "AbortError";
+      console.error("[ImageGenerator] Real generation request failed:", err);
+      setError(
+        isTimeout
+          ? "انتهت مهلة طلب التوليد قبل وصول الصورة. لم يتم خصم أي توكنز؛ حاول مرة أخرى."
+          : "تعذر الاتصال بخدمة توليد الصور. لم يتم خصم أي توكنز؛ حاول مرة أخرى.",
       );
-      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        text || "masterpiece, highly detailed, 8k resolution",
-      )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
-
-      const creationId = Date.now();
-      const countryLabel =
-        activeCountry.code !== "none"
-          ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-          : undefined;
-
-      setTokens((t) => Math.max(0, t - TOKEN_COST));
-      setCreations((prev) => [
-        {
-          id: creationId,
-          url: fallbackUrl,
-          prompt: text,
-          ratio,
-          country: countryLabel,
-          countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-          rootImageId: creationId,
-          rootImageUrl: fallbackUrl,
-          editVersion: 0,
-        },
-        ...prev,
-      ]);
+      setShowDiagnostics(true);
       setLoading(false);
-      setSaveStatus({
-        state: "success",
-        message: "تم توليد الصورة بنجاح عبر الاتصال الاحتياطي ✓",
-      });
-      setTimeout(() => setSaveStatus(null), 5000);
+      setSaveStatus(null);
     }
   };
 

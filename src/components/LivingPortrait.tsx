@@ -99,7 +99,7 @@ export default function LivingPortrait() {
       if (staged.speechText !== undefined) setSpeechText(staged.speechText);
       if (staged.voice) setStagedVoice(staged.voice);
       if (staged.dialectMode) setStagedDialectMode(staged.dialectMode);
-      if (staged.duration) setDuration(staged.duration);
+      if (staged.duration) setDuration(Math.min(5, Math.max(1, Number(staged.duration) || 5)));
       if (staged.cameraMotion) setCameraMotion(staged.cameraMotion as CameraMotion);
       if (staged.style) setStyle(staged.style as VideoStyle);
       if (staged.aspectRatio) setAspectRatio(staged.aspectRatio);
@@ -726,6 +726,7 @@ export default function LivingPortrait() {
       }
 
       const operationName = startData.operationName;
+      let durableStorageAvailable = startData.durableStorage === true;
 
       // 2. Poll /api/video/status up to 90 attempts * 3000ms = 270s
       let attempts = 0;
@@ -770,12 +771,18 @@ export default function LivingPortrait() {
             : `/api/video/stream?uri=${encodeURIComponent(statusData.videoUri)}`;
           const dlRes = await fetch(fetchUrl);
           if (dlRes.ok) {
+            durableStorageAvailable =
+              durableStorageAvailable && dlRes.headers.get("x-aura-durable-video") === "true";
             const videoBlob = await dlRes.blob();
             const finalVideoUrl = URL.createObjectURL(videoBlob);
             setGeneratedVideoBlob(videoBlob);
             setGeneratedVideoUrl(finalVideoUrl);
             setProgressPct(100);
-            setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+            setStatusMessage(
+              durableStorageAvailable
+                ? "تم توليد الفيديو بنجاح عبر Wan 2.2 وحُفظت نسخة دائمة منه."
+                : "تم توليد الفيديو عبر Wan 2.2، لكن التخزين الدائم لم يتوفر لهذا الطلب؛ تم حفظ النسخة محليًا فقط.",
+            );
             videoSuccess = true;
 
             // Auto-save generated video to Gallery store so it is permanently preserved
@@ -1207,7 +1214,7 @@ export default function LivingPortrait() {
               Duration (المدة)
             </label>
             <div className="grid grid-cols-2 gap-2">
-              {[5, 10].map((d) => (
+              {[3, 5].map((d) => (
                 <button
                   key={d}
                   type="button"
@@ -1225,7 +1232,7 @@ export default function LivingPortrait() {
                 </button>
               ))}
             </div>
-            {duration !== 5 && duration !== 10 && (
+            {duration !== 3 && duration !== 5 && (
               <div className="mt-1.5 flex items-center justify-between px-2.5 py-1 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-[11px] text-indigo-300">
                 <span>المدة المحددة حاليًا حسب الرصيد:</span>
                 <span className="font-bold">{duration} ثوانٍ</span>

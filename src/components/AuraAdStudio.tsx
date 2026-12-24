@@ -204,17 +204,7 @@ export default function AuraAdStudio() {
   };
 
   const [generatingStrategy, setGeneratingStrategy] = useState(false);
-  const [strategy, setStrategy] = useState<AdStrategy | null>({
-    concept: "حملة ثقة واطمئنان تركز على جودة زراعة الأسنان الفورية وتجربة المريض المريحة.",
-    angle: "التحول الجذري في الثقة بالنفس مع حلول طبية موثوقة وبدون ألم.",
-    hook: "هل تعاني من فقدان الأسنان وترغب بابتسامة متكاملة في جلسة واحدة؟",
-    headline: "ابتسامة الأحلام أصبحت حقيقة اليوم",
-    subheadline: "زراعة الأسنان الفورية بأحدث التقنيات العالمية وبدون ألم",
-    bodyCopy:
-      "في عيادات ابتسامة النخبة، نجمع بين الخبرة الطبية الفائقة والتكنولوجيا الرقمية المتطورة لنمنحك ابتسامة طبيعية متينة تدوم لمدى الحياة.",
-    visualDirection:
-      "إضاءة سريرية ناعمة ونظيفة، طابع طبي واثق، بورتريه احترافي لطبيب أسنان مبتسم ومطمئن.",
-  });
+  const [strategy, setStrategy] = useState<AdStrategy | null>(null);
 
   // Visual Generation state
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "4:5" | "9:16" | "16:9">("1:1");
@@ -256,56 +246,62 @@ export default function AuraAdStudio() {
   const [videoProgress, setVideoProgress] = useState(0);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
-  const handleGenerateStrategy = () => {
+  const handleGenerateStrategy = async () => {
     setGeneratingStrategy(true);
-    setTimeout(() => {
-      const selectedCat = CATEGORIES.find((c) => c.id === brief.category) || CATEGORIES[0];
-      const brand = brief.brandName || "علامتنا التجارية";
-      const offer = brief.offer || "أفضل العروض الحصرية";
-      const location = brief.location || "المنطقة";
-      const target = brief.targetAudience || "الجمهور المستهدف";
-      const cta = brief.ctaText || "اطلب الآن";
-
-      setStrategy({
-        concept: `حملة إعلانية تسويقية مبتكرة لـ "${brand}" تستهدف ${target} في ${location} للترويج لـ "${offer}".`,
-        angle: `التركيز على القيمة التنافسية الاستثنائية والتميز في الجودة: ${offer}.`,
-        hook: `هل تبحث عن الأفضل؟ اكتشف الآن ما يقدمه ${brand} حصرياً في ${location}.`,
-        headline: `ارتقِ بتجربتك مع ${brand}`,
-        subheadline: offer,
-        bodyCopy: `في ${brand}، نقدم لك تجربة استثنائية مصممة خصيصاً لتلبي تطلعاتك في ${location} بأعلى معايير الجودة والفخامة.`,
-        visualDirection: selectedCat.style,
+    setGenerationError(null);
+    try {
+      const response = await fetch("/api/ad/strategy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          brandName: brief.brandName,
+          offer: brief.offer,
+          category: brief.category,
+          targetAudience: brief.targetAudience,
+          location: brief.location,
+          objective: brief.objective,
+          primaryLang: "ar",
+        }),
       });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok || !data.strategy) {
+        throw new Error(data?.error || "تعذر إنشاء الاستراتيجية الإعلانية بالذكاء الاصطناعي.");
+      }
 
+      const generated = data.strategy as AdStrategy;
+      setStrategy(generated);
       setStoryboard([
         {
           sceneNumber: 1,
           duration: 3,
-          visualDesc: `لقطة سينمائية مبهرة تعكس هوية ${brand} وأجواء الفخامة في ${location}.`,
+          visualDesc: generated.visualDirection,
           motionInstruction: "Slow cinematic zoom in, smooth focus pull",
-          voiceover: `اكتشف معنا عالم الجودة والتميز مع ${brand}.`,
-          onScreenText: brand,
+          voiceover: generated.hook,
+          onScreenText: generated.headline,
         },
         {
           sceneNumber: 2,
           duration: 4,
-          visualDesc: `استعراض جذاب ومقرب للمنتج أو الخدمة المميزة مع التركيز على العرض: ${offer}.`,
+          visualDesc: generated.concept,
           motionInstruction: "Subtle pan right, elegant subject tracking",
-          voiceover: offer,
-          onScreenText: offer.slice(0, 35),
+          voiceover: generated.bodyCopy,
+          onScreenText: generated.subheadline,
         },
         {
           sceneNumber: 3,
           duration: 3,
-          visualDesc: `مشهد ختامي احترافي يبرز شعار ${brand} مع دعوة واضحة للتفاعل.`,
-          motionInstruction: "Static epic portrait with soft lighting pulse",
-          voiceover: `لا تفوت الفرصة، ${cta} ولاحظ الفرق بنفسك.`,
-          onScreenText: cta,
+          visualDesc: generated.angle,
+          motionInstruction: "Static closing shot with a gentle cinematic push-in",
+          voiceover: generated.bodyCopy,
+          onScreenText: brief.ctaText || "تواصل معنا الآن",
         },
       ]);
-
-      setGeneratingStrategy(false);
       setStep("strategy");
-    }, 1200);
+    } catch (err) {
+      setGenerationError((err as Error)?.message || "حدث خطأ أثناء إنشاء الاستراتيجية الإعلانية.");
+    } finally {
+      setGeneratingStrategy(false);
+    }
   };
 
   const handleGenerateAdVisual = async () => {
@@ -398,15 +394,25 @@ export default function AuraAdStudio() {
       }
 
       const operationName = data.operationName;
+      let pollAttempts = 0;
+      let pollInFlight = false;
+      let terminal = false;
       const pollInterval = setInterval(async () => {
+        if (pollInFlight || terminal) return;
+        pollInFlight = true;
+        pollAttempts += 1;
         try {
           const statusRes = await fetch("/api/video/status", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ operationName }),
           });
+          if (!statusRes.ok) {
+            throw new Error(`HTTP ${statusRes.status} أثناء متابعة الفيديو.`);
+          }
           const statusData = await statusRes.json();
           if (statusData.ok && statusData.done && statusData.videoUri) {
+            terminal = true;
             clearInterval(pollInterval);
             const fullVideoUrl = statusData.videoUri.startsWith("http")
               ? statusData.videoUri
@@ -428,14 +434,24 @@ export default function AuraAdStudio() {
               // gallery non-fatal
             }
           } else if (statusData.error) {
+            terminal = true;
             clearInterval(pollInterval);
             setGeneratingVideo(false);
             setGenerationError(statusData.error || "فشل توليد الفيديو الإعلاني.");
           } else {
-            setVideoProgress((prev) => Math.min(90, prev + 12));
+            setVideoProgress((prev) => Math.min(90, prev + 2));
           }
         } catch {
-          // polling retry
+          // Retry transient polling failures, but never leave the UI loading forever.
+        } finally {
+          pollInFlight = false;
+        }
+
+        if (!terminal && pollAttempts >= 60) {
+          terminal = true;
+          clearInterval(pollInterval);
+          setGeneratingVideo(false);
+          setGenerationError("لم يصل الفيديو خلال 3 دقائق. قد يستمر العمل لدى مزود الخدمة؛ تحقق من المعرض قبل إعادة المحاولة.");
         }
       }, 3000);
     } catch (err) {
@@ -444,11 +460,10 @@ export default function AuraAdStudio() {
     }
   };
 
-  const handleTransitionToVideoStudio = async () => {
+  // Navigation must not consume video-generation quota. Generation remains
+  // an explicit action on the video studio screen.
+  const handleTransitionToVideoStudio = () => {
     setStep("video");
-    if (adImageUrl && !videoUrl && !generatingVideo) {
-      await handleGenerateVideoAd();
-    }
   };
 
   return (
