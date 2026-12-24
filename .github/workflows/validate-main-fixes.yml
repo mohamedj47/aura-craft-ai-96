@@ -13,6 +13,7 @@ on:
       - "src/lib/gallery-store.ts"
       - "src/components/AuraAdStudio.tsx"
       - "src/server.ts"
+      - "src/components/FaceTransferStudio.tsx"
       - ".github/workflows/validate-main-fixes.yml"
   workflow_dispatch:
 
@@ -105,6 +106,31 @@ jobs:
           }
           if (!video.includes("pollInFlight")) throw new Error("Ad video polling must prevent overlapping status requests");
           console.log("PASS: Ad Studio uses the server AI strategy and has bounded, non-overlapping video polling.");
+          NODE
+
+      - name: Verify Face Transfer respects the serverless execution budget
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const service = readFileSync("src/server/image-service.ts", "utf8");
+          const ui = readFileSync("src/components/FaceTransferStudio.tsx", "utf8");
+          const start = service.indexOf("export async function transferFaceAndMatchBodyTone");
+          const end = service.indexOf("export interface TurnaroundImageRequest", start);
+          if (start < 0 || end < 0) throw new Error("Face Transfer service not found");
+          const transfer = service.slice(start, end);
+          const clock = transfer.indexOf("const transferStartedAt = Date.now()");
+          const imagePrep = transfer.indexOf("resolveImageInputToDataUrl");
+          if (clock < 0 || imagePrep < 0 || clock > imagePrep) {
+            throw new Error("Face Transfer time budget must include image preparation and preflight");
+          }
+          if (!transfer.includes("const TRANSFER_BUDGET_MS = 48_000")) {
+            throw new Error("Face Transfer must stay within the 60-second Vercel function budget");
+          }
+          if (!ui.includes("controller.abort(), 55_000") || !ui.includes("أكثر من 55 ثانية")) {
+            throw new Error("Face Transfer client timeout must leave margin below the serverless limit");
+          }
+          console.log("Face Transfer full-request execution budget is guarded.");
           NODE
 
       - name: Verify video generation remains user-triggered
