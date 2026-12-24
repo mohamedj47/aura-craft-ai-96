@@ -212,12 +212,22 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
               "Content-Type": object.httpMetadata?.contentType || "video/mp4",
               "Content-Length": String(object.size),
               "Cache-Control": "private, max-age=3600",
+              "x-aura-durable-video": "true",
               ETag: object.httpEtag,
             },
           });
         }
       }
-      if (job.remoteVideoUrl) return Response.redirect(job.remoteVideoUrl, 302);
+      if (job.remoteVideoUrl) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: job.remoteVideoUrl,
+            "Cache-Control": "no-store",
+            "x-aura-durable-video": "false",
+          },
+        });
+      }
       return json({ ok: false, error: "video_not_cached" }, 404);
     }
 
