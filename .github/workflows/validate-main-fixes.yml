@@ -9,6 +9,7 @@ on:
       - main
     paths:
       - "src/server/image-service.ts"
+      - "src/routes/index.tsx"
       - "src/components/AuraAdStudio.tsx"
       - ".github/workflows/validate-main-fixes.yml"
   workflow_dispatch:
@@ -44,6 +45,21 @@ jobs:
           grep -q 'ok: false' src/server/image-service.ts
           ! grep -q 'commercial-fallback' src/server/image-service.ts
           ! grep -q 'FALLBACK_COMMERCIAL_IMAGES' src/server/image-service.ts
+
+      - name: Verify Image Studio never fakes a successful generation
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const source = readFileSync("src/routes/index.tsx", "utf8");
+          const start = source.indexOf("const handleGenerate = async () => {");
+          const end = source.indexOf("const handleDownload =", start);
+          if (start < 0 || end < 0) throw new Error("Image generation handler not found");
+          const handler = source.slice(start, end);
+          if (handler.includes("image.pollinations.ai/prompt")) throw new Error("Fake fallback URL remains");
+          if (!handler.includes("if (!res.ok || !data?.ok")) throw new Error("Failed provider response is not rejected");
+          if (!handler.includes("لم يتم خصم أي توكنز")) throw new Error("Failure path does not preserve credits");
+          console.log("Image Studio rejects failures without fake output or credit deduction.");
+          NODE
 
       - name: Verify video generation remains user-triggered
         run: |
