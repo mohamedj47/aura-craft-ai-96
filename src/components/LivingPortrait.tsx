@@ -726,7 +726,7 @@ export default function LivingPortrait() {
       }
 
       const operationName = startData.operationName;
-      const durableStorageAvailable = startData.durableStorage === true;
+      let durableStorageAvailable = startData.durableStorage === true;
 
       // 2. Poll /api/video/status up to 90 attempts * 3000ms = 270s
       let attempts = 0;
@@ -771,6 +771,8 @@ export default function LivingPortrait() {
             : `/api/video/stream?uri=${encodeURIComponent(statusData.videoUri)}`;
           const dlRes = await fetch(fetchUrl);
           if (dlRes.ok) {
+            durableStorageAvailable =
+              durableStorageAvailable && dlRes.headers.get("x-aura-durable-video") === "true";
             const videoBlob = await dlRes.blob();
             const finalVideoUrl = URL.createObjectURL(videoBlob);
             setGeneratedVideoBlob(videoBlob);
