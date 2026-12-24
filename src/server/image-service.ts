@@ -5216,6 +5216,8 @@ function formatFaceTransferSkipReason(rawError: string): string {
 export async function transferFaceAndMatchBodyTone(
   req: FaceTransferRequest,
 ): Promise<FaceTransferResponse> {
+  // Enforce one end-to-end deadline, including image resolution and preflight work.
+  // The browser aborts this request after 58s, so keep server processing within 48s.
   const extraInstruction = (req.instruction || "").trim();
   if (extraInstruction) {
     const policy = checkPromptContentPolicy(extraInstruction);
