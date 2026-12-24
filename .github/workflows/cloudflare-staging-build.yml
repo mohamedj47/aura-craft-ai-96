@@ -93,6 +93,23 @@ jobs:
           console.log("PASS: failed generation cannot become a fallback image or consume credits.");
           NODE
 
+      - name: Verify Gallery persists locally before optional cloud sync
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const source = fs.readFileSync("src/lib/gallery-store.ts", "utf8");
+          const start = source.indexOf("export async function saveGeneratedImage");
+          const end = source.indexOf("// Canonical and backwards-compatible aliases", start);
+          if (start < 0 || end < 0) throw new Error("Image save function not found");
+          const save = source.slice(start, end);
+          const local = save.indexOf("await persistLocally(record)");
+          const cloud = save.indexOf("await supabase.storage");
+          if (local < 0 || cloud < 0 || local > cloud) {
+            throw new Error("Gallery must persist the image locally before attempting Supabase sync");
+          }
+          console.log("PASS: local gallery persistence happens before cloud upload.");
+          NODE
       - name: Isolate Cloudflare build output
         run: rm -rf dist
 
