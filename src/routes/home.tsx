@@ -121,7 +121,9 @@ function CreatorCenterHome() {
               مساحة الإبداع الخاصة بك
             </div>
             <div className="space-y-3">
-              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">AURACRAFT CREATOR CENTER</p>
+              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">
+                AURACRAFT CREATOR CENTER
+              </p>
               <h1 className="text-3xl font-black leading-tight tracking-tight text-white sm:text-5xl">
                 كل أدواتك الإبداعية.
                 <span className="block bg-gradient-to-l from-violet-300 via-indigo-300 to-cyan-200 bg-clip-text text-transparent">
@@ -129,7 +131,8 @@ function CreatorCenterHome() {
                 </span>
               </h1>
               <p className="max-w-2xl text-sm leading-8 text-slate-300 sm:text-base">
-                أنشئ الصور، حوّلها إلى فيديو، صمّم الإعلانات، وارجع إلى أعمالك المحفوظة — من لوحة تحكم واحدة.
+                أنشئ الصور، حوّلها إلى فيديو، صمّم الإعلانات، وارجع إلى أعمالك المحفوظة — من لوحة
+                تحكم واحدة.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 pt-1">
@@ -156,10 +159,17 @@ function CreatorCenterHome() {
               <div className="absolute inset-5 rounded-[36px] border border-violet-300/20 bg-gradient-to-br from-violet-500/15 via-indigo-500/5 to-cyan-400/10 shadow-2xl shadow-violet-950/30" />
               <div className="absolute inset-10 rotate-[-10deg] rounded-[30px] border border-white/10 bg-[#171d2d]/90 shadow-xl" />
               <div className="absolute inset-[58px] flex rotate-[7deg] items-center justify-center rounded-[26px] border border-white/10 bg-gradient-to-br from-[#242044] to-[#10232e]">
-                <Sparkles className="h-20 w-20 text-violet-200 drop-shadow-[0_0_24px_rgba(167,139,250,0.55)]" strokeWidth={1.1} />
+                <Sparkles
+                  className="h-20 w-20 text-violet-200 drop-shadow-[0_0_24px_rgba(167,139,250,0.55)]"
+                  strokeWidth={1.1}
+                />
               </div>
-              <span className="absolute right-0 top-8 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-violet-200">CREATE</span>
-              <span className="absolute bottom-8 left-0 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-cyan-200">IMAGINE</span>
+              <span className="absolute right-0 top-8 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-violet-200">
+                CREATE
+              </span>
+              <span className="absolute bottom-8 left-0 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-cyan-200">
+                IMAGINE
+              </span>
             </div>
           </div>
         </div>
@@ -168,8 +178,12 @@ function CreatorCenterHome() {
       <section className="space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-[10px] font-bold tracking-[0.24em] text-violet-300">YOUR CREATIVE SUITE</p>
-            <h2 className="text-xl font-extrabold text-white sm:text-2xl">استوديوهات وأدوات AuraCraft</h2>
+            <p className="text-[10px] font-bold tracking-[0.24em] text-violet-300">
+              YOUR CREATIVE SUITE
+            </p>
+            <h2 className="text-xl font-extrabold text-white sm:text-2xl">
+              استوديوهات وأدوات AuraCraft
+            </h2>
           </div>
           <span className="text-xs text-slate-500">اختر الأداة لبدء العمل</span>
         </div>
@@ -182,13 +196,19 @@ function CreatorCenterHome() {
                 to={tool.path}
                 className={`group relative isolate min-h-[176px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111725] p-5 transition duration-300 hover:-translate-y-1 hover:border-violet-400/30 hover:bg-[#151d2d] hover:shadow-xl hover:shadow-black/20`}
               >
-                <div className={`pointer-events-none absolute inset-0 -z-10 bg-gradient-to-br ${tool.accent} opacity-70 transition group-hover:opacity-100`} />
+                <div
+                  className={`pointer-events-none absolute inset-0 -z-10 bg-gradient-to-br ${tool.accent} opacity-70 transition group-hover:opacity-100`}
+                />
                 <div className="flex h-full flex-col justify-between gap-7">
                   <div className="flex items-start justify-between gap-4">
-                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-black/20 ${tool.iconColor}`}>
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-black/20 ${tool.iconColor}`}
+                    >
                       <Icon className="h-6 w-6" strokeWidth={1.8} />
                     </div>
-                    <span className="rounded-md border border-white/[0.08] bg-black/15 px-2 py-1 text-[9px] font-bold tracking-[0.15em] text-slate-500">{tool.english}</span>
+                    <span className="rounded-md border border-white/[0.08] bg-black/15 px-2 py-1 text-[9px] font-bold tracking-[0.15em] text-slate-500">
+                      {tool.english}
+                    </span>
                   </div>
                   <div className="flex items-end justify-between gap-3">
                     <div className="space-y-1.5">
@@ -215,7 +235,10 @@ function CreatorCenterHome() {
               أحدث أعمالك المحفوظة
             </h2>
           </div>
-          <Link to="/gallery" className="inline-flex items-center gap-2 text-xs font-semibold text-violet-300 transition hover:text-violet-200">
+          <Link
+            to="/gallery"
+            className="inline-flex items-center gap-2 text-xs font-semibold text-violet-300 transition hover:text-violet-200"
+          >
             عرض المعرض بالكامل
             <ArrowUpRight className="h-4 w-4" />
           </Link>
@@ -224,7 +247,10 @@ function CreatorCenterHome() {
         {loading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {Array.from({ length: 6 }).map((_, index) => (
-              <div key={index} className="aspect-square animate-pulse rounded-2xl border border-white/5 bg-[#151b29]" />
+              <div
+                key={index}
+                className="aspect-square animate-pulse rounded-2xl border border-white/5 bg-[#151b29]"
+              />
             ))}
           </div>
         ) : recentCreations.length > 0 ? (
@@ -254,13 +280,22 @@ function CreatorCenterHome() {
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.04] text-slate-500">
               <FolderOpen className="h-6 w-6" />
             </div>
-            <h3 className="text-sm font-bold text-slate-200">لا توجد أعمال محفوظة للعرض حتى الآن</h3>
+            <h3 className="text-sm font-bold text-slate-200">
+              لا توجد أعمال محفوظة للعرض حتى الآن
+            </h3>
             <p className="mt-2 text-xs text-slate-500">عندما تحفظ أعمالك، ستظهر هنا تلقائيًا.</p>
-            <Link to="/" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-white/5 px-4 py-2 text-xs font-semibold text-violet-200 transition hover:bg-white/10">
+            <Link
+              to="/"
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-white/5 px-4 py-2 text-xs font-semibold text-violet-200 transition hover:bg-white/10"
+            >
               ابدأ الآن
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
-            {galleryError && <p className="mt-3 text-[11px] text-amber-300">تعذر تحميل المعرض حاليًا. يمكنك فتح صفحة المعرض والمحاولة مرة أخرى.</p>}
+            {galleryError && (
+              <p className="mt-3 text-[11px] text-amber-300">
+                تعذر تحميل المعرض حاليًا. يمكنك فتح صفحة المعرض والمحاولة مرة أخرى.
+              </p>
+            )}
           </div>
         )}
       </section>

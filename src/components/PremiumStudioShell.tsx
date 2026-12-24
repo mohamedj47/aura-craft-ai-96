@@ -74,9 +74,19 @@ const NAVIGATION_GROUPS = [
     titleAr: "أدوات الإبداع",
     titleEn: "Creative Tools",
     items: [
-      { nameAr: "استوديو الإعلانات", nameEn: "Aura Ad Studio", path: "/ad-studio", icon: Megaphone },
+      {
+        nameAr: "استوديو الإعلانات",
+        nameEn: "Aura Ad Studio",
+        path: "/ad-studio",
+        icon: Megaphone,
+      },
       { nameAr: "مهندس الأوامر", nameEn: "Prompt Architect", path: "/architect", icon: Wand2 },
-      { nameAr: "الدراسات الإنسانية", nameEn: "Humanist Studies", path: "/anatomy", icon: BookOpen },
+      {
+        nameAr: "الدراسات الإنسانية",
+        nameEn: "Humanist Studies",
+        path: "/anatomy",
+        icon: BookOpen,
+      },
     ],
   },
   {
@@ -146,21 +156,31 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
             aria-expanded={sidebarOpen}
             aria-controls="auracraft-sidebar"
           >
-            {sidebarOpen ? <X className="h-5 w-5 text-indigo-400" /> : <Menu className="h-5 w-5 text-indigo-400" />}
+            {sidebarOpen ? (
+              <X className="h-5 w-5 text-indigo-400" />
+            ) : (
+              <Menu className="h-5 w-5 text-indigo-400" />
+            )}
           </button>
 
           <Link to="/home" className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr text-white shadow-lg ring-2 ring-indigo-500/20 sm:h-10 sm:w-10 ${theme.accent}`}>
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-tr text-white shadow-lg ring-2 ring-indigo-500/20 sm:h-10 sm:w-10 ${theme.accent}`}
+            >
               <Sparkles className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <h1 className="flex items-center gap-2 text-sm font-extrabold tracking-tight">
                 <span>AuraCraft.ai</span>
-                <span className={`hidden rounded-md border px-2 py-0.5 text-[9px] font-mono sm:inline-flex ${theme.pill}`}>
+                <span
+                  className={`hidden rounded-md border px-2 py-0.5 text-[9px] font-mono sm:inline-flex ${theme.pill}`}
+                >
                   CREATOR STUDIO
                 </span>
               </h1>
-              <p className={`hidden truncate text-[11px] sm:block ${isLight ? "text-slate-500" : "text-slate-400"}`}>
+              <p
+                className={`hidden truncate text-[11px] sm:block ${isLight ? "text-slate-500" : "text-slate-400"}`}
+              >
                 {currentLang === "ar" ? "منصة الذكاء الاصطناعي الإبداعية" : "AI Creative Workspace"}
               </p>
             </div>
@@ -169,7 +189,9 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
 
         <div className="hidden items-center gap-1.5 rounded-xl border border-current/10 bg-black/10 px-2 py-1.5 xl:flex">
           <Palette className="me-1 h-3.5 w-3.5 opacity-60" />
-          <span className="me-1 text-[11px] opacity-60">{currentLang === "ar" ? "المظهر:" : "Theme:"}</span>
+          <span className="me-1 text-[11px] opacity-60">
+            {currentLang === "ar" ? "المظهر:" : "Theme:"}
+          </span>
           {Object.entries(PRESETS).map(([key, preset]) => (
             <button
               key={key}
@@ -204,7 +226,9 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
           <nav className="space-y-5 p-3 sm:p-4">
             {NAVIGATION_GROUPS.map((group) => (
               <div key={group.titleEn} className="space-y-1">
-                <p className={`mb-1.5 px-3 text-[10px] font-bold uppercase tracking-wider text-indigo-400/80 ${sidebarOpen ? "block" : "hidden"}`}>
+                <p
+                  className={`mb-1.5 px-3 text-[10px] font-bold uppercase tracking-wider text-indigo-400/80 ${sidebarOpen ? "block" : "hidden"}`}
+                >
                   {currentLang === "ar" ? group.titleAr : group.titleEn}
                 </p>
                 {group.items.map((item) => {
@@ -214,16 +238,26 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
                     <Link
                       key={item.path}
                       to={item.path}
-                      title={!sidebarOpen ? (currentLang === "ar" ? item.nameAr : item.nameEn) : undefined}
+                      title={
+                        !sidebarOpen
+                          ? currentLang === "ar"
+                            ? item.nameAr
+                            : item.nameEn
+                          : undefined
+                      }
                       aria-current={isActive ? "page" : undefined}
                       className={`group flex items-center gap-3 rounded-xl px-3.5 py-3 text-xs font-semibold transition-all ${!sidebarOpen ? "justify-center md:px-0" : ""} ${isActive ? `bg-gradient-to-r ${theme.accent} text-white shadow-lg ring-1 ring-white/20` : `opacity-80 hover:opacity-100 ${isLight ? "text-slate-700 hover:bg-slate-100" : "text-slate-300 hover:bg-white/5"}`}`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-indigo-400 group-hover:scale-110"} transition-transform`} />
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${isActive ? "text-white" : "text-indigo-400 group-hover:scale-110"} transition-transform`}
+                      />
                       <span className={`min-w-0 truncate ${sidebarOpen ? "block" : "hidden"}`}>
                         {currentLang === "ar" ? item.nameAr : item.nameEn}
                       </span>
                       {isActive && sidebarOpen && (
-                        <ChevronRight className={`ms-auto h-3.5 w-3.5 opacity-75 ${currentLang === "ar" ? "rotate-180" : ""}`} />
+                        <ChevronRight
+                          className={`ms-auto h-3.5 w-3.5 opacity-75 ${currentLang === "ar" ? "rotate-180" : ""}`}
+                        />
                       )}
                     </Link>
                   );
@@ -232,19 +266,25 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
             ))}
           </nav>
           <div className={`mt-auto p-4 ${sidebarOpen ? "block" : "hidden"}`}>
-            <div className={`rounded-2xl border p-4 text-xs shadow-inner ${isLight ? "border-indigo-200 bg-indigo-50 text-slate-700" : "border-indigo-500/20 bg-gradient-to-br from-indigo-950/50 to-purple-950/30 text-slate-300"}`}>
+            <div
+              className={`rounded-2xl border p-4 text-xs shadow-inner ${isLight ? "border-indigo-200 bg-indigo-50 text-slate-700" : "border-indigo-500/20 bg-gradient-to-br from-indigo-950/50 to-purple-950/30 text-slate-300"}`}
+            >
               <div className="flex items-center gap-2 font-bold text-indigo-300">
                 <Sparkles className="h-4 w-4" />
                 <span>{currentLang === "ar" ? "مساحة الإبداع" : "Creative workspace"}</span>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed opacity-75">
-                {currentLang === "ar" ? "كل أدواتك ومشروعاتك في مكان واحد." : "Your tools and projects, together in one place."}
+                {currentLang === "ar"
+                  ? "كل أدواتك ومشروعاتك في مكان واحد."
+                  : "Your tools and projects, together in one place."}
               </p>
             </div>
           </div>
         </aside>
 
-        <main className={`min-w-0 flex-1 overflow-y-auto p-4 transition-colors sm:p-6 lg:p-8 ${theme.bg}`}>
+        <main
+          className={`min-w-0 flex-1 overflow-y-auto p-4 transition-colors sm:p-6 lg:p-8 ${theme.bg}`}
+        >
           <div className="mx-auto max-w-[1600px] space-y-6">{children}</div>
         </main>
       </div>
