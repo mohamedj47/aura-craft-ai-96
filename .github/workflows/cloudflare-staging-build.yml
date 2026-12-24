@@ -32,7 +32,7 @@ on:
 # Keep only the newest validation/deploy for this branch; older commits must not
 # race and overwrite the isolated staging Worker after a newer build.
 concurrency:
-  group: cloudflare-staging-${{ github.head_ref || github.ref }}
+  group: cloudflare-staging-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
