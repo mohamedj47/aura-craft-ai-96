@@ -394,15 +394,25 @@ export default function AuraAdStudio() {
       }
 
       const operationName = data.operationName;
+      let pollAttempts = 0;
+      let pollInFlight = false;
+      let terminal = false;
       const pollInterval = setInterval(async () => {
+        if (pollInFlight || terminal) return;
+        pollInFlight = true;
+        pollAttempts += 1;
         try {
           const statusRes = await fetch("/api/video/status", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ operationName }),
           });
+          if (!statusRes.ok) {
+            throw new Error(`HTTP ${statusRes.status} أثناء متابعة الفيديو.`);
+          }
           const statusData = await statusRes.json();
           if (statusData.ok && statusData.done && statusData.videoUri) {
+            terminal = true;
             clearInterval(pollInterval);
             const fullVideoUrl = statusData.videoUri.startsWith("http")
               ? statusData.videoUri
@@ -424,14 +434,24 @@ export default function AuraAdStudio() {
               // gallery non-fatal
             }
           } else if (statusData.error) {
+            terminal = true;
             clearInterval(pollInterval);
             setGeneratingVideo(false);
             setGenerationError(statusData.error || "فشل توليد الفيديو الإعلاني.");
           } else {
-            setVideoProgress((prev) => Math.min(90, prev + 12));
+            setVideoProgress((prev) => Math.min(90, prev + 2));
           }
         } catch {
-          // polling retry
+          // Retry transient polling failures, but never leave the UI loading forever.
+        } finally {
+          pollInFlight = false;
+        }
+
+        if (!terminal && pollAttempts >= 60) {
+          terminal = true;
+          clearInterval(pollInterval);
+          setGeneratingVideo(false);
+          setGenerationError("لم يصل الفيديو خلال 3 دقائق. قد يستمر العمل لدى مزود الخدمة؛ تحقق من المعرض قبل إعادة المحاولة.");
         }
       }, 3000);
     } catch (err) {
