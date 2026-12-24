@@ -32,15 +32,15 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
-function createMockQueryBuilder(): unknown {
-  const promise = Promise.resolve({ data: [], error: null, count: 0 });
+function createUnavailableQueryBuilder(error: Error): unknown {
+  const promise = Promise.resolve({ data: null, error, count: 0 });
   const builder: unknown = new Proxy(promise, {
     get(target, prop) {
       if (prop === "then") return (target as Promise<unknown>).then.bind(target);
       if (prop === "catch") return (target as Promise<unknown>).catch.bind(target);
       if (prop === "finally") return (target as Promise<unknown>).finally.bind(target);
       if (prop === "single" || prop === "maybeSingle") {
-        return () => Promise.resolve({ data: null, error: null });
+        return () => Promise.resolve({ data: null, error });
       }
       return () => builder;
     },
@@ -57,31 +57,31 @@ function createSupabaseAdminClient() {
       ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
       ...(!SUPABASE_SERVICE_ROLE_KEY ? ["SUPABASE_SERVICE_ROLE_KEY"] : []),
     ];
-    console.warn(
-      `[Supabase Admin] Missing environment variable(s): ${missing.join(", ")}. Using mock fallback client.`,
+    const unavailableError = new Error(
+      `Supabase Admin is not configured: missing ${missing.join(", ")}. Privileged database operations are disabled.`,
     );
-    const mockAuthAdmin: unknown = new Proxy(
+    console.error("[Supabase Admin] Refusing to simulate successful privileged operations.", unavailableError.message);
+
+    const authAdminUnavailable = new Proxy(
       {
-        getUserById: async () => ({ data: { user: null }, error: null }),
-        listUsers: async () => ({ data: { users: [] }, error: null }),
+        getUserById: async () => ({ data: { user: null }, error: unavailableError }),
+        listUsers: async () => ({ data: { users: [] }, error: unavailableError }),
       },
       {
         get(target: Record<string, unknown>, prop: string) {
           if (prop in target) return target[prop];
-          return async () => ({ data: null, error: null });
+          return async () => ({ data: null, error: unavailableError });
         },
       },
     );
 
     return {
-      auth: {
-        admin: mockAuthAdmin,
-      },
-      from: () => createMockQueryBuilder(),
+      auth: { admin: authAdminUnavailable },
+      from: () => createUnavailableQueryBuilder(unavailableError),
       storage: {
         from: () => ({
-          upload: async () => ({ data: null, error: null }),
-          download: async () => ({ data: null, error: null }),
+          upload: async () => ({ data: null, error: unavailableError }),
+          download: async () => ({ data: null, error: unavailableError }),
           getPublicUrl: () => ({ data: { publicUrl: "" } }),
         }),
       },
