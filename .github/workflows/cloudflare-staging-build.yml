@@ -22,6 +22,7 @@ on:
       - "src/server.ts"
       - "src/server/image-service.ts"
       - "src/components/FaceTransferStudio.tsx"
+      - "src/integrations/supabase/client.ts"
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
@@ -181,8 +182,91 @@ jobs:
       - name: Isolate Cloudflare build output
         run: rm -rf dist
 
+      - name: Load browser-safe Supabase config from the existing Vercel deployment
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const origin = "https://aura-craft-ai-96-eight.vercel.app";
+          const configResponse = await fetch(`${origin}/api/supabase/config`, {
+            headers: { accept: "application/json" },
+            redirect: "follow",
+          });
+          if (!configResponse.ok) {
+            throw new Error(`Vercel Supabase config endpoint failed: HTTP ${configResponse.status}`);
+          }
+          const config = await configResponse.json();
+          if (config?.ok !== true || typeof config.supabaseUrl !== "string" || config.hasPublishableKey !== true) {
+            throw new Error("Vercel did not confirm a configured Supabase URL and publishable key.");
+          }
+
+          const homeResponse = await fetch(origin, { redirect: "follow" });
+          if (!homeResponse.ok) throw new Error(`Vercel homepage failed: HTTP ${homeResponse.status}`);
+          const html = await homeResponse.text();
+          const assetPaths = [...html.matchAll(/(?:src|href)=["']([^"']+\.js(?:\?[^"']*)?)["']/g)]
+            .map((match) => match[1])
+            .filter(Boolean);
+          const assets = await Promise.all(assetPaths.map(async (assetPath) => {
+            try {
+              const response = await fetch(new URL(assetPath, origin));
+              return response.ok ? await response.text() : "";
+            } catch {
+              return "";
+            }
+          }));
+          const bundle = assets.join("\n");
+          if (!bundle.includes(config.supabaseUrl)) {
+            throw new Error("The deployed Vercel browser bundle does not contain the configured Supabase URL.");
+          }
+
+          const candidates = [...bundle.matchAll(/sb_publishable_[A-Za-z0-9_-]+/g)].map((match) => match[0]);
+          const legacyCandidates = [...bundle.matchAll(/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g)]
+            .map((match) => match[0])
+            .filter((token) => {
+              try {
+                const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+                return payload.role === "anon";
+              } catch {
+                return false;
+              }
+            });
+          const publishableKey = candidates[0] || legacyCandidates[0];
+          if (!publishableKey || publishableKey.startsWith("sb_secret_")) {
+            throw new Error("Could not safely recover a browser-publishable Supabase key from the deployed Vercel bundle.");
+          }
+
+          console.log("::add-mask::" + publishableKey);
+          fs.appendFileSync(process.env.GITHUB_ENV, `VITE_SUPABASE_URL=${config.supabaseUrl}\nVITE_SUPABASE_PUBLISHABLE_KEY=${publishableKey}\n`);
+          console.log("Loaded browser-safe Supabase configuration for", new URL(config.supabaseUrl).host, "(key masked).");
+          NODE
+
       - name: Build Cloudflare variant
         run: bun run build:cloudflare
+
+      - name: Verify Supabase client configuration is embedded in Cloudflare assets
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const root = "dist/client";
+          const files = [];
+          function walk(dir) {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile() && entry.name.endsWith(".js")) files.push(full);
+            }
+          }
+          walk(root);
+          const bundle = files.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+          const url = process.env.VITE_SUPABASE_URL;
+          const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+          if (!url || !key || !bundle.includes(url) || !bundle.includes(key)) {
+            throw new Error("Cloudflare browser bundle is missing the configured Supabase URL or publishable key.");
+          }
+          console.log("PASS: Cloudflare client bundle contains the configured Supabase URL and publishable key (not printed).");
+          NODE
 
       - name: Inspect TanStack server-entry configuration and generated sources
         shell: bash
