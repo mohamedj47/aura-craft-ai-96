@@ -136,6 +136,22 @@ async function proxyToVercel(request: Request, incomingUrl: URL): Promise<Respon
 }
 
 async function proxyVideoStart(request: Request, url: URL): Promise<Response> {
+  const namespace = bindings().WAN_JOBS;
+  if (!namespace || !bindings().WAN_VIDEO_BUCKET) {
+    return Response.json(
+      { ok: false, error: "durable_storage_unavailable" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  const healthStub = namespace.get(namespace.idFromName("__wan_storage_health_v1__"));
+  const health = await healthStub.fetch("https://wan-job/health");
+  if (!health.ok) {
+    return Response.json(
+      { ok: false, error: "durable_storage_unavailable" },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   let input: Record<string, unknown> = {};
   try {
     input = await request.clone().json() as Record<string, unknown>;
