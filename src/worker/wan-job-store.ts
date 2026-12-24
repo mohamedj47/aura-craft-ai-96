@@ -103,7 +103,7 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
       const existing = await this.ctx.storage.get<DurableWanJob>("job");
       if (!existing) {
         const tokens = typeof input.hfToken === "string"
-          ? input.hfToken.split(/[\\s,;]+/).filter((token) => token.length >= 8)
+          ? input.hfToken.split(/[\s,;]+/).filter((token) => token.length >= 8)
           : [];
         const job: DurableWanJob = {
           operationName: input.operationName,
@@ -305,13 +305,13 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\\n");
+        const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed.startsWith("data:")) continue;
-          const jsonText = trimmed.replace(/^data:\\s*/, "");
+          const jsonText = trimmed.replace(/^data:\s*/, "");
           if (!jsonText || jsonText === "null") continue;
 
           let payload: any;
