@@ -1,424 +1,274 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
-  Sparkles,
-  Video,
+  ArrowUpLeft,
+  ArrowUpRight,
   Image as ImageIcon,
+  Video,
   Layers,
-  ArrowRight,
-  Coins,
-  Cpu,
-  Zap,
-  ShieldCheck,
-  Clapperboard,
-  Wand2,
-  Sliders,
-  FolderOpen,
-  TrendingUp,
-  Users,
-  Eye,
-  Heart,
-  MessageSquare,
-  Bookmark,
-  Award,
+  WandSparkles,
+  Megaphone,
+  SlidersHorizontal,
   BookOpen,
-  Share2,
-  CpuIcon,
-  Bot,
+  FolderOpen,
+  Sparkles,
+  ArrowRight,
+  Clock3,
 } from "lucide-react";
 import { getGalleryImages, type SavedImage } from "@/lib/gallery-store";
 
 export const Route = createFileRoute("/home")({
   head: () => ({
     meta: [
-      { title: "AuraCraft.ai — Creator Center & Dashboard" },
+      { title: "AuraCraft.ai — Creator Center" },
       {
         name: "description",
-        content:
-          "Professional AI Creator Center inspired by SeaArt. Manage AI models, publish posts, generate images and videos, and track creator analytics.",
+        content: "Your creative workspace for AI images, video, editing and saved creations.",
       },
-      { property: "og:title", content: "AuraCraft.ai — Creator Center & Dashboard" },
-      { property: "og:type", content: "website" },
     ],
   }),
   component: CreatorCenterHome,
 });
 
-const RECOMMENDED_CREATORS = [
+const CREATIVE_TOOLS = [
   {
-    name: "Wiz.X",
-    role: "AI Art Director & Developer",
-    avatar:
-      "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-    badge: "PRO",
-    desc: "Specialized in hyper-realistic cinematic portraiture and Flux LoRAs.",
+    title: "استوديو الصور",
+    subtitle: "توليد الصور وتحريرها ونقل الوجه",
+    english: "IMAGE STUDIO",
+    path: "/",
+    icon: ImageIcon,
+    accent: "from-violet-500/20 to-indigo-500/5",
+    iconColor: "text-violet-300",
   },
   {
-    name: "Captain Web",
-    role: "Sci-Fi & Cyberpunk Creator",
-    avatar:
-      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
-    badge: "Elite",
-    desc: "Creating immersive futuristic environments and mecha concepts.",
-  },
-  {
-    name: "Satoru Gojō",
-    role: "Anime & Fantasy Stylist",
-    avatar:
-      "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80",
-    badge: "Top 1%",
-    desc: "Master of vibrant aesthetic character turnaround sheets.",
-  },
-  {
-    name: "JAY Studio",
-    role: "Editorial Fashion Creator",
-    avatar:
-      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80",
-    badge: "PRO",
-    desc: "High-end magazine styling with warm sepia grading.",
-  },
-];
-
-const CREATOR_TOOLS = [
-  {
-    titleAr: "نشر الأعمال (Publish Post)",
-    titleEn: "Publish Post",
-    desc: "شارك صورك، فيديوهاتك، ونصوصك مع مجتمع المبدعين.",
-    icon: Share2,
-    path: "/gallery",
-    color: "from-blue-600 to-indigo-600",
-  },
-  {
-    titleAr: "تدريب النماذج (Model Training)",
-    titleEn: "Model Training",
-    desc: "تدريب نماذج LoRA مخصصة وملفات Checkpoint حصرية.",
-    icon: CpuIcon,
-    path: "/architect",
-    color: "from-purple-600 to-pink-600",
-  },
-  {
-    titleAr: "تطبيقات الذكاء الاصطناعي",
-    titleEn: "AI Apps & Workflows",
-    desc: "مكتبة الأوامر الجاهزة وسير العمل المتقدم.",
-    icon: Wand2,
-    path: "/architect",
-    color: "from-amber-600 to-orange-600",
-  },
-  {
-    titleAr: "إنشاء شخصية افتراضية",
-    titleEn: "Create AI Character",
-    desc: "تصميم شخصيات ثابتة بملامح متسقة عبر الأبعاد.",
-    icon: Bot,
-    path: "/anatomy",
-    color: "from-emerald-600 to-teal-600",
-  },
-  {
-    titleAr: "سير عمل العقد (ComfyUI)",
-    titleEn: "ComfyUI Nodes",
-    desc: "تخصيص مسارات العمل العقدية المتقدمة.",
-    icon: Sliders,
-    path: "/control-studio",
-    color: "from-cyan-600 to-blue-600",
-  },
-  {
-    titleAr: "استوديو سينما Wan 2.2",
-    titleEn: "AuraCraft Movie",
-    desc: "إنتاج فيديوهات سينمائية متحركة من الصور الثابتة.",
-    icon: Video,
+    title: "استوديو الفيديو",
+    subtitle: "حوّل صورك إلى مشاهد متحركة",
+    english: "VIDEO STUDIO · WAN 2.2",
     path: "/synthesis",
-    color: "from-violet-600 to-purple-600",
+    icon: Video,
+    accent: "from-cyan-500/20 to-blue-500/5",
+    iconColor: "text-cyan-300",
+  },
+  {
+    title: "استوديو الإعلانات",
+    subtitle: "أنشئ محتوى إعلانيًا لمنتجك أو خدمتك",
+    english: "AD CREATIVE",
+    path: "/ad-studio",
+    icon: Megaphone,
+    accent: "from-amber-500/20 to-orange-500/5",
+    iconColor: "text-amber-300",
+  },
+  {
+    title: "مهندس الأوامر",
+    subtitle: "طوّر وصفك الإبداعي وتحكّم في النتيجة",
+    english: "PROMPT ARCHITECT",
+    path: "/architect",
+    icon: WandSparkles,
+    accent: "from-fuchsia-500/20 to-pink-500/5",
+    iconColor: "text-fuchsia-300",
+  },
+  {
+    title: "مساحة العمل",
+    subtitle: "تابع ملفاتك ومشروعاتك",
+    english: "WORKSPACE",
+    path: "/workspace",
+    icon: SlidersHorizontal,
+    accent: "from-emerald-500/20 to-teal-500/5",
+    iconColor: "text-emerald-300",
+  },
+  {
+    title: "الدراسات الإنسانية",
+    subtitle: "أدوات مرجعية لدراسة الشكل والتكوين",
+    english: "HUMANIST STUDIES",
+    path: "/anatomy",
+    icon: BookOpen,
+    accent: "from-rose-500/20 to-red-500/5",
+    iconColor: "text-rose-300",
   },
 ];
 
 function CreatorCenterHome() {
   const [recentCreations, setRecentCreations] = useState<SavedImage[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState(true);
+  const [galleryError, setGalleryError] = useState(false);
 
   useEffect(() => {
+    let active = true;
     getGalleryImages()
-      .then((imgs) => setRecentCreations(imgs.slice(0, 6)))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .then((images) => {
+        if (active) setRecentCreations(images.slice(0, 6));
+      })
+      .catch(() => {
+        if (active) setGalleryError(true);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <div className="space-y-8 pb-16 animate-in fade-in duration-500 max-w-[1600px] mx-auto">
-      {/* Top Hero Banner - SeaArt Creator Center Style */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#161B2E] via-[#111625] to-[#0A0D16] border border-white/10 p-8 sm:p-10 shadow-2xl flex flex-col lg:flex-row items-center justify-between gap-8">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-1/4 w-80 h-80 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 space-y-4 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-xs font-mono text-indigo-300">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-            <span>AuraCraft Creator Center v8.5</span>
+    <div dir="rtl" className="mx-auto max-w-[1500px] space-y-9 pb-14 text-slate-100">
+      <section className="relative isolate overflow-hidden rounded-[30px] border border-white/10 bg-[#101522] px-6 py-9 shadow-2xl sm:px-10 lg:px-12 lg:py-12">
+        <div className="pointer-events-none absolute -right-20 -top-28 -z-10 h-80 w-80 rounded-full bg-violet-600/20 blur-[100px]" />
+        <div className="pointer-events-none absolute -bottom-36 left-1/4 -z-10 h-80 w-80 rounded-full bg-cyan-500/10 blur-[100px]" />
+        <div className="relative grid items-center gap-10 lg:grid-cols-[1fr_300px]">
+          <div className="max-w-3xl space-y-5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/20 bg-violet-400/10 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-violet-200">
+              <Sparkles className="h-3.5 w-3.5" />
+              مساحة الإبداع الخاصة بك
+            </div>
+            <div className="space-y-3">
+              <p className="text-xs font-semibold tracking-[0.22em] text-slate-500">AURACRAFT CREATOR CENTER</p>
+              <h1 className="text-3xl font-black leading-tight tracking-tight text-white sm:text-5xl">
+                كل أدواتك الإبداعية.
+                <span className="block bg-gradient-to-l from-violet-300 via-indigo-300 to-cyan-200 bg-clip-text text-transparent">
+                  في مساحة واحدة.
+                </span>
+              </h1>
+              <p className="max-w-2xl text-sm leading-8 text-slate-300 sm:text-base">
+                أنشئ الصور، حوّلها إلى فيديو، صمّم الإعلانات، وارجع إلى أعمالك المحفوظة — من لوحة تحكم واحدة.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Link
+                to="/"
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-violet-600 to-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-950/40 transition hover:-translate-y-0.5 hover:brightness-110"
+              >
+                <ImageIcon className="h-4 w-4" />
+                ابدأ إنشاء صورة
+                <ArrowUpLeft className="h-4 w-4" />
+              </Link>
+              <Link
+                to="/gallery"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-slate-200 transition hover:bg-white/[0.08]"
+              >
+                <Layers className="h-4 w-4" />
+                افتح معرض أعمالي
+              </Link>
+            </div>
           </div>
 
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
-            New Incentives,{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400">
-              Full Power!
-            </span>
-          </h1>
-
-          <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-            المنصة المركزية الشاملة لمطوري ومصممي الذكاء الاصطناعي. قم بنشر إبداعاتك، تدريب النماذج،
-            وإنتاج فيديوهات سينمائية باحترافية مطلقة.
-          </p>
-
-          <div className="pt-2 flex flex-wrap items-center gap-3">
-            <Link
-              to="/"
-              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-xs font-bold text-white transition-all shadow-lg shadow-indigo-600/30 flex items-center gap-2 cursor-pointer"
-            >
-              <ImageIcon className="w-4 h-4" />
-              <span>ابدأ استوديو الصور</span>
-              <ArrowRight className="w-4 h-4 rtl:rotate-180" />
-            </Link>
-
-            <Link
-              to="/synthesis"
-              className="px-6 py-3 rounded-2xl bg-[#1A1F2E] hover:bg-slate-800 border border-slate-700/80 text-xs font-bold text-slate-200 transition-all flex items-center gap-2 cursor-pointer shadow-sm"
-            >
-              <Video className="w-4 h-4 text-indigo-400" />
-              <span>استوديو الفيديو (Wan 2.2)</span>
-            </Link>
+          <div className="hidden lg:block">
+            <div className="relative mx-auto aspect-square w-full max-w-[260px]">
+              <div className="absolute inset-5 rounded-[36px] border border-violet-300/20 bg-gradient-to-br from-violet-500/15 via-indigo-500/5 to-cyan-400/10 shadow-2xl shadow-violet-950/30" />
+              <div className="absolute inset-10 rotate-[-10deg] rounded-[30px] border border-white/10 bg-[#171d2d]/90 shadow-xl" />
+              <div className="absolute inset-[58px] flex rotate-[7deg] items-center justify-center rounded-[26px] border border-white/10 bg-gradient-to-br from-[#242044] to-[#10232e]">
+                <Sparkles className="h-20 w-20 text-violet-200 drop-shadow-[0_0_24px_rgba(167,139,250,0.55)]" strokeWidth={1.1} />
+              </div>
+              <span className="absolute right-0 top-8 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-violet-200">CREATE</span>
+              <span className="absolute bottom-8 left-0 rounded-lg border border-white/10 bg-[#171d2d] px-3 py-2 text-[10px] font-semibold tracking-widest text-cyan-200">IMAGINE</span>
+            </div>
           </div>
         </div>
+      </section>
 
-        {/* Overview Stats Card */}
-        <div className="relative z-10 w-full lg:w-80 rounded-2xl bg-[#0E121D]/90 border border-slate-800 p-6 shadow-xl backdrop-blur-xl space-y-4 shrink-0">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <span className="text-xs font-bold text-slate-300">Overview / رصيد النقاط</span>
-            <span className="text-xs text-indigo-400 font-mono">More &gt;</span>
-          </div>
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-[11px] text-slate-400">This Round's Points</p>
-            <h3 className="text-3xl font-extrabold text-white tracking-tight font-mono">150</h3>
+            <p className="text-[10px] font-bold tracking-[0.24em] text-violet-300">YOUR CREATIVE SUITE</p>
+            <h2 className="text-xl font-extrabold text-white sm:text-2xl">استوديوهات وأدوات AuraCraft</h2>
           </div>
-          <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-            <span>Total Points in Last Program</span>
-            <span className="font-bold text-emerald-400 font-mono">1,250 ⚡</span>
-          </div>
+          <span className="text-xs text-slate-500">اختر الأداة لبدء العمل</span>
         </div>
-      </div>
-
-      {/* Creator Tool Cards Grid - SeaArt Creator Center Style */}
-      <div className="space-y-4">
-        <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-          <Zap className="w-5 h-5 text-indigo-400" />
-          <span>أدوات المبدعين السريعة (Creator Center Tools)</span>
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {CREATOR_TOOLS.map((tool, idx) => {
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {CREATIVE_TOOLS.map((tool) => {
             const Icon = tool.icon;
             return (
               <Link
-                key={idx}
+                key={tool.path}
                 to={tool.path}
-                className="group relative rounded-2xl bg-[#111625] hover:bg-[#161C2E] border border-slate-800/90 hover:border-indigo-500/50 p-6 transition-all duration-300 shadow-lg flex items-start gap-4 cursor-pointer overflow-hidden"
+                className={`group relative isolate min-h-[176px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111725] p-5 transition duration-300 hover:-translate-y-1 hover:border-violet-400/30 hover:bg-[#151d2d] hover:shadow-xl hover:shadow-black/20`}
               >
-                <div
-                  className={`w-12 h-12 rounded-2xl bg-gradient-to-tr ${tool.color} flex items-center justify-center text-white shadow-md shrink-0 group-hover:scale-110 transition-transform`}
-                >
-                  <Icon className="w-6 h-6" />
-                </div>
-                <div className="space-y-1.5 flex-1">
-                  <h3 className="text-sm font-bold text-white group-hover:text-indigo-300 transition-colors">
-                    {tool.titleAr}
-                  </h3>
-                  <p className="text-xs text-slate-400 leading-relaxed">{tool.desc}</p>
+                <div className={`pointer-events-none absolute inset-0 -z-10 bg-gradient-to-br ${tool.accent} opacity-70 transition group-hover:opacity-100`} />
+                <div className="flex h-full flex-col justify-between gap-7">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-black/20 ${tool.iconColor}`}>
+                      <Icon className="h-6 w-6" strokeWidth={1.8} />
+                    </div>
+                    <span className="rounded-md border border-white/[0.08] bg-black/15 px-2 py-1 text-[9px] font-bold tracking-[0.15em] text-slate-500">{tool.english}</span>
+                  </div>
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="space-y-1.5">
+                      <h3 className="text-base font-bold text-white">{tool.title}</h3>
+                      <p className="text-xs leading-6 text-slate-400">{tool.subtitle}</p>
+                    </div>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/20 text-slate-300 transition group-hover:border-violet-300/30 group-hover:bg-violet-500/20 group-hover:text-white">
+                      <ArrowUpLeft className="h-4 w-4" />
+                    </span>
+                  </div>
                 </div>
               </Link>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      {/* Interaction Data Statistics Section */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-emerald-400" />
-            <span>بيانات التفاعل والإحصائيات (Interaction Data)</span>
-          </h2>
-          <div className="flex bg-[#111625] p-1 rounded-xl border border-slate-800 text-xs text-slate-400 font-medium">
-            <button className="px-3 py-1 rounded-lg bg-indigo-600 text-white">Yesterday</button>
-            <button className="px-3 py-1 rounded-lg hover:text-white transition">
-              Last 7 Days
-            </button>
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-[10px] font-bold tracking-[0.24em] text-cyan-300">YOUR LIBRARY</p>
+            <h2 className="flex items-center gap-2 text-xl font-extrabold text-white sm:text-2xl">
+              <Clock3 className="h-5 w-5 text-cyan-300" />
+              أحدث أعمالك المحفوظة
+            </h2>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">Views</span>
-              <Eye className="w-4 h-4 text-indigo-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">2,480</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+12%</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">New Followers</span>
-              <Users className="w-4 h-4 text-purple-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">142</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+8%</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">Visitors</span>
-              <TrendingUp className="w-4 h-4 text-cyan-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">1,890</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+15%</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">Likes</span>
-              <Heart className="w-4 h-4 text-pink-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">940</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+18%</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">Favorites</span>
-              <Bookmark className="w-4 h-4 text-amber-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">420</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+5%</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs">Comments</span>
-              <MessageSquare className="w-4 h-4 text-blue-400" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-xl font-bold text-white font-mono">186</h3>
-              <span className="text-[10px] text-emerald-400 font-mono">+10%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Recommended Creators Gallery - SeaArt Creator Center Style */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-            <Users className="w-5 h-5 text-indigo-400" />
-            <span>المبدعون الموصى بهم (Recommended Creators)</span>
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {RECOMMENDED_CREATORS.map((creator, idx) => (
-            <div
-              key={idx}
-              className="rounded-2xl bg-[#111625] border border-slate-800 p-5 space-y-4 flex flex-col justify-between shadow-md hover:border-indigo-500/40 transition"
-            >
-              <div className="flex items-center gap-3">
-                <img
-                  src={creator.avatar}
-                  alt={creator.name}
-                  className="w-12 h-12 rounded-full object-cover ring-2 ring-indigo-500/30"
-                />
-                <div>
-                  <div className="flex items-center gap-1.5">
-                    <h4 className="font-bold text-white text-sm">{creator.name}</h4>
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-indigo-500/20 text-indigo-300">
-                      {creator.badge}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">{creator.role}</p>
-                </div>
-              </div>
-              <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">{creator.desc}</p>
-              <button
-                type="button"
-                onClick={() => alert(`تمت متابعة المبدع ${creator.name} بنجاح!`)}
-                className="w-full py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white font-semibold text-xs transition border border-indigo-500/30 cursor-pointer"
-              >
-                Follow / متابعة
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Recent Creations Section */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-white tracking-tight flex items-center gap-2">
-            <Clapperboard className="w-5 h-5 text-indigo-400" />
-            <span>آخر الإبداعات المحفوظة (Recent Creations)</span>
-          </h2>
-          <Link
-            to="/gallery"
-            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 transition flex items-center gap-1"
-          >
-            <span>عرض الكل</span>
-            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+          <Link to="/gallery" className="inline-flex items-center gap-2 text-xs font-semibold text-violet-300 transition hover:text-violet-200">
+            عرض المعرض بالكامل
+            <ArrowUpRight className="h-4 w-4" />
           </Link>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
-            {[...Array(6)].map((_, i) => (
-              <div
-                key={i}
-                className="aspect-square rounded-2xl bg-[#111625] border border-slate-800 animate-pulse"
-              />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} className="aspect-square animate-pulse rounded-2xl border border-white/5 bg-[#151b29]" />
             ))}
           </div>
         ) : recentCreations.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {recentCreations.map((item) => (
-              <div
+              <Link
                 key={item.id}
-                className="group relative aspect-square rounded-2xl overflow-hidden bg-[#111625] border border-slate-800 shadow-md transition-all hover:border-indigo-500/50"
+                to="/gallery"
+                className="group relative aspect-square overflow-hidden rounded-2xl border border-white/10 bg-[#111725]"
+                title={item.prompt}
               >
                 <img
                   src={item.image_url}
-                  alt={item.prompt}
+                  alt={item.prompt || "عمل محفوظ"}
+                  loading="lazy"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent opacity-0 group-hover:opacity-100 transition-opacity p-3 flex flex-col justify-end">
-                  <p className="text-[10px] text-slate-200 line-clamp-2 font-medium">
-                    {item.prompt}
-                  </p>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent p-3 pt-10 opacity-0 transition group-hover:opacity-100">
+                  <p className="line-clamp-2 text-[10px] leading-5 text-white">{item.prompt}</p>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         ) : (
-          <div className="rounded-2xl bg-[#111625] border border-slate-800 p-8 text-center space-y-3">
-            <FolderOpen className="w-10 h-10 text-slate-600 mx-auto" />
-            <p className="text-xs text-slate-400">
-              لا توجد إبداعات محفوظة حالياً. ابدأ بتوليد صورتك الأولى!
-            </p>
+          <div className="rounded-2xl border border-dashed border-white/10 bg-[#101622] px-5 py-10 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.04] text-slate-500">
+              <FolderOpen className="h-6 w-6" />
+            </div>
+            <h3 className="text-sm font-bold text-slate-200">لا توجد أعمال محفوظة للعرض حتى الآن</h3>
+            <p className="mt-2 text-xs text-slate-500">عندما تحفظ أعمالك، ستظهر هنا تلقائيًا.</p>
+            <Link to="/" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-white/5 px-4 py-2 text-xs font-semibold text-violet-200 transition hover:bg-white/10">
+              ابدأ الآن
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            {galleryError && <p className="mt-3 text-[11px] text-amber-300">تعذر تحميل المعرض حاليًا. يمكنك فتح صفحة المعرض والمحاولة مرة أخرى.</p>}
           </div>
         )}
-      </div>
+      </section>
+
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-5 text-[10px] text-slate-600">
+        <span>AURACRAFT.AI · CREATIVE WORKSPACE</span>
+        <span>مساحة واحدة لكل أفكارك الإبداعية</span>
+      </footer>
     </div>
   );
 }
