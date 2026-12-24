@@ -12,3 +12,15 @@ run_worker_first = ["/api", "/api/*", "/upload", "/upload/*", "/_serverFn", "/_s
 
 [observability]
 enabled = true
+
+[[durable_objects.bindings]]
+name = "WAN_JOBS"
+class_name = "WanVideoJobStore"
+
+[exports.WanVideoJobStore]
+type = "durable-object"
+storage = "sqlite"
+
+[[r2_buckets]]
+binding = "WAN_VIDEO_BUCKET"
+
