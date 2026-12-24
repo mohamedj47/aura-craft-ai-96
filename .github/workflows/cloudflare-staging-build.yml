@@ -118,6 +118,11 @@ jobs:
           }
           console.log("PASS: local gallery persistence precedes auth and cloud upload.");
           NODE
+      - name: Run Gallery image and video persistence regression tests
+        run: |
+          bun tests/gallery-comprehensive-persistence.ts
+          bun tests/video-gallery-save.ts
+
       - name: Isolate Cloudflare build output
         run: rm -rf dist
 
