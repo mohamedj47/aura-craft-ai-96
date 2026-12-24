@@ -20,6 +20,12 @@ on:
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
+# Keep only the newest validation/deploy for this branch; older commits must not
+# race and overwrite the isolated staging Worker after a newer build.
+concurrency:
+  group: cloudflare-staging-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
