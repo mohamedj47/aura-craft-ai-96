@@ -21,6 +21,8 @@ assert.ok(worker.includes('"/api/video/start"'), "Worker must initialize durable
 assert.ok(worker.includes('"/api/video/status"'), "Worker must recover status from durable storage");
 assert.ok(worker.includes('"/api/video/stream"'), "Worker must serve R2-backed MP4s");
 assert.ok(worker.includes('"/api/video/storage-health"'), "Staging must expose a storage binding smoke test");
+assert.ok(worker.includes("durable_storage_unavailable"), "Wan generation must not start when durable storage is unavailable");
+assert.ok(store.includes('"health-check"'), "R2 readiness probes must be throttled");
 assert.ok(wan.includes('const operationName = `wan_${event_id || "event"}_${sessionHash}`;'), "Wan operation IDs must carry the opaque Gradio session hash");
 assert.ok(wrangler.includes('class_name = "WanVideoJobStore"'), "Wrangler must bind the Durable Object class");
 assert.ok(wrangler.includes('storage = "sqlite"'), "Durable Object must use SQLite storage");
