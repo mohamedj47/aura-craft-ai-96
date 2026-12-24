@@ -14,6 +14,7 @@ on:
       - "src/components/AuraAdStudio.tsx"
       - "src/server.ts"
       - "src/components/FaceTransferStudio.tsx"
+      - "src/integrations/supabase/client.ts"
       - ".github/workflows/validate-main-fixes.yml"
   workflow_dispatch:
 
@@ -131,6 +132,27 @@ jobs:
             throw new Error("Face Transfer client timeout must leave margin below the serverless limit");
           }
           console.log("Face Transfer full-request execution budget is guarded.");
+          NODE
+
+      - name: Verify missing Supabase config never reports fake cloud success
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const source = readFileSync("src/integrations/supabase/client.ts", "utf8");
+          if (!source.includes("createUnavailableQueryBuilder(unavailableError)")) {
+            throw new Error("Missing Supabase configuration must make database queries fail explicitly");
+          }
+          if (!source.includes("upload: async () => ({ data: null, error: unavailableError })")) {
+            throw new Error("Missing Supabase configuration must not fake successful Storage uploads");
+          }
+          if (!source.includes("signInWithPassword: async () => ({") || !source.includes("error: unavailableError")) {
+            throw new Error("Missing Supabase configuration must not fake successful authentication");
+          }
+          if (source.includes("data: [], error: null, count: 0")) {
+            throw new Error("Silent mock query success is still present");
+          }
+          console.log("PASS: missing Supabase configuration reports errors instead of simulated cloud success.");
           NODE
 
       - name: Verify video generation remains user-triggered
