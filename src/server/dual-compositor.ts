@@ -2228,10 +2228,10 @@ export async function harmonizeBodySkinToneToFace(params: {
     }
   }
 
-  const fCx = ((fBox.xmin + fBox.xmax) / 2) * tw;
-  const fCy = ((fBox.ymin + fBox.ymax) / 2) * th;
-  const fRx = Math.max(12, ((fBox.xmax - fBox.xmin) / 2) * tw * 0.96);
-  const fRy = Math.max(12, ((fBox.ymax - fBox.ymin) / 2) * th * 0.96);
+  const fX0 = Math.max(0, fBox.xmin * tw - (fBox.xmax - fBox.xmin) * tw * 0.15);
+  const fY0 = Math.max(0, fBox.ymin * th - (fBox.ymax - fBox.ymin) * th * 0.18);
+  const fX1 = Math.min(tw, fBox.xmax * tw + (fBox.xmax - fBox.xmin) * tw * 0.15);
+  const fY1 = Math.min(th, fBox.ymax * th + (fBox.ymax - fBox.ymin) * th * 0.18);
 
   const pX0 = pBox.xmin * tw;
   const pY0 = pBox.ymin * th;
@@ -2272,12 +2272,16 @@ export async function harmonizeBodySkinToneToFace(params: {
       const conf = computeSkinConfidence(r, g, b, y, cb, cr);
       if (conf < 0.3) continue;
 
-      const ell = Math.pow((px - fCx) / fRx, 2) + Math.pow((py - fCy) / fRy, 2);
-      if (ell <= 0.9) {
-        faceWSum += conf;
-        faceYSum += y * conf;
-        faceCbSum += cb * conf;
-        faceCrSum += cr * conf;
+      const inFaceBox = px >= fX0 && px <= fX1 && py >= fY0 && py <= fY1;
+      const aboveNeck = py < fCy + fRy * 0.35;
+
+      if (inFaceBox || aboveNeck) {
+        if (py >= fY0 && py <= fY1 && px >= fX0 && px <= fX1) {
+          faceWSum += conf;
+          faceYSum += y * conf;
+          faceCbSum += cb * conf;
+          faceCrSum += cr * conf;
+        }
       } else {
         const w = conf * sMask;
         bodyWSum += w;
@@ -2333,9 +2337,15 @@ export async function harmonizeBodySkinToneToFace(params: {
       const conf = computeSkinConfidence(r, g, b, y, cb, cr);
       if (conf <= 0.05) continue;
 
-      // Never recolor pixels inside the inner face ellipse; smoothly ramp onto neck, shoulders, chest & arms
-      const ell = Math.pow((px - fCx) / fRx, 2) + Math.pow((py - fCy) / fRy, 2);
-      const faceAttenuation = ell <= 0.85 ? 0 : ell < 1.3 ? (ell - 0.85) / 0.45 : 1.0;
+      // 100% strict protection for face, eyes, nose, mouth, teeth, and hair
+      const inFaceBox = px >= fX0 && px <= fX1 && py >= fY0 && py <= fY1;
+      const aboveNeck = py < fCy + fRy * 0.35;
+      if (inFaceBox || aboveNeck) continue;
+
+      // Smooth transition band on upper neck to blend body skin tone naturally
+      const neckTransitionY = fY1;
+      const faceAttenuation =
+        py < neckTransitionY + 28 ? Math.max(0, (py - neckTransitionY) / 28) : 1.0;
 
       const w = conf * sMask * strength * faceAttenuation;
       if (w <= 0.02) continue;
