@@ -16,6 +16,7 @@ on:
       - "src/components/FaceTransferStudio.tsx"
       - "src/integrations/supabase/client.ts"
       - "src/integrations/supabase/client.server.ts"
+      - "src/integrations/supabase/auth-middleware.ts"
       - ".github/workflows/validate-main-fixes.yml"
   workflow_dispatch:
 
@@ -142,6 +143,7 @@ jobs:
           import { readFileSync } from "node:fs";
           const source = readFileSync("src/integrations/supabase/client.ts", "utf8");
           const admin = readFileSync("src/integrations/supabase/client.server.ts", "utf8");
+          const auth = readFileSync("src/integrations/supabase/auth-middleware.ts", "utf8");
           if (!source.includes("createUnavailableQueryBuilder(unavailableError)")) {
             throw new Error("Missing Supabase configuration must make database queries fail explicitly");
           }
@@ -158,6 +160,10 @@ jobs:
               !admin.includes("upload: async () => ({ data: null, error: unavailableError })") ||
               admin.includes("data: [], error: null, count: 0")) {
             throw new Error("Missing Supabase service-role configuration must not fake successful admin operations");
+          }
+          if (!auth.includes('process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"]') ||
+              !auth.includes('process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["VITE_SUPABASE_PUBLISHABLE_KEY"]')) {
+            throw new Error("Server auth middleware must accept the configured VITE Supabase variables");
           }
           console.log("PASS: missing Supabase configuration reports errors instead of simulated cloud success.");
           NODE
