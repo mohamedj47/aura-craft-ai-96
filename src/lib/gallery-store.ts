@@ -278,7 +278,51 @@ export async function saveGeneratedImage(params: {
       }
     }
 
-    // Supabase Storage Upload & Supabase DB Record
+    // Persist locally first so the Gallery is updated immediately even when
+    // Supabase Storage or PostgREST is slow, unavailable, or blocked by policy.
+    let record: SavedImage = {
+      id,
+      image_url: finalUrl,
+      prompt: params.prompt,
+      created_at,
+      user_id: userId,
+      source,
+      ratio: params.ratio,
+      country: params.country,
+      width: params.width,
+      height: params.height,
+      local_data_url: localDataUrl,
+      image_blob: imageBlob || undefined,
+    };
+
+    const persistLocally = async (item: SavedImage) => {
+      try {
+        const db = await openDatabase();
+        if (db.objectStoreNames.contains(STORE_NAME)) {
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            const req = tx.objectStore(STORE_NAME).put(item);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+          });
+        }
+      } catch (idbErr) {
+        console.warn("IndexedDB save error, using localStorage fallback:", idbErr);
+      }
+      saveToLocalStorage(item);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("auracraft:image-saved", {
+            detail: item,
+          }),
+        );
+      }
+    };
+
+    // Local persistence is the user's immediate gallery guarantee.
+    await persistLocally(record);
+
+    // Sync to Supabase after local persistence; cloud errors must not hide the local image.
     try {
       if (imageBlob) {
         const ext = imageBlob.type === "image/png" ? "png" : "jpg";
@@ -304,7 +348,6 @@ export async function saveGeneratedImage(params: {
         }
       }
 
-      // Insert record in Supabase Database table
       const { error: dbError } = await supabase.from("generated_images").upsert({
         id,
         user_id: userId,
@@ -317,53 +360,16 @@ export async function saveGeneratedImage(params: {
       if (dbError) {
         console.warn("[AuraCraft DB] Image record insert error:", dbError);
       }
+
+      // Refresh the local copy if Storage returned its durable public URL.
+      if (finalUrl !== record.image_url) {
+        record = { ...record, image_url: finalUrl };
+        await persistLocally(record);
+      }
     } catch (supabaseError) {
       console.warn(
-        "[AuraCraft Gallery] Supabase sync issue (will persist locally):",
+        "[AuraCraft Gallery] Supabase sync issue (local image is already saved):",
         supabaseError,
-      );
-    }
-
-    const record: SavedImage = {
-      id,
-      image_url: finalUrl,
-      prompt: params.prompt,
-      created_at,
-      user_id: userId,
-      source,
-      ratio: params.ratio,
-      country: params.country,
-      width: params.width,
-      height: params.height,
-      local_data_url: localDataUrl,
-      image_blob: imageBlob || undefined,
-    };
-
-    // 1. Save to IndexedDB (stores full image data and binary Blob for offline durability)
-    try {
-      const db = await openDatabase();
-      if (db.objectStoreNames.contains(STORE_NAME)) {
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction(STORE_NAME, "readwrite");
-          const store = tx.objectStore(STORE_NAME);
-          const req = store.put(record);
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-        });
-      }
-    } catch (idbErr) {
-      console.warn("IndexedDB save error, using localStorage fallback:", idbErr);
-    }
-
-    // 2. Save metadata to localStorage
-    saveToLocalStorage(record);
-
-    // 3. Dispatch broadcast event so Gallery updates in real time without refresh
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("auracraft:image-saved", {
-          detail: record,
-        }),
       );
     }
 
