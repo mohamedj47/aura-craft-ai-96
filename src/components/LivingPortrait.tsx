@@ -726,6 +726,7 @@ export default function LivingPortrait() {
       }
 
       const operationName = startData.operationName;
+      const durableStorageAvailable = startData.durableStorage === true;
 
       // 2. Poll /api/video/status up to 90 attempts * 3000ms = 270s
       let attempts = 0;
@@ -775,7 +776,11 @@ export default function LivingPortrait() {
             setGeneratedVideoBlob(videoBlob);
             setGeneratedVideoUrl(finalVideoUrl);
             setProgressPct(100);
-            setStatusMessage("تم توليد الفيديو بنجاح عبر Wan 2.2!");
+            setStatusMessage(
+              durableStorageAvailable
+                ? "تم توليد الفيديو بنجاح عبر Wan 2.2 وحُفظت نسخة دائمة منه."
+                : "تم توليد الفيديو عبر Wan 2.2، لكن التخزين الدائم لم يتوفر لهذا الطلب؛ تم حفظ النسخة محليًا فقط.",
+            );
             videoSuccess = true;
 
             // Auto-save generated video to Gallery store so it is permanently preserved
