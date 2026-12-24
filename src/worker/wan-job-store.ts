@@ -127,9 +127,30 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
           ...(tokens[0] ? { hfToken: tokens[0] } : {}),
         };
         await this.ctx.storage.put("job", job);
-        await this.ctx.storage.setAlarm(Date.now() + 1_000);
+        await this.ctx.storage.setAlarm(Date.now() + 10_000);
       }
       return json({ ok: true, durable: true });
+    }
+
+    if (url.pathname === "/activate" && request.method === "POST") {
+      const job = await this.ctx.storage.get<DurableWanJob>("job");
+      if (!job || job.status !== "running") return json({ ok: false, error: "job_not_running" }, 409);
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
+      return json({ ok: true, activated: true });
+    }
+
+    if (url.pathname === "/fail" && request.method === "POST") {
+      const input = await request.json() as { error?: string; isQuota?: boolean };
+      const job = await this.ctx.storage.get<DurableWanJob>("job");
+      if (!job) return json({ ok: false, error: "job_not_found" }, 404);
+      job.status = "failed";
+      job.error = String(input.error || "Wan 2.2 queue submission failed").slice(0, 500);
+      job.isQuota = Boolean(input.isQuota);
+      job.hfToken = undefined;
+      job.deleteAt = Date.now() + 24 * 60 * 60 * 1000;
+      await this.ctx.storage.put("job", job);
+      await this.ctx.storage.setAlarm(job.deleteAt);
+      return json({ ok: true });
     }
 
     if (url.pathname === "/status" && request.method === "GET") {
