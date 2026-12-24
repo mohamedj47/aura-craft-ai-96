@@ -422,6 +422,20 @@ jobs:
             node_modules/@tanstack/react-start/
             node_modules/@tanstack/start-plugin-core/
 
+      - name: Ensure isolated staging R2 bucket exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          bucket="aura-craft-ai-96-staging-wan-videos"
+          if ! bunx wrangler r2 bucket list | grep -Fq "$bucket"; then
+            bunx wrangler r2 bucket create "$bucket"
+          else
+            echo "Staging R2 bucket already exists: $bucket"
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
       - name: Deploy staging Worker only
         run: bunx wrangler deploy
         env:
