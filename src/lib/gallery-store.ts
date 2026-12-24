@@ -253,28 +253,25 @@ export async function saveGeneratedImage(params: {
     recentSavedIdentifiers.add(dedupKey);
     recentSavedIdentifiers.add(id);
 
-    // Check active user session if available
+    // Avoid network work before the first local write. Data/blob URLs are already
+    // local to this browser, so their binary can be captured immediately.
     let userId = params.user_id || null;
-    try {
-      const { data: authData } = await supabase.auth.getSession();
-      if (authData?.session?.user?.id) {
-        userId = authData.session.user.id;
-      }
-    } catch {
-      // Ignore auth fetch failure
-    }
-
     let finalUrl = params.image_url;
+    let imageBlob = params.blob;
     let localDataUrl: string | undefined;
 
-    // Retrieve blob to persist locally and upload to Supabase Storage
-    const imageBlob = params.blob || (await fetchImageBlob(params.image_url));
+    if (
+      !imageBlob &&
+      (params.image_url.startsWith("data:") || params.image_url.startsWith("blob:"))
+    ) {
+      imageBlob = (await fetchImageBlob(params.image_url)) || undefined;
+    }
 
     if (imageBlob) {
       try {
         localDataUrl = await blobToDataUrl(imageBlob);
       } catch {
-        // Ignore
+        // Keep the binary Blob even if Data URL conversion is unavailable.
       }
     }
 
@@ -321,6 +318,35 @@ export async function saveGeneratedImage(params: {
 
     // Local persistence is the user's immediate gallery guarantee.
     await persistLocally(record);
+
+    // Remote URL downloads are deliberately deferred until after the Gallery has
+    // received the local record, so a slow external image host cannot block visibility.
+    if (!imageBlob && params.image_url) {
+      imageBlob = (await fetchImageBlob(params.image_url)) || undefined;
+      if (imageBlob) {
+        try {
+          localDataUrl = await blobToDataUrl(imageBlob);
+        } catch {
+          // Keep the binary Blob if Data URL conversion fails.
+        }
+        record = { ...record, local_data_url: localDataUrl, image_blob: imageBlob };
+        await persistLocally(record);
+      }
+    }
+
+    // Resolve the active user only after local persistence; auth outages must not hide images.
+    try {
+      const { data: authData } = await supabase.auth.getSession();
+      if (authData?.session?.user?.id) {
+        userId = authData.session.user.id;
+        if (record.user_id !== userId) {
+          record = { ...record, user_id: userId };
+          await persistLocally(record);
+        }
+      }
+    } catch {
+      // Keep the local record available when auth is offline.
+    }
 
     // Sync to Supabase after local persistence; cloud errors must not hide the local image.
     try {
