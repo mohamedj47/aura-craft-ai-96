@@ -497,5 +497,35 @@ jobs:
             throw new Error(`Face-transfer endpoint returned an unexpected validation response: ${faceBody.slice(0, 500)}`);
           }
           console.log("PASS face-transfer route: JSON validation error returned without invoking image providers.");
+
+          // Invalid operation IDs must fail deterministically without contacting Wan or consuming ZeroGPU quota.
+          const videoStatus = await fetch(`${origin}/api/video/status`, {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ operationName: "wan_ci_invalid_operation" }),
+            redirect: "manual",
+          });
+          const videoStatusType = videoStatus.headers.get("content-type") || "";
+          const videoStatusBody = await videoStatus.text();
+          if (!videoStatusType.includes("application/json")) {
+            throw new Error(`Video status endpoint returned non-JSON: HTTP ${videoStatus.status}, content-type=${videoStatusType}, body=${videoStatusBody.slice(0, 500)}`);
+          }
+          let videoStatusPayload;
+          try {
+            videoStatusPayload = JSON.parse(videoStatusBody);
+          } catch {
+            throw new Error(`Video status endpoint returned invalid JSON: ${videoStatusBody.slice(0, 500)}`);
+          }
+          if (videoStatusPayload?.ok !== false || videoStatusPayload?.error !== "invalid_operation") {
+            throw new Error(`Video status endpoint returned an unexpected response: ${videoStatusBody.slice(0, 500)}`);
+          }
+          console.log("PASS video status route: invalid job rejected without contacting Wan.");
+
+          const videoStream = await fetch(`${origin}/api/video/stream`, { redirect: "manual" });
+          const videoStreamBody = await videoStream.text();
+          if (videoStream.status !== 400 || !videoStreamBody.includes("Missing video uri")) {
+            throw new Error(`Video stream validation failed: HTTP ${videoStream.status}, body=${videoStreamBody.slice(0, 300)}`);
+          }
+          console.log("PASS video stream route: missing URI rejected before file access.");
           NODE
 
