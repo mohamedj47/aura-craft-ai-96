@@ -14,6 +14,9 @@ on:
       - "bun.lock"
       - "wrangler.toml"
       - "src/server.cloudflare.ts"
+      - "src/worker/**"
+      - "src/server/wan-video-service.ts"
+      - "tests/wan-durable-storage-validation.ts"
       - "src/lib/video.functions.ts"
       - "src/lib/backup-video.functions.ts"
       - "src/routes/index.tsx"
@@ -182,6 +185,7 @@ jobs:
           bun tests/gallery-comprehensive-persistence.ts
           bun tests/video-gallery-save.ts
           bun tests/face-skin-tone-validation.ts
+          bun tests/wan-durable-storage-validation.ts
 
       - name: Isolate Cloudflare build output
         run: rm -rf dist
@@ -465,6 +469,26 @@ jobs:
             throw new Error(`Supabase config API returned an unexpected payload: ${apiBody.slice(0, 500)}`);
           }
           console.log("PASS Supabase config API:", api.status, apiType, "ok=true", "publishable-key-present=true");
+
+          const storage = await fetch(`${origin}/api/video/storage-health`, {
+            headers: { accept: "application/json" },
+            redirect: "manual",
+          });
+          const storageType = storage.headers.get("content-type") || "";
+          const storageBody = await storage.text();
+          if (!storage.ok || !storageType.includes("application/json")) {
+            throw new Error(`Durable video storage health failed: HTTP ${storage.status}, content-type=${storageType}, body=${storageBody.slice(0, 500)}`);
+          }
+          let storagePayload;
+          try {
+            storagePayload = JSON.parse(storageBody);
+          } catch {
+            throw new Error(`Durable video storage health returned invalid JSON: ${storageBody.slice(0, 500)}`);
+          }
+          if (storagePayload?.ok !== true || storagePayload?.durableObject !== true || storagePayload?.r2Readable !== true) {
+            throw new Error(`Durable video storage is not fully available: ${storageBody.slice(0, 500)}`);
+          }
+          console.log("PASS durable Wan storage:", "SQLite Durable Object available", "R2 write/read/delete verified.");
 
           // Send an intentionally empty payload. The server validates both image inputs
           // before any provider is called, so this checks routing/JSON handling without
