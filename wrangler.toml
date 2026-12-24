@@ -23,4 +23,5 @@ storage = "sqlite"
 
 [[r2_buckets]]
 binding = "WAN_VIDEO_BUCKET"
+bucket_name = "aura-craft-ai-96-staging-wan-videos"
 
