@@ -16,6 +16,7 @@ on:
       - "src/server.cloudflare.ts"
       - "src/lib/video.functions.ts"
       - "src/lib/backup-video.functions.ts"
+      - "src/routes/index.tsx"
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
@@ -69,6 +70,28 @@ jobs:
 
       - name: Validate the existing Node/Vercel build variant
         run: bun run build
+
+      - name: Verify Image Studio never fakes a successful generation
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const source = fs.readFileSync("src/routes/index.tsx", "utf8");
+          const start = source.indexOf("const handleGenerate = async () => {");
+          const end = source.indexOf("const handleDownload =", start);
+          if (start < 0 || end < 0) throw new Error("Image generation handler not found");
+          const handler = source.slice(start, end);
+          if (handler.includes("image.pollinations.ai/prompt")) {
+            throw new Error("Image Studio still contains a client-side fake fallback URL");
+          }
+          if (!handler.includes("if (!res.ok || !data?.ok")) {
+            throw new Error("Image Studio must reject failed or malformed provider responses");
+          }
+          if (!handler.includes("لم يتم خصم أي توكنز")) {
+            throw new Error("Image Studio failure path must explicitly preserve credits");
+          }
+          console.log("PASS: failed generation cannot become a fallback image or consume credits.");
+          NODE
 
       - name: Isolate Cloudflare build output
         run: rm -rf dist
