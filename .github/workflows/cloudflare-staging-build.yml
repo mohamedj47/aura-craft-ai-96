@@ -17,6 +17,7 @@ on:
       - "src/lib/video.functions.ts"
       - "src/lib/backup-video.functions.ts"
       - "src/routes/index.tsx"
+      - "src/lib/gallery-store.ts"
       - ".github/workflows/cloudflare-staging-build.yml"
   workflow_dispatch:
 
@@ -110,11 +111,12 @@ jobs:
           if (start < 0 || end < 0) throw new Error("Image save function not found");
           const save = source.slice(start, end);
           const local = save.indexOf("await persistLocally(record)");
+          const auth = save.indexOf("await supabase.auth.getSession()");
           const cloud = save.indexOf("await supabase.storage");
-          if (local < 0 || cloud < 0 || local > cloud) {
-            throw new Error("Gallery must persist the image locally before attempting Supabase sync");
+          if (local < 0 || auth < 0 || cloud < 0 || local > auth || local > cloud) {
+            throw new Error("Gallery must persist locally before auth or Supabase network calls");
           }
-          console.log("PASS: local gallery persistence happens before cloud upload.");
+          console.log("PASS: local gallery persistence precedes auth and cloud upload.");
           NODE
       - name: Isolate Cloudflare build output
         run: rm -rf dist
