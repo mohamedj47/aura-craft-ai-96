@@ -15,6 +15,7 @@ on:
       - "src/server.ts"
       - "src/components/FaceTransferStudio.tsx"
       - "src/integrations/supabase/client.ts"
+      - "src/integrations/supabase/client.server.ts"
       - ".github/workflows/validate-main-fixes.yml"
   workflow_dispatch:
 
@@ -140,6 +141,7 @@ jobs:
           node --input-type=module <<'NODE'
           import { readFileSync } from "node:fs";
           const source = readFileSync("src/integrations/supabase/client.ts", "utf8");
+          const admin = readFileSync("src/integrations/supabase/client.server.ts", "utf8");
           if (!source.includes("createUnavailableQueryBuilder(unavailableError)")) {
             throw new Error("Missing Supabase configuration must make database queries fail explicitly");
           }
@@ -151,6 +153,11 @@ jobs:
           }
           if (source.includes("data: [], error: null, count: 0")) {
             throw new Error("Silent mock query success is still present");
+          }
+          if (!admin.includes("createUnavailableQueryBuilder(unavailableError)") ||
+              !admin.includes("upload: async () => ({ data: null, error: unavailableError })") ||
+              admin.includes("data: [], error: null, count: 0")) {
+            throw new Error("Missing Supabase service-role configuration must not fake successful admin operations");
           }
           console.log("PASS: missing Supabase configuration reports errors instead of simulated cloud success.");
           NODE
