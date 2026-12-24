@@ -27,5 +27,6 @@ assert.ok(wan.includes('const operationName = `wan_${event_id || "event"}_${sess
 assert.ok(wrangler.includes('class_name = "WanVideoJobStore"'), "Wrangler must bind the Durable Object class");
 assert.ok(wrangler.includes('storage = "sqlite"'), "Durable Object must use SQLite storage");
 assert.ok(wrangler.includes('binding = "WAN_VIDEO_BUCKET"'), "Wrangler must bind R2");
+assert.ok(wrangler.includes('bucket_name = "aura-craft-ai-96-staging-wan-videos"'), "Staging R2 bucket must have an explicit isolated name");
 
 console.log("[PASS] Wan durable task metadata, recovery monitor, R2 cache, retention and free-tier caps are wired.");
