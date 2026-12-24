@@ -61,18 +61,30 @@ export class WanVideoJobStore extends DurableObject<WanStorageEnv> {
     const url = new URL(request.url);
 
     if (url.pathname === "/health" && request.method === "GET") {
+      const cachedHealth = await this.ctx.storage.get<{ checkedAt: number; ok: boolean }>("health-check");
+      if (cachedHealth && Date.now() - cachedHealth.checkedAt < 60_000) {
+        return json({
+          ok: cachedHealth.ok,
+          durableObject: true,
+          r2Readable: cachedHealth.ok,
+          cached: true,
+        }, cachedHealth.ok ? 200 : 503);
+      }
       try {
         const probeKey = "health/wan-storage-probe.txt";
         await this.env.WAN_VIDEO_BUCKET.put(probeKey, "aura-wan-storage-ok");
         const probe = await this.env.WAN_VIDEO_BUCKET.get(probeKey);
         const body = probe ? await probe.text() : "";
         await this.env.WAN_VIDEO_BUCKET.delete(probeKey);
+        const healthy = body === "aura-wan-storage-ok";
+        await this.ctx.storage.put("health-check", { checkedAt: Date.now(), ok: healthy });
         return json({
-          ok: body === "aura-wan-storage-ok",
+          ok: healthy,
           durableObject: true,
           r2Readable: body === "aura-wan-storage-ok",
         }, body === "aura-wan-storage-ok" ? 200 : 503);
       } catch (error) {
+        await this.ctx.storage.put("health-check", { checkedAt: Date.now(), ok: false });
         return json({
           ok: false,
           durableObject: true,
