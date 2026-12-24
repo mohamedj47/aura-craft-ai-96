@@ -116,7 +116,7 @@ jobs:
           const service = readFileSync("src/server/image-service.ts", "utf8");
           const ui = readFileSync("src/components/FaceTransferStudio.tsx", "utf8");
           const start = service.indexOf("export async function transferFaceAndMatchBodyTone");
-          const end = service.indexOf("export interface TurnaroundImageRequest", start);
+          const end = service.length;
           if (start < 0 || end < 0) throw new Error("Face Transfer service not found");
           const transfer = service.slice(start, end);
           const clock = transfer.indexOf("const transferStartedAt = Date.now()");
