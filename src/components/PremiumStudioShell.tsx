@@ -199,7 +199,7 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
         <aside
           id="auracraft-sidebar"
           aria-label={currentLang === "ar" ? "القائمة الرئيسية" : "Main navigation"}
-          className={`flex shrink-0 flex-col overflow-x-hidden overflow-y-auto border-e transition-[width,margin] duration-300 ${theme.surface} ${sidebarOpen ? "w-64" : "me-[-16rem] w-0 md:me-0 md:w-20"}`}
+          className={`flex shrink-0 flex-col overflow-x-hidden overflow-y-auto border-e transition-[width,margin] duration-300 ${theme.surface} ${sidebarOpen ? "w-64" : "-me-64 w-0 md:me-0 md:w-20"}`}
         >
           <nav className="space-y-5 p-3 sm:p-4">
             {NAVIGATION_GROUPS.map((group) => (
