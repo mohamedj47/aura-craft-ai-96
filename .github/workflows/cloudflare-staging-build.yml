@@ -21,6 +21,7 @@ on:
       - "src/components/AuraAdStudio.tsx"
       - "src/server.ts"
       - "src/server/image-service.ts"
+      - "tests/face-skin-tone-validation.ts"
       - "src/components/FaceTransferStudio.tsx"
       - "src/integrations/supabase/client.ts"
       - "src/integrations/supabase/client.server.ts"
@@ -180,6 +181,7 @@ jobs:
         run: |
           bun tests/gallery-comprehensive-persistence.ts
           bun tests/video-gallery-save.ts
+          bun tests/face-skin-tone-validation.ts
 
       - name: Isolate Cloudflare build output
         run: rm -rf dist
