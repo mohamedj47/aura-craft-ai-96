@@ -23,6 +23,7 @@ assert.ok(worker.includes('"/api/video/start"'), "Worker must initialize durable
 assert.ok(worker.includes("async function startWanDirect"), "Worker must submit token-authenticated Wan jobs directly instead of relying on Vercel process memory");
 assert.ok(worker.includes("/gradio_api/queue/join"), "Worker must submit Wan queue jobs to Hugging Face");
 assert.ok(worker.includes("durableStorage: true"), "Direct Wan dispatch must report successful durable registration");
+assert.ok(worker.includes('"x-aura-durable-video"'), "Stream response must expose whether the MP4 was actually stored in R2");
 assert.ok(worker.includes('"/api/video/status"'), "Worker must recover status from durable storage");
 assert.ok(worker.includes('"/api/video/stream"'), "Worker must serve R2-backed MP4s");
 assert.ok(worker.includes('"/api/video/storage-health"'), "Staging must expose a storage binding smoke test");
@@ -33,5 +34,7 @@ assert.ok(wrangler.includes('class_name = "WanVideoJobStore"'), "Wrangler must b
 assert.ok(wrangler.includes('storage = "sqlite"'), "Durable Object must use SQLite storage");
 assert.ok(wrangler.includes('binding = "WAN_VIDEO_BUCKET"'), "Wrangler must bind R2");
 assert.ok(wrangler.includes('bucket_name = "aura-craft-ai-96-staging-wan-videos"'), "Staging R2 bucket must have an explicit isolated name");
+const portrait = fs.readFileSync("src/components/LivingPortrait.tsx", "utf8");
+assert.ok(portrait.includes('dlRes.headers.get("x-aura-durable-video") === "true"'), "UI must only claim permanent backup after the Worker confirms the R2 write");
 
 console.log("[PASS] Wan durable task metadata, recovery monitor, R2 cache, retention and free-tier caps are wired.");
