@@ -1381,7 +1381,7 @@ export async function startWanVideo(params: WanVideoParams): Promise<WanVideoSta
 
     markTokenSuccess(tokenEntry);
     const { event_id } = (await joinRes.json()) as { event_id?: string };
-    const operationName = `wan_${event_id || sessionHash}`;
+    const operationName = `wan_${event_id || "event"}_${sessionHash}`;
 
     const safeParams = sanitizeParams(params);
     const job: WanVideoJob = {
