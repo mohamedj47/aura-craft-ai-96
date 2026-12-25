@@ -234,7 +234,6 @@ export default function TurnaroundStudio({
         ...prev,
         [targetAngleId]: nextUrl,
       }));
-      onTokenDeducted?.(5);
       setStatusMessage(`تم توليد ${preset.labelAr} وحفظها بنجاح.`);
 
       const creationId = Date.now() + Math.floor(Math.random() * 500);

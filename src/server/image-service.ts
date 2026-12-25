@@ -2013,25 +2013,70 @@ export async function turnaroundImage(
   }
 
   const turnaroundPrompt = buildTurnaroundEditPrompt(preset.id, note);
-  const editRes = await editImage({
-    imageBase64: req.imageBase64,
-    mimeType: req.mimeType,
-    imageUrl: req.imageUrl,
-    prompt: turnaroundPrompt,
-    hfToken: req.hfToken,
-  });
+
+  // 1. PRIMARY ENGINE: Gemini Vision + Image Processing (Zero token cost, zero ZeroGPU dependency, highly reliable)
+  try {
+    const resolvedInput = await resolveImageInputToDataUrl(
+      req.imageBase64,
+      req.imageUrl,
+      req.mimeType,
+    );
+    if (resolvedInput?.dataUrl) {
+      const geminiEdit = await runGeminiDirectedSingleImageEdit({
+        dataUrl: resolvedInput.dataUrl,
+        editInstruction: turnaroundPrompt,
+        hfToken: req.hfToken,
+      });
+      if (geminiEdit?.imageUrl) {
+        return {
+          ok: true,
+          imageUrl: geminiEdit.imageUrl,
+          angleId: preset.id,
+          degrees: preset.degrees,
+          labelAr: preset.labelAr,
+          source: "qwen-image-edit",
+          provider: "Gemini-Vision-Image-Processor",
+        };
+      }
+    }
+  } catch (geminiErr) {
+    console.warn("[TurnaroundImage] Gemini primary engine warning:", geminiErr);
+  }
+
+  // 2. SECONDARY / AUXILIARY ENGINE: Hugging Face Edit Spaces (optional fallback)
+  try {
+    const editRes = await editImage({
+      imageBase64: req.imageBase64,
+      mimeType: req.mimeType,
+      imageUrl: req.imageUrl,
+      prompt: turnaroundPrompt,
+      hfToken: req.hfToken,
+    });
+
+    if (editRes.ok && editRes.imageUrl) {
+      return {
+        ok: true,
+        imageUrl: editRes.imageUrl,
+        angleId: preset.id,
+        degrees: preset.degrees,
+        labelAr: preset.labelAr,
+        source: "qwen-image-edit",
+        ...(editRes.provider ? { provider: editRes.provider } : {}),
+        ...(editRes.enhancedPrompt ? { enhancedPrompt: editRes.enhancedPrompt } : {}),
+      };
+    }
+  } catch (hfErr) {
+    console.warn("[TurnaroundImage] HF auxiliary engine warning:", hfErr);
+  }
 
   return {
-    ok: editRes.ok,
-    imageUrl: editRes.imageUrl,
+    ok: false,
+    imageUrl: "",
     angleId: preset.id,
     degrees: preset.degrees,
     labelAr: preset.labelAr,
     source: "qwen-image-edit",
-    ...(editRes.provider ? { provider: editRes.provider } : {}),
-    ...(editRes.enhancedPrompt ? { enhancedPrompt: editRes.enhancedPrompt } : {}),
-    ...(editRes.isQuotaError ? { isQuotaError: editRes.isQuotaError } : {}),
-    ...(editRes.error ? { error: editRes.error } : {}),
+    error: "تعذر توليد زاوية التدوير. يرجى المحاولة مجدداً.",
   };
 }
 
