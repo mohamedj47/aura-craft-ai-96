@@ -26,7 +26,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Front / Face View (0°)",
     descriptionAr: "إظهار وجه الشخصية وملامحها والأزياء من الأمام مباشرة",
     cameraDirective:
-      "Rotate camera and character to a direct front-facing portrait view (0 degrees). Show the character's full face, eyes, natural expression, and front of outfit clearly facing the camera, strictly preserving exact facial identity, hairstyle, skin tone, clothing, and background environment 1:1.",
+      "Rotate camera and character to a direct front-facing portrait view (0 degrees). Show the character's full face, eyes, natural expression, and exact body from the front, strictly preserving exact facial identity, hairstyle, skin tone, and body state (strictly preserve exact clothing or nudity/undress 1:1 with zero added garments, tops, or underwear).",
   },
   {
     id: "quarter_right",
@@ -36,7 +36,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Right Three-Quarter (45°)",
     descriptionAr: "زاوية التفاف 45° نحو اليمين لإبراز أبعاد الوجه والكتف",
     cameraDirective:
-      "Rotate viewpoint 45 degrees from left to right to show a natural three-quarter right angle view of the character. Preserve exact facial features, hairstyle, clothing details, lighting, and surrounding background consistency.",
+      "Rotate viewpoint 45 degrees from left to right to show a natural three-quarter right angle view of the character. Preserve exact facial features, hairstyle, body state (clothing or nudity/undress 1:1 with zero added garments), lighting, and background consistency.",
   },
   {
     id: "profile_right",
@@ -46,7 +46,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Right Side Profile (90°)",
     descriptionAr: "إظهار الجانب الأيمن الكامل للشخصية والملابس",
     cameraDirective:
-      "Rotate viewpoint 90 degrees from left to right to show a crisp right-side profile view of the character. Preserve exact facial profile structure, hairstyle from the side, outfit silhouette, and matching scene environment.",
+      "Rotate viewpoint 90 degrees from left to right to show a crisp right-side profile view of the character. Preserve exact facial profile structure, hairstyle from the side, body state (clothing or nudity/undress 1:1 with zero added garments), and matching scene environment.",
   },
   {
     id: "back_view",
@@ -56,7 +56,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Back View (180°)",
     descriptionAr: "التفاف كامل 180° لإظهار ظهر الشخصية والشعر والأزياء من الخلف",
     cameraDirective:
-      "Rotate viewpoint 180 degrees around the subject to show the complete back view of the character seen from behind. Show the back of the head, full back of the hairstyle, shoulders, and the back design of the exact same outfit with the face turned away from camera, preserving the exact lighting and environment seamlessly.",
+      "Rotate viewpoint 180 degrees around the subject to show the complete back view of the character seen from behind. Show the back of the head, full back of the hairstyle, shoulders, and back design matching the exact body state (clothing or nudity/undress 1:1 with zero added garments) from input image with lighting and environment seamlessly.",
   },
   {
     id: "profile_left",
@@ -66,7 +66,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Left Side Profile (270°)",
     descriptionAr: "إظهار الجانب الأيسر الكامل للشخصية والملابس",
     cameraDirective:
-      "Rotate viewpoint 90 degrees from right to left to show a crisp left-side profile view of the character. Preserve exact facial profile structure, hairstyle from the left side, outfit silhouette, and matching scene environment.",
+      "Rotate viewpoint 90 degrees from right to left to show a crisp left-side profile view of the character. Preserve exact facial profile structure, hairstyle from the left side, body state (clothing or nudity/undress 1:1 with zero added garments), and matching scene environment.",
   },
   {
     id: "quarter_left",
@@ -76,7 +76,7 @@ export const TURNAROUND_ANGLES: TurnaroundAnglePreset[] = [
     labelEn: "Left Three-Quarter (315°)",
     descriptionAr: "زاوية التفاف 45° نحو اليسار لإبراز الملامح والملابس",
     cameraDirective:
-      "Rotate viewpoint 45 degrees from right to left to show a natural three-quarter left angle view of the character. Preserve exact facial features, hairstyle, clothing details, lighting, and surrounding background consistency.",
+      "Rotate viewpoint 90 degrees from right to left to show a natural three-quarter left angle view of the character. Preserve exact facial features, hairstyle, body state (clothing or nudity/undress 1:1 with zero added garments), lighting, and background consistency.",
   },
 ];
 

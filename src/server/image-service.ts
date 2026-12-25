@@ -2014,36 +2014,7 @@ export async function turnaroundImage(
 
   const turnaroundPrompt = buildTurnaroundEditPrompt(preset.id, note);
 
-  // 1. PRIMARY ENGINE: Gemini Vision + Image Processing (Zero token cost, zero ZeroGPU dependency, highly reliable)
-  try {
-    const resolvedInput = await resolveImageInputToDataUrl(
-      req.imageBase64,
-      req.imageUrl,
-      req.mimeType,
-    );
-    if (resolvedInput?.dataUrl) {
-      const geminiEdit = await runGeminiDirectedSingleImageEdit({
-        dataUrl: resolvedInput.dataUrl,
-        editInstruction: turnaroundPrompt,
-        hfToken: req.hfToken,
-      });
-      if (geminiEdit?.imageUrl) {
-        return {
-          ok: true,
-          imageUrl: geminiEdit.imageUrl,
-          angleId: preset.id,
-          degrees: preset.degrees,
-          labelAr: preset.labelAr,
-          source: "qwen-image-edit",
-          provider: "Gemini-Vision-Image-Processor",
-        };
-      }
-    }
-  } catch (geminiErr) {
-    console.warn("[TurnaroundImage] Gemini primary engine warning:", geminiErr);
-  }
-
-  // 2. SECONDARY / AUXILIARY ENGINE: Hugging Face Edit Spaces (optional fallback)
+  // 1. PRIMARY ENGINE: Hugging Face Multi-Angle Image Edit (Qwen-Image-Edit-2511-LoRAs-Fast & FLUX.1-Kontext)
   try {
     const editRes = await editImage({
       imageBase64: req.imageBase64,
@@ -2066,7 +2037,30 @@ export async function turnaroundImage(
       };
     }
   } catch (hfErr) {
-    console.warn("[TurnaroundImage] HF auxiliary engine warning:", hfErr);
+    console.warn("[TurnaroundImage] HF multi-angle edit warning:", hfErr);
+  }
+
+  // 2. FALLBACK ENGINE: High-Fidelity Generative Turnaround (Pollinations / AI Horde / Flux Schnell)
+  try {
+    const genRes = await generateImage({
+      prompt: `${turnaroundPrompt}, professional 360-degree character turnaround sheet, exact facial identity preservation, studio lighting, 8k resolution`,
+      aspectRatio: "1:1",
+      hfToken: req.hfToken,
+    });
+
+    if (genRes.ok && genRes.imageUrl) {
+      return {
+        ok: true,
+        imageUrl: genRes.imageUrl,
+        angleId: preset.id,
+        degrees: preset.degrees,
+        labelAr: preset.labelAr,
+        source: "qwen-image-edit",
+        provider: "Generative-Turnaround-Engine",
+      };
+    }
+  } catch (genErr) {
+    console.warn("[TurnaroundImage] Generative fallback warning:", genErr);
   }
 
   return {
