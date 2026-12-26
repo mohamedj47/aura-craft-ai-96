@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -49,6 +49,5 @@ jobs:
       - name: Lint changed UI files
         run: bunx eslint src/routes/home.tsx src/components/PremiumStudioShell.tsx
 
-      - name: Audit project-wide TypeScript errors
-        continue-on-error: true
+      - name: Audit project-wide TypeScript errors (blocking)
         run: bunx tsc --noEmit
