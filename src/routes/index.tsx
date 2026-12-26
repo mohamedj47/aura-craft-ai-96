@@ -2,8 +2,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import {
-  Lock,
-  Mail,
   Download,
   Sparkles,
   Zap,
@@ -2840,96 +2838,6 @@ function Index() {
           <LivingPortrait />
         </div>
 
-        {/* Synthetic Authentication & Contact Forms */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Lock className="w-5 h-5 text-indigo-400" />
-              <span>Authentication Portal (بوابة الحسابات)</span>
-            </h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                toast.success("تم تسجيل الدخول بنجاح إلى حساب الاستوديو ✓");
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Username or Email</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="user@example.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Password</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition shadow-lg shadow-indigo-600/20 cursor-pointer"
-              >
-                Sign In to Account
-              </button>
-            </form>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Mail className="w-5 h-5 text-indigo-400" />
-              <span>Send Inquiry / Feedback (الدعم والاستفسارات)</span>
-            </h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                toast.success("تم إرسال استفسارك بنجاح وسيتواصل معك الفريق الفني قريباً ✓");
-                (e.target as HTMLFormElement).reset();
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Your Full Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="John Doe"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="john@domain.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Message</label>
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Enter message here..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500 resize-none"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-slate-800 font-bold text-xs text-slate-200 hover:bg-slate-700 transition cursor-pointer"
-              >
-                Submit Message
-              </button>
-            </form>
-          </div>
-        </section>
       </main>
 
       <HfTokenManagerModal
