@@ -1071,12 +1071,14 @@ function Index() {
         targetUrl = data.imageUrl;
       }
       if (!targetUrl) {
-        console.warn(
-          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
-        );
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          text || "masterpiece, highly detailed, 8k resolution",
-        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+        const failureMessage =
+          typeof data?.error === "string"
+            ? data.error
+            : "فشل محرك توليد الصور في إنشاء صورة. لم يتم إنشاء نتيجة بديلة وهمية.";
+        setError(failureMessage);
+        setShowDiagnostics(true);
+        setLoading(false);
+        return;
       }
 
       const img = new Image();
@@ -1147,41 +1149,14 @@ function Index() {
 
       img.src = targetUrl;
     } catch (err) {
-      console.warn(
-        "[ImageGenerator] Generation request failed, using guaranteed fallback URL:",
-        err,
+      console.error("[ImageGenerator] Generation request failed:", err);
+      setError(
+        err instanceof Error
+          ? `تعذر الاتصال بمحرك توليد الصور: ${err.message}`
+          : "تعذر الاتصال بمحرك توليد الصور. لم يتم إنشاء صورة.",
       );
-      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        text || "masterpiece, highly detailed, 8k resolution",
-      )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
-
-      const creationId = Date.now();
-      const countryLabel =
-        activeCountry.code !== "none"
-          ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-          : undefined;
-
-      setTokens((t) => Math.max(0, t - TOKEN_COST));
-      setCreations((prev) => [
-        {
-          id: creationId,
-          url: fallbackUrl,
-          prompt: text,
-          ratio,
-          country: countryLabel,
-          countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-          rootImageId: creationId,
-          rootImageUrl: fallbackUrl,
-          editVersion: 0,
-        },
-        ...prev,
-      ]);
+      setShowDiagnostics(true);
       setLoading(false);
-      setSaveStatus({
-        state: "success",
-        message: "تم توليد الصورة بنجاح عبر الاتصال الاحتياطي ✓",
-      });
-      setTimeout(() => setSaveStatus(null), 5000);
     }
   };
 
