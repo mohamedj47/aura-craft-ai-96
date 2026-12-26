@@ -624,8 +624,10 @@ function Index() {
         body: JSON.stringify({ input: raw, aspectRatio: ratio }),
       });
       if (res.ok) {
-        const data = responseData;
-        if (data.architectedPrompt) {
+        const data = (await res.json().catch(() => null)) as
+          | { architectedPrompt?: string }
+          | null;
+        if (data?.architectedPrompt) {
           setPrompt(data.architectedPrompt);
         }
       }
@@ -802,7 +804,14 @@ function Index() {
       let responseStatusMsg = "";
 
       if (res.ok) {
-        const data = responseData || {};
+        const data = (responseData ?? {}) as {
+          ok?: boolean;
+          imageUrl?: string;
+          isFallback?: boolean;
+          statusMessage?: string;
+          isQuotaError?: boolean;
+          error?: string;
+        };
         if (data.ok && data.imageUrl) {
           targetUrl = data.imageUrl;
           isFallbackUsed = Boolean(data.isFallback);
@@ -822,7 +831,10 @@ function Index() {
           return;
         }
       } else {
-        const data = responseData || {};
+        const data = (responseData ?? {}) as {
+          isQuotaError?: boolean;
+          error?: string;
+        };
         setEditQuotaError(Boolean(data.isQuotaError));
         setEditError(data.error || `خطأ في خادم تعديل الصور (${res.status})`);
         setEditLoading(false);
