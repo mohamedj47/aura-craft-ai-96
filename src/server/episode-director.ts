@@ -137,7 +137,11 @@ function buildFallbackEpisodePlan(params: {
   };
 
   const lines = dialogueByDialect[dialect] || dialogueByDialect.fusha;
-  const charPrefix = charHint ? `${charHint} in scene, ` : "";
+  const effectiveCharHint =
+    charHint && charHint.includes("distinguished traveler") && !idea.includes("traveler")
+      ? `cinematic protagonist in scene reflecting: ${idea}`
+      : charHint;
+  const charPrefix = effectiveCharHint ? `${effectiveCharHint} in scene, ` : "";
   const scenes: DirectedScene[] = [];
 
   for (let i = 0; i < sceneCount; i++) {

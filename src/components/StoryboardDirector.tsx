@@ -286,11 +286,18 @@ export default function StoryboardDirector({ onFrameGenerated }: StoryboardDirec
     if (!storyTitle.trim() || planningAi) return;
     setPlanningAi(true);
     setGlobalError(null);
+
+    if (characterAnchor.includes("distinguished traveler wearing a tailored olive linen coat")) {
+      setCharacterAnchor(
+        `expressive cinematic protagonist in scene reflecting: ${storyTitle.trim()}`,
+      );
+    }
+
     try {
       const res = await runEpisodeDirectorRequest({
         idea: storyTitle.trim(),
         sceneCount: Math.min(6, Math.max(2, shots.length)),
-        characterName: selectedCharacter?.name || characterAnchor.slice(0, 60),
+        characterName: selectedCharacter?.name || storyTitle.trim().slice(0, 60),
         dialect: "egyptian",
         tone: "dramatic",
         durationPerScene: 5,
