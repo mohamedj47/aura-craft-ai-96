@@ -802,7 +802,7 @@ function Index() {
       let responseStatusMsg = "";
 
       if (res.ok) {
-        const data = await res.json();
+        const data = responseData || {};
         if (data.ok && data.imageUrl) {
           targetUrl = data.imageUrl;
           isFallbackUsed = Boolean(data.isFallback);
