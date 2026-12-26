@@ -767,8 +767,14 @@ function Index() {
     const normalizedTokenHeader = normalizeHeaderTokenList(userToken);
 
     try {
-      const res = await fetch("/api/image/edit", {
+      // Never leave the editor spinning forever when the Worker/provider stalls.
+      const editController = new AbortController();
+      const editRequestTimeout = setTimeout(() => editController.abort(), 75_000);
+      let res: Response;
+      try {
+        res = await fetch("/api/image/edit", {
         method: "POST",
+        signal: editController.signal,
         headers: {
           "Content-Type": "application/json",
           ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
@@ -784,7 +790,10 @@ function Index() {
           style: imageStyle,
           hfToken: userToken || undefined,
         }),
-      });
+        });
+      } finally {
+        clearTimeout(editRequestTimeout);
+      }
 
       let targetUrl = "";
       let isFallbackUsed = false;
@@ -831,7 +840,14 @@ function Index() {
       }
 
       const img = new Image();
+      const imageLoadTimeout = setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        setEditError("انتهت مهلة تحميل الصورة الناتجة. لم يتم خصم أي توكنز؛ يمكنك إعادة المحاولة.");
+        setEditLoading(false);
+      }, 20_000);
       img.onload = async () => {
+        clearTimeout(imageLoadTimeout);
         const newCreationId = Date.now();
         const currentVersion = isUsingRootOriginal ? 0 : editingCreation.editVersion || 0;
         const nextVersion = currentVersion + 1;
@@ -890,13 +906,19 @@ function Index() {
       };
 
       img.onerror = () => {
-        setEditError("تعذر تحميل نتيجة التعديل. يرجى المحاولة مرة أخرى.");
+        clearTimeout(imageLoadTimeout);
+        setEditError("تعذر تحميل نتيجة التعديل. لم يتم خصم أي توكنز؛ يرجى المحاولة مرة أخرى.");
         setEditLoading(false);
       };
 
       img.src = targetUrl;
     } catch (err) {
-      setEditError("حدث خطأ أثناء إرسال طلب التعديل: " + String(err));
+      const timedOut = err instanceof Error && err.name === "AbortError";
+      setEditError(
+        timedOut
+          ? "استغرق محرك تعديل الصور وقتًا أطول من الحد المسموح (75 ثانية). لم يتم خصم أي توكنز؛ حاول مرة أخرى."
+          : "تعذر تنفيذ تعديل الصورة: " + (err instanceof Error ? err.message : String(err)),
+      );
       setEditLoading(false);
     }
   };
