@@ -624,7 +624,7 @@ function Index() {
         body: JSON.stringify({ input: raw, aspectRatio: ratio }),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = responseData;
         if (data.architectedPrompt) {
           setPrompt(data.architectedPrompt);
         }
@@ -771,26 +771,28 @@ function Index() {
       const editController = new AbortController();
       const editRequestTimeout = setTimeout(() => editController.abort(), 75_000);
       let res: Response;
+      let responseData: Record<string, any> | null = null;
       try {
         res = await fetch("/api/image/edit", {
-        method: "POST",
-        signal: editController.signal,
-        headers: {
-          "Content-Type": "application/json",
-          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
-        },
-        body: JSON.stringify({
-          imageUrl: sourceUrl,
-          imageBase64,
-          mimeType,
-          prompt: instruction,
-          originalPrompt: editingCreation.prompt,
-          width,
-          height,
-          style: imageStyle,
-          hfToken: userToken || undefined,
-        }),
+          method: "POST",
+          signal: editController.signal,
+          headers: {
+            "Content-Type": "application/json",
+            ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+          },
+          body: JSON.stringify({
+            imageUrl: sourceUrl,
+            imageBase64,
+            mimeType,
+            prompt: instruction,
+            originalPrompt: editingCreation.prompt,
+            width,
+            height,
+            style: imageStyle,
+            hfToken: userToken || undefined,
+          }),
         });
+        responseData = await res.json().catch(() => null);
       } finally {
         clearTimeout(editRequestTimeout);
       }
@@ -820,7 +822,7 @@ function Index() {
           return;
         }
       } else {
-        const data = await res.json().catch(() => ({}));
+        const data = responseData || {};
         setEditQuotaError(Boolean(data.isQuotaError));
         setEditError(data.error || `خطأ في خادم تعديل الصور (${res.status})`);
         setEditLoading(false);
