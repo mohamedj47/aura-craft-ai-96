@@ -1822,7 +1822,7 @@ function Index() {
                       <option value="flux-schnell-hf">FLUX.1-schnell (Hugging Face Space)</option>
                       <option value="flux-dev-hf">FLUX.1-dev (Hugging Face Space)</option>
                       <option value="fal-ai-flux">Fal.ai FLUX.1-dev</option>
-                      <option value="pollinations-flux">Pollinations FLUX</option>
+                      <option value="pollinations-flux">Pollinations Classic — Sana (مجاني بحدود الاستخدام)</option>
                       <option value="ai-horde-sd">AI Horde Stable Diffusion</option>
                     </select>
                     <p className="text-[10px] text-slate-500 leading-snug">
