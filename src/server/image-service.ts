@@ -230,7 +230,7 @@ export function parsePollinationsRetryAfterSeconds(
           : parsed.error?.message || parsed.message || bodyText;
       const match = String(msg).match(/retry\s*(?:after|in)\s*(\d+)\s*s?/i);
       if (match) {
-        return Math.max(1, Math.min(60, parseInt(match[1], 10)));
+        return Math.max(1, Math.min(60, parseInt(match[1] ?? "45", 10)));
       }
     } catch {
       const match = bodyText.match(/retry\s*(?:after|in)\s*(\d+)\s*s?/i);
@@ -1236,7 +1236,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
   )
     fallbackKey = "ecommerce";
 
-  const FALLBACK_COMMERCIAL_IMAGES: Record<string, string> = {
+  const FALLBACK_COMMERCIAL_IMAGES: Record<string, string> & { custom: string } = {
     dental:
       "https://images.unsplash.com/photo-1629909613654-28e377c37b09?auto=format&fit=crop&w=1200&q=85",
     restaurant:
@@ -1256,7 +1256,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
   };
 
   const fallbackImageUrl =
-    FALLBACK_COMMERCIAL_IMAGES[fallbackKey] || FALLBACK_COMMERCIAL_IMAGES.custom;
+    FALLBACK_COMMERCIAL_IMAGES[fallbackKey] || FALLBACK_COMMERCIAL_IMAGES["custom"];
 
   console.log(
     `[ImageService] [${traceId}] Utilizing guaranteed professional commercial stock fallback image ✓`,
