@@ -1183,90 +1183,30 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
     attempts,
   };
 
-  const lowerPrompt = enhancedPrompt.toLowerCase();
-  let fallbackKey = "custom";
-  if (
-    lowerPrompt.includes("dental") ||
-    lowerPrompt.includes("smile") ||
-    lowerPrompt.includes("أسنان") ||
-    lowerPrompt.includes("طبيب")
-  )
-    fallbackKey = "dental";
-  else if (
-    lowerPrompt.includes("food") ||
-    lowerPrompt.includes("restaurant") ||
-    lowerPrompt.includes("مطعم") ||
-    lowerPrompt.includes("أكل")
-  )
-    fallbackKey = "restaurant";
-  else if (
-    lowerPrompt.includes("real estate") ||
-    lowerPrompt.includes("villa") ||
-    lowerPrompt.includes("عقار") ||
-    lowerPrompt.includes("فلل")
-  )
-    fallbackKey = "real_estate";
-  else if (
-    lowerPrompt.includes("fashion") ||
-    lowerPrompt.includes("model") ||
-    lowerPrompt.includes("أزياء") ||
-    lowerPrompt.includes("موضة")
-  ) {
-    if (
-      lowerPrompt.includes("summer") ||
-      lowerPrompt.includes("صيف") ||
-      lowerPrompt.includes("صيفية")
-    ) {
-      fallbackKey = "fashion_summer";
-    } else {
-      fallbackKey = "fashion";
-    }
-  } else if (
-    lowerPrompt.includes("travel") ||
-    lowerPrompt.includes("hotel") ||
-    lowerPrompt.includes("سياحة") ||
-    lowerPrompt.includes("رحلات")
-  )
-    fallbackKey = "tourism";
-  else if (
-    lowerPrompt.includes("tech") ||
-    lowerPrompt.includes("device") ||
-    lowerPrompt.includes("إلكترونية") ||
-    lowerPrompt.includes("جهاز")
-  )
-    fallbackKey = "ecommerce";
+  const error = formatClassifiedGenerationError({
+    category: finalCategory,
+    traceId,
+    ...(retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
+    ...(primaryAttempt?.provider ? { provider: primaryAttempt.provider } : {}),
+    ...(primaryAttempt?.httpStatus !== undefined
+      ? { httpStatus: primaryAttempt.httpStatus }
+      : {}),
+    ...(primaryAttempt?.errorCode ? { errorCode: primaryAttempt.errorCode } : {}),
+    ...(primaryAttempt?.finishReason ? { finishReason: primaryAttempt.finishReason } : {}),
+    ...(primaryAttempt?.note ? { rawDetail: primaryAttempt.note } : {}),
+  });
 
-  const FALLBACK_COMMERCIAL_IMAGES: Record<string, string> & { custom: string } = {
-    dental:
-      "https://images.unsplash.com/photo-1629909613654-28e377c37b09?auto=format&fit=crop&w=1200&q=85",
-    restaurant:
-      "https://images.unsplash.com/photo-1540189549336-e6e99c3679fe?auto=format&fit=crop&w=1200&q=85",
-    real_estate:
-      "https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1200&q=85",
-    fashion:
-      "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1200&q=85",
-    fashion_summer:
-      "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1200&q=85",
-    tourism:
-      "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=85",
-    ecommerce:
-      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=1200&q=85",
-    custom:
-      "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=1200&q=85",
+  // Never return unrelated stock imagery as if it were generated output.
+  // A failed provider chain is a real failure: the caller must not save an image or deduct credits.
+  return {
+    ok: false,
+    imageUrl: "",
+    source: finalSource,
+    errorCategory: finalCategory,
+    traceId,
+    diagnostics,
+    error,
   };
-
-  const fallbackImageUrl =
-    FALLBACK_COMMERCIAL_IMAGES[fallbackKey] || FALLBACK_COMMERCIAL_IMAGES["custom"];
-
-  console.log(
-    `[ImageService] [${traceId}] Utilizing guaranteed professional commercial stock fallback image ✓`,
-  );
-  return buildSuccess(
-    "flux-schnell",
-    "commercial-fallback",
-    "Professional Commercial Masterpiece",
-    fallbackImageUrl,
-  );
 }
 
 /**
