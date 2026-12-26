@@ -921,7 +921,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
       sourceKey = "flux-dev";
       manualRes = await callFalAiFluxDev(enhancedPrompt, width, height, undefined, 25000);
     } else if (selectedModelId === "pollinations-flux") {
-      modelName = "pollinations/flux";
+      modelName = "Sana (Pollinations Classic API)";
       providerName = "pollinations";
       sourceKey = "pollinations";
       const pollRes = await fetchPollinationsWithCooldown(enhancedPrompt, width, height, {
@@ -1107,7 +1107,7 @@ export async function generateImage(req: ImageGenerateRequest): Promise<ImageGen
   }
 
   // 4. Tertiary Tier: Pollinations AI with bounded cooldown pacing & retry
-  const pollinationsModel = "pollinations/flux";
+  const pollinationsModel = "Sana (Pollinations Classic API)";
   const pollinationsRes = await fetchPollinationsWithCooldown(enhancedPrompt, width, height, {
     skipWait: req.skipPollinationsWait,
     maxWaitMs: Math.min(35000, Math.max(0, remainingBudgetMs() - 9000)),
