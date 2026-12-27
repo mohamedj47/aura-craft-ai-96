@@ -1,0 +1,103 @@
+name: UI branch validation
+
+on:
+  push:
+    branches:
+      - ui/creator-center-refresh
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and validate changed UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check formatting
+        run: bunx prettier --check src/routes/home.tsx src/components/PremiumStudioShell.tsx
+
+      - name: Build application
+        run: bun run build
+
+      - name: Lint changed UI files
+        run: bunx eslint src/routes/home.tsx src/components/PremiumStudioShell.tsx
+
+      - name: Checkout main baseline
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          path: baseline
+          fetch-depth: 1
+
+      - name: Install baseline dependencies
+        working-directory: baseline
+        run: bun install --frozen-lockfile
+
+      - name: Compare TypeScript diagnostics with main
+        shell: bash
+        run: |
+          set +e
+          bunx tsc --noEmit --pretty false > /tmp/current-tsc.log 2>&1
+          current_status=$?
+          (cd baseline && bunx tsc --noEmit --pretty false) > /tmp/baseline-tsc.log 2>&1
+          baseline_status=$?
+          set -e
+
+          python3 - <<'PY'
+          import re
+          from collections import Counter
+          from pathlib import Path
+
+          pattern = re.compile(r"^(.+?)\(\d+,\d+\): error (TS\d+): (.*)$")
+
+          def diagnostics(path):
+              found = Counter()
+              for line in Path(path).read_text(errors="replace").splitlines():
+                  match = pattern.match(line.strip())
+                  if match:
+                      file, code, message = match.groups()
+                      file = file.removeprefix("baseline/")
+                      found[(file, code, message)] += 1
+              return found
+
+          current = diagnostics("/tmp/current-tsc.log")
+          baseline = diagnostics("/tmp/baseline-tsc.log")
+          introduced = current - baseline
+          resolved = baseline - current
+
+          print(f"Main baseline TypeScript diagnostics: {sum(baseline.values())}")
+          print(f"Current branch TypeScript diagnostics: {sum(current.values())}")
+          print(f"Resolved diagnostics: {sum(resolved.values())}")
+          print(f"New diagnostics introduced by this branch: {sum(introduced.values())}")
+
+          if introduced:
+              print("\\nNew diagnostics:")
+              for (file, code, message), count in introduced.items():
+                  print(f"{file}: {code}: {message} (x{count})")
+              raise SystemExit(1)
+
+          print("\\nNo TypeScript regressions compared with main.")
+          if current:
+              print("Existing main-branch TypeScript debt remains; it is reported, not hidden.")
+          PY
