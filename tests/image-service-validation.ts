@@ -398,6 +398,7 @@ async function runTests() {
   );
   assert(
     faceTransferSource.includes("Promise.all") &&
+      faceTransferSource.includes("Promise.race") &&
       faceTransferSource.includes("TRANSFER_BUDGET_MS = 52_000"),
     "Face-transfer preflight checks run concurrently under one bounded request deadline",
   );
