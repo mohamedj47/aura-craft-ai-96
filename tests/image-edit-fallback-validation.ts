@@ -1,6 +1,7 @@
 import assert from "assert";
 import sharp from "sharp";
 import { editImage } from "../src/server/image-service";
+import { runGeminiDirectedSingleImageEdit } from "../src/server/dual-compositor";
 
 async function run() {
   console.log("=== Starting Image-to-Image Fallback & Token Isolation Validation ===");
@@ -195,6 +196,39 @@ async function run() {
     console.log(
       "[PASS] Case 3: Genuine quota exhaustion produces actionable Arabic error + isQuotaError",
     );
+
+    // Case 4: The local pixel engine may only claim success for edits it can truly perform.
+    const originalGeminiKey = process.env["GEMINI_API_KEY"];
+    const originalGoogleKey = process.env["GOOGLE_API_KEY"];
+    delete process.env["GEMINI_API_KEY"];
+    delete process.env["GOOGLE_API_KEY"];
+    try {
+      const pixelInput = `data:image/png;base64,${tinyResultPng.toString("base64")}`;
+      const supportedPixelEdit = await runGeminiDirectedSingleImageEdit({
+        dataUrl: pixelInput,
+        editInstruction: "make it brighter",
+      });
+      assert.ok(
+        supportedPixelEdit?.imageUrl.startsWith("data:image/png;base64,"),
+        "Supported brightness adjustment should return a real processed image",
+      );
+
+      const unsupportedPixelEdit = await runGeminiDirectedSingleImageEdit({
+        dataUrl: pixelInput,
+        editInstruction: "Add sunglasses",
+      });
+      assert.strictEqual(
+        unsupportedPixelEdit,
+        null,
+        "Pixel-only fallback must reject generative object insertion instead of claiming success",
+      );
+      console.log("[PASS] Case 4: Pixel engine accepts supported adjustments and rejects generative edits");
+    } finally {
+      if (originalGeminiKey === undefined) delete process.env["GEMINI_API_KEY"];
+      else process.env["GEMINI_API_KEY"] = originalGeminiKey;
+      if (originalGoogleKey === undefined) delete process.env["GOOGLE_API_KEY"];
+      else process.env["GOOGLE_API_KEY"] = originalGoogleKey;
+    }
 
     console.log("=== ALL IMAGE-TO-IMAGE FALLBACK & TOKEN TESTS PASSED ===");
   } finally {
