@@ -1686,7 +1686,7 @@ export async function runGeminiDirectedSingleImageEdit(params: {
   // or otherwise synthesizing new visual content. Returning the source with a
   // cosmetic grade would be a false success for those requests.
   const supportedPixelEdit =
-    /black\\s*(?:&|and)\\s*white|\\bb&w\\b|monochrome|أبيض\\s*وأسود|ابيض\\s*واسود|flip|mirror|اعكس|عكس\\s*أفقي|قلب\\s*أفقي|bokeh|blur\\s*background|depth\\s*of\\s*field|عزل|ضبابي|طمس\\s*الخلفية|بوكيه|change\\s+(?:the\\s+)?background|replace\\s+(?:the\\s+)?background|remove\\s+(?:the\\s+)?background|replace\\s*bg|تغيير\\s*الخلفية|استبدال\\s*الخلفية|حذف\\s*الخلفية|إزالة\\s*الخلفية|خلفية\\s*جديدة|crop|zoom\\s*in|close\\s*-?\\s*up|تقريب|تكبير\\s*الوجه|اقتصاص|sunset|golden|غروب|ذهبي|شفق|moonlight|cool|blue\\s*night|قمري|ليلي|بارد|أزرق|noir|dramatic|dark|نوار|درامي|غامض|داكن|teal|orange|cinematic|سينمائي|أزرق\\s*وبرتقالي|warm|studio|دافئ|استوديو|bright|lighter|إضاءة\\s*أقوى|تفتيح|إشراق|ساطع/i.test(
+    /black\s*(?:&|and)\s*white|\bb&w\b|monochrome|أبيض\s*وأسود|ابيض\s*واسود|flip|mirror|اعكس|عكس\s*أفقي|قلب\s*أفقي|bokeh|blur\s*background|depth\s*of\s*field|عزل|ضبابي|طمس\s*الخلفية|بوكيه|change\s+(?:the\s+)?background|replace\s+(?:the\s+)?background|remove\s+(?:the\s+)?background|replace\s*bg|تغيير\s*الخلفية|استبدال\s*الخلفية|حذف\s*الخلفية|إزالة\s*الخلفية|خلفية\s*جديدة|crop|zoom\s*in|close\s*-?\s*up|تقريب|تكبير\s*الوجه|اقتصاص|sunset|golden|غروب|ذهبي|شفق|moonlight|cool|blue\s*night|قمري|ليلي|بارد|أزرق|noir|dramatic|dark|نوار|درامي|غامض|داكن|teal|orange|cinematic|سينمائي|أزرق\s*وبرتقالي|warm|studio|دافئ|استوديو|bright|lighter|إضاءة\s*أقوى|تفتيح|إشراق|ساطع/i.test(
       params.editInstruction,
     );
   if (!supportedPixelEdit) return null;
