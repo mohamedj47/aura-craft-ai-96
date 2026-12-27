@@ -2025,10 +2025,16 @@ interface EditFallbackResult {
 function isZeroSecondsQuotaError(msg: string): boolean {
   const lower = msg.toLowerCase();
   if (lower.includes("401") || lower.includes("unauthorized")) return true;
-  if (!lower.includes("quota") && !lower.includes("zerogpu")) return false;
-  if (/vs\.?\s*0\s*s\s*left/i.test(msg) || /\b0s left\b/i.test(msg)) return true;
-  if (!/vs\.?\s*\d+\s*s\s*left/i.test(msg)) return true;
-  return false;
+
+  // A generic Gradio "event: error / data: null" is not proof that the
+  // credential has exhausted its quota. Only retire a token when the
+  // provider explicitly reports zero seconds remaining.
+  return (
+    /vs\.?\s*0\s*s\s*left/i.test(msg) ||
+    /\b0s left\b/i.test(msg) ||
+    /zero\s+(?:gpu\s+)?quota\s+remaining/i.test(lower) ||
+    /no\s+(?:zerogpu\s+)?quota\s+remaining/i.test(lower)
+  );
 }
 
 function isAnyQuotaError(msg: string): boolean {
