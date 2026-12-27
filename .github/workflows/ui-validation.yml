@@ -44,6 +44,15 @@ jobs:
       - name: Lint changed UI files
         run: bunx eslint src/routes/home.tsx src/components/PremiumStudioShell.tsx
 
+      - name: Run offline image-edit regression tests
+        run: bun tests/image-edit-fallback-validation.ts
+
+      - name: Run gallery persistence regression tests
+        run: bun tests/gallery-comprehensive-persistence.ts
+
+      - name: Run video gallery regression tests
+        run: bun tests/video-gallery-save.ts
+
       - name: Checkout main baseline
         uses: actions/checkout@v5
         with:
