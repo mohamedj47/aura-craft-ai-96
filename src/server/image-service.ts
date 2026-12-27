@@ -5276,15 +5276,36 @@ export async function transferFaceAndMatchBodyTone(
   const cleanBodyUrl = normBody?.dataUrl || bodyImg.dataUrl;
   const cleanFaceUrl = normFace?.dataUrl || faceImg.dataUrl;
 
-  // These checks are independent. Run them together so vision-based face-box
-  // detection does not consume an extra 14s before the first swap provider starts.
-  const [safety, regions] = await Promise.all([
+  // These checks are independent. Run them together, but do not let preflight
+  // consume the entire request window before any face-swap provider can start.
+  const preflight = Promise.all([
     verifySafeNonExplicitFaceTransferWithGemini({
       bodyImageDataUrl: cleanBodyUrl,
       faceImageDataUrl: cleanFaceUrl,
     }),
     locateSingleSubjectAndFaceBox(cleanBodyUrl),
   ]);
+  let preflightTimer: ReturnType<typeof setTimeout> | undefined;
+  const preflightResult = await Promise.race([
+    preflight.then(([safety, regions]) => ({ timedOut: false as const, safety, regions })),
+    new Promise<{ timedOut: true }>((resolve) => {
+      preflightTimer = setTimeout(
+        () => resolve({ timedOut: true }),
+        Math.max(1, remainingBudgetMs() - 5_000),
+      );
+    }),
+  ]).finally(() => {
+    if (preflightTimer) clearTimeout(preflightTimer);
+  });
+  if (preflightResult.timedOut) {
+    return {
+      ok: false,
+      imageUrl: "",
+      source: "face-transfer",
+      error: "انتهت مهلة فحص الصور قبل بدء نقل الوجه. حاول مرة أخرى.",
+    };
+  }
+  const { safety, regions } = preflightResult;
   if (!safety.allowed) {
     return {
       ok: false,
