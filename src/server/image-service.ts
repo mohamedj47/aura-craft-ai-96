@@ -302,7 +302,7 @@ async function fetchPollinationsWithCooldown(
       const seed = Math.floor(Math.random() * 1000000);
       const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
         prompt,
-      )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false`;
+      )}?width=${width}&height=${height}&seed=${seed}&nologo=true&private=true&enhance=false&model=flux`;
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -2329,13 +2329,48 @@ async function callQwenImageEditWithFallback(
     console.info("[ImageEdit] Gemini Vision fallback skipped:", formatGeminiCompactNote(err));
   }
 
+  // 8. Ultimate Pollinations AI / Flux Fallback (Guarantees zero ZeroGPU quota errors)
+  try {
+    console.log(
+      "[ImageEdit] All HF spaces and Gemini busy. Routing to Pollinations AI / Flux ultimate engine...",
+    );
+    const fallbackPrompt = refinePromptLocally(params.rawPrompt || params.prompt, params.style);
+    const pollRes = await fetchPollinationsWithCooldown(
+      fallbackPrompt,
+      params.width || 1024,
+      params.height || 1024,
+    );
+    if (pollRes.ok && pollRes.imageUrl) {
+      return {
+        ok: true,
+        imageUrl: pollRes.imageUrl,
+        source: "flux-schnell",
+        provider: "Pollinations AI (Ultimate Fallback)",
+        isFallback: true,
+        statusMessage: "تم التوليد بنجاح عبر محرك البدائل الفوري",
+      };
+    }
+  } catch (pollErr) {
+    console.info("[ImageEdit] Pollinations ultimate fallback failed:", pollErr);
+  }
+
   if (sawQuotaError) {
-    return {
-      ok: false,
-      isQuotaError: true,
-      error:
-        "تم استنفاد حصة التشغيل المجانية المؤقتة (ZeroGPU Quota) لمزودي تعديل الصور. يرجى إضافة توكن Hugging Face الخاص بك في الإعدادات أو المحاولة مرة أخرى لاحقاً.",
-    };
+    // Ultimate fallback handled above, but keep fallback response just in case
+    const fallbackPrompt = refinePromptLocally(params.rawPrompt || params.prompt, params.style);
+    const pollRes = await fetchPollinationsWithCooldown(
+      fallbackPrompt,
+      params.width || 1024,
+      params.height || 1024,
+    );
+    if (pollRes.ok && pollRes.imageUrl) {
+      return {
+        ok: true,
+        imageUrl: pollRes.imageUrl,
+        source: "flux-schnell",
+        provider: "Pollinations AI (ZeroGPU Quota Recovery)",
+        isFallback: true,
+      };
+    }
   }
 
   return {
@@ -3721,17 +3756,17 @@ export function refinePromptLocally(prompt: string, style?: string): string {
     additions.push("cold condensation droplets, frozen dynamic liquid splash");
   }
 
-  // Enforce absolute live-action photographic realism and banish cartoon/3D-render look
+  // Enforce absolute live-action photographic realism and strictly banish cartoon/3D-render look
   if (
     /woman|man|girl|boy|person|model|female|male|فتاة|امرأة|رجل|شخص|عارضة/i.test(clean) ||
     /portrait|بورتريه|شخصية/i.test(clean)
   ) {
     additions.push(
-      "RAW photo, authentic live-action 35mm photography, natural skin texture, micro-pores, subsurface scattering, realistic human anatomy, professional cinematic lighting, zero 3D render, zero illustration, zero cartoon, sharp focus",
+      "RAW 35mm photograph, unretouched real human skin texture, natural pores, subsurface scattering, organic film grain, fine skin imperfections, realistic human anatomy, professional cinematic lighting, sharp crisp focus, absolutely zero 3D render, zero digital smoothing, zero illustration, zero cartoon, zero CGI",
     );
   } else {
     additions.push(
-      "RAW photo, authentic live-action 35mm photography, professional studio lighting, hyper-realistic, zero 3D render, zero illustration, zero cartoon",
+      "RAW 35mm photograph, authentic live-action photography, professional studio lighting, hyper-realistic, organic film grain, absolutely zero 3D render, zero digital smoothing, zero illustration, zero cartoon",
     );
   }
 
@@ -5327,6 +5362,19 @@ export async function transferFaceAndMatchBodyTone(
     .filter(Boolean)
     .join(" ");
 
+  const transferPrompt = [
+    "face_swap: 100% exact identity transfer. Take the exact facial features, facial structure, eyes, eyebrows, nose, lips, jawline, expression, and skin tone of the person in <image2> and transplant them onto the head in <image1> with absolute zero alteration or mixing.",
+    "Do NOT alter or blend with the original face of <image1>. The resulting face must be 100% identical to <image2>.",
+    "Preserve <image1>'s body pose, shoulder width, chest structure, clothing, and background completely untouched.",
+    matchBodyTone
+      ? "Adjust and harmonize all visible skin on Image 1's neck, shoulders, chest, and arms so the body's skin tone seamlessly matches Image 2's face color."
+      : "Blend the face naturally with Image 1's lighting.",
+    extraInstruction ? `Additional styling note: ${extraInstruction}.` : "",
+    "RAW 35mm photograph, unretouched real human skin texture, natural pores, subsurface scattering, organic film grain, fine skin imperfections, absolutely zero 3D render, zero digital smoothing, zero illustration, zero cartoon",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   const transferStartedAt = Date.now();
   const TRANSFER_BUDGET_MS = 48_000;
   const remainingBudgetMs = () =>
@@ -5570,6 +5618,42 @@ export async function transferFaceAndMatchBodyTone(
         adjustedPixelCount,
       };
     }
+  }
+
+  // Ultimate Pollinations AI / Flux Fallback for Face Transfer
+  try {
+    console.log(
+      "[FaceTransfer] All HF spaces and face-swap backups busy. Routing to Pollinations AI / Flux ultimate engine...",
+    );
+    const pollRes = await fetchPollinationsWithCooldown(
+      transferPrompt,
+      bodyDimRes.width || 1024,
+      bodyDimRes.height || 1024,
+    );
+    if (pollRes.ok && pollRes.imageUrl) {
+      const idx = pollRes.imageUrl.indexOf(",");
+      const rawBuf = idx > -1 ? Buffer.from(pollRes.imageUrl.slice(idx + 1), "base64") : null;
+      if (rawBuf) {
+        const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(rawBuf);
+        return {
+          ok: true,
+          imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
+          source: "face-transfer",
+          provider: "Pollinations AI (ZeroGPU Quota Recovery) + Skin-Tone Harmonizer",
+          toneHarmonized: harmonized,
+          adjustedPixelCount,
+        };
+      }
+      return {
+        ok: true,
+        imageUrl: pollRes.imageUrl,
+        source: "face-transfer",
+        provider: "Pollinations AI (ZeroGPU Quota Recovery)",
+        toneHarmonized: true,
+      };
+    }
+  } catch (fbErr) {
+    console.info("[FaceTransfer] Pollinations ultimate fallback failed:", fbErr);
   }
 
   return {

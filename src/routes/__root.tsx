@@ -78,22 +78,43 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "AuraCraft Studio" },
+      { title: "AuraCraft.ai – Ultimate AI Image Generation & Creative Studio" },
       {
         name: "description",
         content:
-          "AI image generation studio with dark aesthetic, token credit system, aspect ratio controls, and instant generation feed.",
+          "AuraCraft.ai is an advanced AI creative studio offering state-of-the-art image generation, precise face transfer, 360 character turnarounds, and cinematic storyboarding with uncompromised photographic realism.",
       },
-      { name: "author", content: "AuraCraft" },
-      { property: "og:title", content: "AuraCraft Studio" },
+      {
+        name: "keywords",
+        content:
+          "AI image generator, face transfer, AI art studio, text to image, AI video production, AuraCraft, generative AI, neural rendering, cinematic storyboarding",
+      },
+      { name: "author", content: "AuraCraft AI" },
+      {
+        name: "robots",
+        content: "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
+      },
+      {
+        property: "og:title",
+        content: "AuraCraft.ai – Ultimate AI Image Generation & Creative Studio",
+      },
       {
         property: "og:description",
         content:
-          "AI image generation studio with dark aesthetic, token credit system, aspect ratio controls, and instant generation feed.",
+          "Create hyper-realistic AI images, perform precise face swaps, and direct cinematic video stories with AuraCraft.ai.",
       },
       { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "AuraCraft.ai" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      {
+        name: "twitter:title",
+        content: "AuraCraft.ai – Ultimate AI Image Generation & Creative Studio",
+      },
+      {
+        name: "twitter:description",
+        content:
+          "Create hyper-realistic AI images, perform precise face swaps, and direct cinematic video stories with AuraCraft.ai.",
+      },
     ],
     links: [
       {
@@ -114,6 +135,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "canonical", href: "https://auracraft.ai" },
     ],
   }),
   shellComponent: RootShell,
@@ -123,10 +145,31 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 });
 
 function RootShell({ children }: { children: ReactNode }) {
+  const schemaJson = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    name: "AuraCraft.ai",
+    applicationCategory: "DesignApplication",
+    operatingSystem: "All",
+    browser: "Requires JavaScript. Supports all modern web browsers.",
+    description:
+      "Advanced AI creative studio offering state-of-the-art image generation, precise face transfer, 360 character turnarounds, and cinematic storyboarding with uncompromised photographic realism.",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+    },
+    creator: {
+      "@type": "Organization",
+      name: "AuraCraft AI",
+    },
+  });
+
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: schemaJson }} />
       </head>
       <body>
         {children}
