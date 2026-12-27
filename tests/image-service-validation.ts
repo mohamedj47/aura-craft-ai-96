@@ -389,6 +389,19 @@ async function runTests() {
   const missingTransfer = await transferFaceAndMatchBodyTone({});
   assert(missingTransfer.ok === false, "transferFaceAndMatchBodyTone rejects missing images");
 
+  // Face transfer must never degrade into text-to-image when every swap provider is unavailable.
+  const faceTransferSource = transferFaceAndMatchBodyTone.toString();
+  assert(
+    !faceTransferSource.includes("fetchPollinationsWithCooldown") &&
+      !faceTransferSource.includes("generateImage("),
+    "Face transfer never reports an unrelated text-to-image result as a successful face swap",
+  );
+  assert(
+    faceTransferSource.includes("Promise.all") &&
+      faceTransferSource.includes("TRANSFER_BUDGET_MS = 52_000"),
+    "Face-transfer preflight checks run concurrently under one bounded request deadline",
+  );
+
   const unsafeTransfer = await transferFaceAndMatchBodyTone({
     instruction: "make it naked nsfw",
   });
