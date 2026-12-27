@@ -5234,6 +5234,13 @@ function formatFaceTransferSkipReason(rawError: string): string {
 export async function transferFaceAndMatchBodyTone(
   req: FaceTransferRequest,
 ): Promise<FaceTransferResponse> {
+  // Keep the complete request inside the UI's 58s abort window and the serverless
+  // request window; preflight work must count against the same deadline.
+  const transferStartedAt = Date.now();
+  const TRANSFER_BUDGET_MS = 52_000;
+  const remainingBudgetMs = () =>
+    Math.max(0, TRANSFER_BUDGET_MS - (Date.now() - transferStartedAt));
+
   const extraInstruction = (req.instruction || "").trim();
   if (extraInstruction) {
     const policy = checkPromptContentPolicy(extraInstruction);
@@ -5269,10 +5276,15 @@ export async function transferFaceAndMatchBodyTone(
   const cleanBodyUrl = normBody?.dataUrl || bodyImg.dataUrl;
   const cleanFaceUrl = normFace?.dataUrl || faceImg.dataUrl;
 
-  const safety = await verifySafeNonExplicitFaceTransferWithGemini({
-    bodyImageDataUrl: cleanBodyUrl,
-    faceImageDataUrl: cleanFaceUrl,
-  });
+  // These checks are independent. Run them together so vision-based face-box
+  // detection does not consume an extra 14s before the first swap provider starts.
+  const [safety, regions] = await Promise.all([
+    verifySafeNonExplicitFaceTransferWithGemini({
+      bodyImageDataUrl: cleanBodyUrl,
+      faceImageDataUrl: cleanFaceUrl,
+    }),
+    locateSingleSubjectAndFaceBox(cleanBodyUrl),
+  ]);
   if (!safety.allowed) {
     return {
       ok: false,
@@ -5293,8 +5305,6 @@ export async function transferFaceAndMatchBodyTone(
   const matchBodyTone = req.matchBodyTone !== false;
   const rawStrength = typeof req.toneMatchStrength === "number" ? req.toneMatchStrength : 85;
   const strength = Math.max(0, Math.min(1, rawStrength / 100));
-
-  const regions = await locateSingleSubjectAndFaceBox(cleanBodyUrl);
 
   const applyToneHarmonization = async (
     resultBuf: Buffer,
@@ -5374,11 +5384,6 @@ export async function transferFaceAndMatchBodyTone(
   ]
     .filter(Boolean)
     .join(" ");
-
-  const transferStartedAt = Date.now();
-  const TRANSFER_BUDGET_MS = 48_000;
-  const remainingBudgetMs = () =>
-    Math.max(0, TRANSFER_BUDGET_MS - (Date.now() - transferStartedAt));
 
   let anonymousZeroGpuExhausted =
     authTokens.length === 0 && Date.now() < anonymousZeroGpuCooldownUntil;
@@ -5620,42 +5625,8 @@ export async function transferFaceAndMatchBodyTone(
     }
   }
 
-  // Ultimate Pollinations AI / Flux Fallback for Face Transfer
-  try {
-    console.log(
-      "[FaceTransfer] All HF spaces and face-swap backups busy. Routing to Pollinations AI / Flux ultimate engine...",
-    );
-    const pollRes = await fetchPollinationsWithCooldown(
-      transferPrompt,
-      bodyDimRes.width || 1024,
-      bodyDimRes.height || 1024,
-    );
-    if (pollRes.ok && pollRes.imageUrl) {
-      const idx = pollRes.imageUrl.indexOf(",");
-      const rawBuf = idx > -1 ? Buffer.from(pollRes.imageUrl.slice(idx + 1), "base64") : null;
-      if (rawBuf) {
-        const { finalBuf, adjustedPixelCount, harmonized } = await applyToneHarmonization(rawBuf);
-        return {
-          ok: true,
-          imageUrl: `data:image/png;base64,${finalBuf.toString("base64")}`,
-          source: "face-transfer",
-          provider: "Pollinations AI (ZeroGPU Quota Recovery) + Skin-Tone Harmonizer",
-          toneHarmonized: harmonized,
-          adjustedPixelCount,
-        };
-      }
-      return {
-        ok: true,
-        imageUrl: pollRes.imageUrl,
-        source: "face-transfer",
-        provider: "Pollinations AI (ZeroGPU Quota Recovery)",
-        toneHarmonized: true,
-      };
-    }
-  } catch (fbErr) {
-    console.info("[FaceTransfer] Pollinations ultimate fallback failed:", fbErr);
-  }
-
+  // Do not route a failed face-transfer request to text-to-image. Pollinations
+  // receives no source images here and can only return an unrelated generated image.
   return {
     ok: false,
     imageUrl: "",
