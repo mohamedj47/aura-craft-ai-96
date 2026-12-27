@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ui/creator-center-refresh
+      - integration/main-creator-center
   pull_request:
     branches:
       - main
