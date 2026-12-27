@@ -2,8 +2,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import {
-  Lock,
-  Mail,
   Download,
   Sparkles,
   Zap,
@@ -626,8 +624,10 @@ function Index() {
         body: JSON.stringify({ input: raw, aspectRatio: ratio }),
       });
       if (res.ok) {
-        const data = await res.json();
-        if (data.architectedPrompt) {
+        const data = (await res.json().catch(() => null)) as
+          | { architectedPrompt?: string }
+          | null;
+        if (data?.architectedPrompt) {
           setPrompt(data.architectedPrompt);
         }
       }
@@ -769,31 +769,49 @@ function Index() {
     const normalizedTokenHeader = normalizeHeaderTokenList(userToken);
 
     try {
-      const res = await fetch("/api/image/edit", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
-        },
-        body: JSON.stringify({
-          imageUrl: sourceUrl,
-          imageBase64,
-          mimeType,
-          prompt: instruction,
-          originalPrompt: editingCreation.prompt,
-          width,
-          height,
-          style: imageStyle,
-          hfToken: userToken || undefined,
-        }),
-      });
+      // Never leave the editor spinning forever when the Worker/provider stalls.
+      const editController = new AbortController();
+      const editRequestTimeout = setTimeout(() => editController.abort(), 75_000);
+      let res: Response;
+      let responseData: Record<string, any> | null = null;
+      try {
+        res = await fetch("/api/image/edit", {
+          method: "POST",
+          signal: editController.signal,
+          headers: {
+            "Content-Type": "application/json",
+            ...(normalizedTokenHeader ? { "x-hf-token": normalizedTokenHeader } : {}),
+          },
+          body: JSON.stringify({
+            imageUrl: sourceUrl,
+            imageBase64,
+            mimeType,
+            prompt: instruction,
+            originalPrompt: editingCreation.prompt,
+            width,
+            height,
+            style: imageStyle,
+            hfToken: userToken || undefined,
+          }),
+        });
+        responseData = await res.json().catch(() => null);
+      } finally {
+        clearTimeout(editRequestTimeout);
+      }
 
       let targetUrl = "";
       let isFallbackUsed = false;
       let responseStatusMsg = "";
 
       if (res.ok) {
-        const data = await res.json();
+        const data = (responseData ?? {}) as {
+          ok?: boolean;
+          imageUrl?: string;
+          isFallback?: boolean;
+          statusMessage?: string;
+          isQuotaError?: boolean;
+          error?: string;
+        };
         if (data.ok && data.imageUrl) {
           targetUrl = data.imageUrl;
           isFallbackUsed = Boolean(data.isFallback);
@@ -813,7 +831,10 @@ function Index() {
           return;
         }
       } else {
-        const data = await res.json().catch(() => ({}));
+        const data = (responseData ?? {}) as {
+          isQuotaError?: boolean;
+          error?: string;
+        };
         setEditQuotaError(Boolean(data.isQuotaError));
         setEditError(data.error || `خطأ في خادم تعديل الصور (${res.status})`);
         setEditLoading(false);
@@ -833,7 +854,14 @@ function Index() {
       }
 
       const img = new Image();
+      const imageLoadTimeout = setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        setEditError("انتهت مهلة تحميل الصورة الناتجة. لم يتم خصم أي توكنز؛ يمكنك إعادة المحاولة.");
+        setEditLoading(false);
+      }, 20_000);
       img.onload = async () => {
+        clearTimeout(imageLoadTimeout);
         const newCreationId = Date.now();
         const currentVersion = isUsingRootOriginal ? 0 : editingCreation.editVersion || 0;
         const nextVersion = currentVersion + 1;
@@ -892,13 +920,19 @@ function Index() {
       };
 
       img.onerror = () => {
-        setEditError("تعذر تحميل نتيجة التعديل. يرجى المحاولة مرة أخرى.");
+        clearTimeout(imageLoadTimeout);
+        setEditError("تعذر تحميل نتيجة التعديل. لم يتم خصم أي توكنز؛ يرجى المحاولة مرة أخرى.");
         setEditLoading(false);
       };
 
       img.src = targetUrl;
     } catch (err) {
-      setEditError("حدث خطأ أثناء إرسال طلب التعديل: " + String(err));
+      const timedOut = err instanceof Error && err.name === "AbortError";
+      setEditError(
+        timedOut
+          ? "استغرق محرك تعديل الصور وقتًا أطول من الحد المسموح (75 ثانية). لم يتم خصم أي توكنز؛ حاول مرة أخرى."
+          : "تعذر تنفيذ تعديل الصورة: " + (err instanceof Error ? err.message : String(err)),
+      );
       setEditLoading(false);
     }
   };
@@ -1071,12 +1105,14 @@ function Index() {
         targetUrl = data.imageUrl;
       }
       if (!targetUrl) {
-        console.warn(
-          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
-        );
-        targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-          text || "masterpiece, highly detailed, 8k resolution",
-        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+        const failureMessage =
+          typeof data?.error === "string"
+            ? data.error
+            : "فشل محرك توليد الصور في إنشاء صورة. لم يتم إنشاء نتيجة بديلة وهمية.";
+        setError(failureMessage);
+        setShowDiagnostics(true);
+        setLoading(false);
+        return;
       }
 
       const img = new Image();
@@ -1147,41 +1183,14 @@ function Index() {
 
       img.src = targetUrl;
     } catch (err) {
-      console.warn(
-        "[ImageGenerator] Generation request failed, using guaranteed fallback URL:",
-        err,
+      console.error("[ImageGenerator] Generation request failed:", err);
+      setError(
+        err instanceof Error
+          ? `تعذر الاتصال بمحرك توليد الصور: ${err.message}`
+          : "تعذر الاتصال بمحرك توليد الصور. لم يتم إنشاء صورة.",
       );
-      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-        text || "masterpiece, highly detailed, 8k resolution",
-      )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
-
-      const creationId = Date.now();
-      const countryLabel =
-        activeCountry.code !== "none"
-          ? `${activeCountry.flag} ${activeCountry.nameAr} (${activeCountry.nameEn})`
-          : undefined;
-
-      setTokens((t) => Math.max(0, t - TOKEN_COST));
-      setCreations((prev) => [
-        {
-          id: creationId,
-          url: fallbackUrl,
-          prompt: text,
-          ratio,
-          country: countryLabel,
-          countryFlag: activeCountry.code !== "none" ? activeCountry.flag : undefined,
-          rootImageId: creationId,
-          rootImageUrl: fallbackUrl,
-          editVersion: 0,
-        },
-        ...prev,
-      ]);
+      setShowDiagnostics(true);
       setLoading(false);
-      setSaveStatus({
-        state: "success",
-        message: "تم توليد الصورة بنجاح عبر الاتصال الاحتياطي ✓",
-      });
-      setTimeout(() => setSaveStatus(null), 5000);
     }
   };
 
@@ -1847,7 +1856,7 @@ function Index() {
                       <option value="flux-schnell-hf">FLUX.1-schnell (Hugging Face Space)</option>
                       <option value="flux-dev-hf">FLUX.1-dev (Hugging Face Space)</option>
                       <option value="fal-ai-flux">Fal.ai FLUX.1-dev</option>
-                      <option value="pollinations-flux">Pollinations FLUX</option>
+                      <option value="pollinations-flux">Pollinations Classic — Sana (مجاني بحدود الاستخدام)</option>
                       <option value="ai-horde-sd">AI Horde Stable Diffusion</option>
                     </select>
                     <p className="text-[10px] text-slate-500 leading-snug">
@@ -2865,96 +2874,6 @@ function Index() {
           <LivingPortrait />
         </div>
 
-        {/* Synthetic Authentication & Contact Forms */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Lock className="w-5 h-5 text-indigo-400" />
-              <span>Authentication Portal (بوابة الحسابات)</span>
-            </h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                toast.success("تم تسجيل الدخول بنجاح إلى حساب الاستوديو ✓");
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Username or Email</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="user@example.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Password</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-indigo-600 font-bold text-xs text-white hover:bg-indigo-500 transition shadow-lg shadow-indigo-600/20 cursor-pointer"
-              >
-                Sign In to Account
-              </button>
-            </form>
-          </div>
-
-          <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4 shadow-xl">
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Mail className="w-5 h-5 text-indigo-400" />
-              <span>Send Inquiry / Feedback (الدعم والاستفسارات)</span>
-            </h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                toast.success("تم إرسال استفسارك بنجاح وسيتواصل معك الفريق الفني قريباً ✓");
-                (e.target as HTMLFormElement).reset();
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Your Full Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="John Doe"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="john@domain.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Message</label>
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Enter message here..."
-                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500 resize-none"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-slate-800 font-bold text-xs text-slate-200 hover:bg-slate-700 transition cursor-pointer"
-              >
-                Submit Message
-              </button>
-            </form>
-          </div>
-        </section>
       </main>
 
       <HfTokenManagerModal
