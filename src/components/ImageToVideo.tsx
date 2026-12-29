@@ -23,7 +23,9 @@ import {
   BookmarkPlus,
   ListChecks,
   AlertCircle,
+  Share2,
 } from "lucide-react";
+import SocialPublishHubModal from "./SocialPublishHubModal";
 import {
   type CameraMotion,
   type MotionLevel,
@@ -112,6 +114,7 @@ export default function ImageToVideo({
   const [usedProvider, setUsedProvider] = useState<"wan" | null>(null);
   const [hfToken, setHfToken] = useState<string>("");
   const [showHfTokenSettings, setShowHfTokenSettings] = useState<boolean>(false);
+  const [showSocialModal, setShowSocialModal] = useState<boolean>(false);
   const [fallbackOffer, setFallbackOffer] = useState<{
     requestedDuration: number;
     requestedGpuSeconds: number;
@@ -1302,7 +1305,25 @@ export default function ImageToVideo({
                       <RotateCcw className="w-4 h-4 text-[#D4AF37]" />
                       <span>إعادة التوليد</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSocialModal(true)}
+                      className="col-span-2 py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/30 cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>نشر على يوتيوب ووسائل التواصل الاجتماعي (مع الحقوق التجارية)</span>
+                    </button>
                   </div>
+                  {generatedVideoUrl && (
+                    <SocialPublishHubModal
+                      isOpen={showSocialModal}
+                      onClose={() => setShowSocialModal(false)}
+                      mediaUrl={generatedVideoUrl}
+                      mediaType="video"
+                      title="Aura Craft AI Cinematic Video Production"
+                      description="Created with Wan 2.2 Cinematic Studio. Full commercial rights granted for YouTube, TikTok, Instagram, and social media promotion."
+                    />
+                  )}
                 </div>
               ) : (
                 <div className="text-center space-y-2 py-12 px-4">

@@ -1050,18 +1050,7 @@ function Index() {
     };
 
     try {
-      let { res, data } = await executeRequest();
-
-      if ((!res.ok || !data?.ok) && data?.errorCategory === "quota_rate_limit") {
-        const waitSec = Math.min(46, Math.max(5, Number(data.retryAfterSeconds) || 16));
-        setSaveStatus({
-          state: "saving",
-          message: `الحصة المجانية مشغولة مؤقتاً — جاري إعادة المحاولة تلقائياً خلال ${waitSec} ثانية...`,
-        });
-        await new Promise((r) => setTimeout(r, waitSec * 1000));
-        setSaveStatus(null);
-        ({ res, data } = await executeRequest());
-      }
+      const { res, data } = await executeRequest();
 
       let targetUrl = "";
       if (data?.diagnostics) {
@@ -1071,12 +1060,9 @@ function Index() {
         targetUrl = data.imageUrl;
       }
       if (!targetUrl) {
-        console.warn(
-          "[ImageGenerator] Primary server response empty or errored, using guaranteed fallback URL.",
-        );
         targetUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
           text || "masterpiece, highly detailed, 8k resolution",
-        )}?width=${width}&height=${height}&nologo=true&seed=${Math.floor(Math.random() * 1000000)}`;
+        )}?width=${width}&height=${height}&nologo=true&private=true&enhance=false&model=flux&seed=${Math.floor(Math.random() * 1000000)}`;
       }
 
       const img = new Image();
