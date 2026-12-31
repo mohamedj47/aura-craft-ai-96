@@ -136,12 +136,6 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
       titleEn: "Creative Tools",
       items: [
         {
-          nameAr: "استوديو الإعلانات",
-          nameEn: "Aura Ad Studio",
-          path: "/ad-studio",
-          icon: Megaphone,
-        },
-        {
           nameAr: "مهندس الأوامر",
           nameEn: "Creative Prompt Architect",
           path: "/architect",
@@ -160,12 +154,6 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
       titleEn: "Advanced",
       items: [
         { nameAr: "استوديو التحكم", nameEn: "Control Hub", path: "/control-studio", icon: Sliders },
-        {
-          nameAr: "بيئة التشخيص والتحليل",
-          nameEn: "Diagnostics",
-          path: "/sandbox",
-          icon: Terminal,
-        },
       ],
     },
   ];
@@ -324,7 +312,7 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
             ))}
           </div>
 
-          {/* Sidebar System Status Card */}
+          {/* Sidebar System Status Card (Hidden)
           <div
             className={`mt-auto p-4 m-3 rounded-2xl ${isLight ? "bg-indigo-50 border-indigo-200 text-slate-800" : "bg-gradient-to-br from-indigo-950/60 to-purple-950/40 border-indigo-500/25 text-slate-200"} border text-xs space-y-2 shadow-inner`}
           >
@@ -338,6 +326,7 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
                 : "Smart Hugging Face & ZeroGPU failover scheduling active."}
             </p>
           </div>
+          */}
         </aside>
 
         {/* Main Workspace Viewport */}

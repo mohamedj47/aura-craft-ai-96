@@ -31,6 +31,7 @@ import EpisodeStudioHub from "@/components/EpisodeStudioHub";
 import ImageToVideo from "@/components/ImageToVideo";
 import ImageRepairLab from "@/components/ImageRepairLab";
 import { extractLastFrameFromVideo } from "@/lib/episode-helpers";
+import { ShareButton } from "@/components/ShareButton";
 
 export const Route = createFileRoute("/gallery")({
   head: () => ({
@@ -385,6 +386,12 @@ function GalleryPage() {
                     <div
                       className={`relative ${aspectClass} overflow-hidden bg-[#1A1613] flex items-center justify-center`}
                     >
+                      <ShareButton
+                        mediaUrl={img.local_data_url || img.image_url || ""}
+                        filename={`aura-image-${img.id.slice(-6)}.png`}
+                        mediaType="image"
+                        className="absolute top-3 left-3"
+                      />
                       {img.local_data_url || img.image_url ? (
                         <img
                           src={img.local_data_url || img.image_url || undefined}
@@ -520,6 +527,12 @@ function GalleryPage() {
                 className="group relative rounded-xl overflow-hidden border border-[#443B34] bg-[#231E1A] hover:border-[#D4AF37] transition cursor-pointer shadow-lg flex flex-col"
               >
                 <div className="relative aspect-video overflow-hidden bg-black flex items-center justify-center">
+                  <ShareButton
+                    mediaUrl={vid.local_data_url || vid.video_url || ""}
+                    filename={`aura-video-${vid.id.slice(-6)}.mp4`}
+                    mediaType="video"
+                    className="absolute top-3 left-3"
+                  />
                   {vid.local_data_url || vid.video_url ? (
                     <video
                       src={vid.local_data_url || vid.video_url || undefined}
@@ -598,6 +611,12 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-[#231E1A] border border-[#443B34] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-[#1A1613] flex items-center justify-center overflow-hidden min-h-[300px]">
+              <ShareButton
+                mediaUrl={selectedImage.local_data_url || selectedImage.image_url || ""}
+                filename={`aura-image-${selectedImage.id.slice(-6)}.png`}
+                mediaType="image"
+                className="absolute top-4 left-4"
+              />
               {selectedImage.local_data_url || selectedImage.image_url ? (
                 <img
                   src={selectedImage.local_data_url || selectedImage.image_url || undefined}
@@ -670,6 +689,12 @@ function GalleryPage() {
             className="relative max-w-4xl w-full bg-[#231E1A] border border-[#443B34] rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
           >
             <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+              <ShareButton
+                mediaUrl={selectedVideo.local_data_url || selectedVideo.video_url || ""}
+                filename={`aura-video-${selectedVideo.id.slice(-6)}.mp4`}
+                mediaType="video"
+                className="absolute top-4 left-4"
+              />
               {selectedVideo.local_data_url || selectedVideo.video_url ? (
                 <video
                   src={selectedVideo.local_data_url || selectedVideo.video_url || undefined}
