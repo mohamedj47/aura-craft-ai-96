@@ -96,7 +96,7 @@ function ThumbnailStudio() {
         ctx.fillText(kicker.trim().slice(0, 48), x, 220, 900);
       }
 
-      const words = title.trim().split(/\\s+/).filter(Boolean);
+      const words = title.trim().split(/\s+/).filter(Boolean);
       const lines: string[] = [];
       let line = "";
       ctx.font = `900 ${fontSize}px Arial, sans-serif`;
