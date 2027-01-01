@@ -20,7 +20,7 @@ import { Route as HomeRouteImport } from './routes/home'
 import { Route as HumanistStudiesRouteImport } from './routes/humanist-studies'
 import { Route as PresentationRouteImport } from './routes/presentation'
 import { Route as SandboxRouteImport } from './routes/sandbox'
-import { Route as SynthesisRouteImport } from './routes/synthesis'
+import { Route as SynthesisRouteImport } from './routes/synthesis'\nimport { Route as ThumbnailStudioRouteImport } from './routes/thumbnail-studio'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 
 const IndexRoute = IndexRouteImport.update({
@@ -83,7 +83,7 @@ const SynthesisRoute = SynthesisRouteImport.update({
   path: '/synthesis',
   getParentRoute: () => rootRouteImport,
 } as any)
-const WorkspaceRoute = WorkspaceRouteImport.update({
+const ThumbnailStudioRoute = ThumbnailStudioRouteImport.update({\n  id: '/thumbnail-studio',\n  path: '/thumbnail-studio',\n  getParentRoute: () => rootRouteImport,\n} as any)\nconst WorkspaceRoute = WorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
   getParentRoute: () => rootRouteImport,
@@ -102,7 +102,7 @@ export interface FileRoutesByFullPath {
   '/presentation': typeof PresentationRoute
   '/sandbox': typeof SandboxRoute
   '/synthesis': typeof SynthesisRoute
-  '/workspace': typeof WorkspaceRoute
+  '/thumbnail-studio': typeof ThumbnailStudioRoute\n  '/thumbnail-studio': typeof ThumbnailStudioRoute\n  '/thumbnail-studio': typeof ThumbnailStudioRoute\n  '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
