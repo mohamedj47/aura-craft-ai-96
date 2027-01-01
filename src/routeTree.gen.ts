@@ -190,6 +190,7 @@ export interface FileRouteTypes {
     | '/presentation'
     | '/sandbox'
     | '/synthesis'
+    | '/thumbnail-studio'
     | '/workspace'
   fileRoutesById: FileRoutesById
 }
