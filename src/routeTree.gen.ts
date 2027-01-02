@@ -175,6 +175,7 @@ export interface FileRouteTypes {
     | '/presentation'
     | '/sandbox'
     | '/synthesis'
+    | '/thumbnail-studio'
     | '/workspace'
   id:
     | '__root__'
