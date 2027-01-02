@@ -20,6 +20,7 @@ import {
   Home,
   Palette,
   Megaphone,
+  Clapperboard,
 } from "lucide-react";
 
 interface PremiumStudioShellProps {
@@ -100,6 +101,7 @@ export default function PremiumStudioShell({ children }: PremiumStudioShellProps
     { nameAr: "استوديو الصور", nameEn: "Image Studio", path: "/", icon: ImageIcon },
     { nameAr: "استوديو الإعلانات", nameEn: "Aura Ad Studio", path: "/ad-studio", icon: Megaphone },
     { nameAr: "استوديو الفيديو", nameEn: "Video Studio", path: "/synthesis", icon: Video },
+    { nameAr: "استوديو صور يوتيوب المصغّرة", nameEn: "YouTube Thumbnail Studio", path: "/thumbnail-studio", icon: Clapperboard },
     { nameAr: "المعرض الفني", nameEn: "Gallery & Vault", path: "/gallery", icon: Layers },
     { nameAr: "مساحة العمل", nameEn: "Workspace", path: "/workspace", icon: LayoutDashboard },
     { nameAr: "استوديو التحكم", nameEn: "Control Studio", path: "/control-studio", icon: Sliders },

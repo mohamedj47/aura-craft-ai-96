@@ -21,6 +21,7 @@ import { Route as HumanistStudiesRouteImport } from './routes/humanist-studies'
 import { Route as PresentationRouteImport } from './routes/presentation'
 import { Route as SandboxRouteImport } from './routes/sandbox'
 import { Route as SynthesisRouteImport } from './routes/synthesis'
+import { Route as ThumbnailStudioRouteImport } from './routes/thumbnail-studio'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
 
 const IndexRoute = IndexRouteImport.update({
@@ -83,6 +84,11 @@ const SynthesisRoute = SynthesisRouteImport.update({
   path: '/synthesis',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ThumbnailStudioRoute = ThumbnailStudioRouteImport.update({
+  id: '/thumbnail-studio',
+  path: '/thumbnail-studio',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspaceRoute = WorkspaceRouteImport.update({
   id: '/workspace',
   path: '/workspace',
@@ -103,6 +109,7 @@ export interface FileRoutesByFullPath {
   '/sandbox': typeof SandboxRoute
   '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
+  '/thumbnail-studio': typeof ThumbnailStudioRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -118,6 +125,7 @@ export interface FileRoutesByTo {
   '/sandbox': typeof SandboxRoute
   '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
+  '/thumbnail-studio': typeof ThumbnailStudioRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -134,6 +142,7 @@ export interface FileRoutesById {
   '/sandbox': typeof SandboxRoute
   '/synthesis': typeof SynthesisRoute
   '/workspace': typeof WorkspaceRoute
+  '/thumbnail-studio': typeof ThumbnailStudioRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/presentation'
     | '/sandbox'
     | '/synthesis'
+    | '/thumbnail-studio'
     | '/workspace'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
     | '/presentation'
     | '/sandbox'
     | '/synthesis'
+    | '/thumbnail-studio'
     | '/workspace'
   id:
     | '__root__'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/presentation'
     | '/sandbox'
     | '/synthesis'
+    | '/thumbnail-studio'
     | '/workspace'
   fileRoutesById: FileRoutesById
 }
@@ -196,6 +208,7 @@ export interface RootRouteChildren {
   PresentationRoute: typeof PresentationRoute
   SandboxRoute: typeof SandboxRoute
   SynthesisRoute: typeof SynthesisRoute
+  ThumbnailStudioRoute: typeof ThumbnailStudioRoute
   WorkspaceRoute: typeof WorkspaceRoute
 }
 
@@ -285,6 +298,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SynthesisRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/thumbnail-studio': {
+      id: '/thumbnail-studio'
+      path: '/thumbnail-studio'
+      fullPath: '/thumbnail-studio'
+      preLoaderRoute: typeof ThumbnailStudioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspace': {
       id: '/workspace'
       path: '/workspace'
@@ -308,6 +328,7 @@ const rootRouteChildren: RootRouteChildren = {
   PresentationRoute: PresentationRoute,
   SandboxRoute: SandboxRoute,
   SynthesisRoute: SynthesisRoute,
+  ThumbnailStudioRoute: ThumbnailStudioRoute,
   WorkspaceRoute: WorkspaceRoute,
 }
 export const routeTree = rootRouteImport
